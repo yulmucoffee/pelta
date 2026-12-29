@@ -54,13 +54,20 @@ impl Keys {
         self.sign.sign(message).to_bytes()
     }
 
-    /// The key this person shares with one other, for one purpose. `None` for a key that would
-    /// give every pair the same result.
+    /// The key this person shares with one other, for one purpose. Both public keys go into it
+    /// as they were written, so that no other spelling of a key leads to the same one. `None`
+    /// for a key that would give every pair the same result.
     pub fn shared_with(&self, theirs: &Key, purpose: &[u8]) -> Option<Secret> {
         let shared = self.seal.diffie_hellman(&PublicKey::from(*theirs));
+        let mine = PublicKey::from(&self.seal).to_bytes();
+        let (first, second) = if mine <= *theirs {
+            (mine, *theirs)
+        } else {
+            (*theirs, mine)
+        };
         shared
             .was_contributory()
-            .then(|| derive(shared.as_bytes(), &[], purpose))
+            .then(|| derive(shared.as_bytes(), &[], &[purpose, &first, &second].concat()))
     }
 }
 

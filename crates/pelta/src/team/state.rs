@@ -4,11 +4,12 @@
 
 use super::keys::{hex, seal, unhex, unseal, Key, Keys, TeamId};
 use super::record::{self, Kind};
-use super::roster::{Roster, MEMBERS};
+use super::roster::{Roster, Seen, MEMBERS};
 use super::{bytes, number, object};
 use crate::core::ask::MAX_ROUNDS;
 use crate::core::text::is_a_name;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 pub const ITEMS: usize = 64;
 /// The words of one request or answer, in bytes.
@@ -22,6 +23,8 @@ pub type Id = [u8; 16];
 
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct State {
+    /// The roster its author goes by, so that a reader shown an older one finds out.
+    pub roster: Seen,
     /// What each member is called. Only the owner's say counts.
     pub names: Vec<(Key, String)>,
     pub items: Vec<Item>,
@@ -74,6 +77,7 @@ impl What {
 pub struct Read {
     pub signer: Key,
     pub serial: u64,
+    pub digest: Key,
     pub state: State,
 }
 
@@ -85,7 +89,11 @@ pub enum Bad {
     NotAMember,
     /// Sealed with a team key this reader was never given.
     NoKey,
+    /// New, yet sealed with a key from before somebody was removed, who could still read it.
+    OldKey,
     RolledBack,
+    /// Two different states carry one serial. Neither is chosen: the person is told.
+    TwoAtOneSerial,
     Unreadable,
     /// A member other than the owner said what people are called.
     NamesFromAMember,
@@ -118,7 +126,12 @@ pub fn write(
             })
         })
         .collect();
-    let plain = json!({"names": names, "items": items}).to_string();
+    let roster = json!({
+        "version": state.roster.version,
+        "generation": state.roster.generation,
+        "digest": hex(&state.roster.digest),
+    });
+    let plain = json!({"roster": roster, "names": names, "items": items}).to_string();
     let written = sealed(mine, team, generation, team_key, serial, plain.as_bytes())?;
     if written.len() > record::LIMIT {
         return Err("more than one record holds".to_string());
@@ -146,11 +159,12 @@ fn sealed(
     Ok(record::write(mine, Kind::State, &body))
 }
 
-/// `key_of` gives the team key of a generation, `seen` the serial last accepted from a member.
+/// `key_of` gives the team key of a generation, `seen` the serial and digest of the state last
+/// accepted from a member.
 pub fn read(
     roster: &Roster,
     key_of: impl Fn(u64) -> Option<Key>,
-    seen: impl Fn(&Key) -> Option<u64>,
+    seen: impl Fn(&Key) -> Option<(u64, Key)>,
     record: &[u8],
 ) -> Result<Read, Bad> {
     let signed = record::read(Kind::State, record).map_err(Bad::Record)?;
@@ -163,8 +177,15 @@ pub fn read(
     }
     let generation = number(&head[16..24]).ok_or(Bad::Unreadable)?;
     let serial = number(&head[24..]).ok_or(Bad::Unreadable)?;
-    if seen(&signed.signer).is_some_and(|seen| serial < seen) {
-        return Err(Bad::RolledBack);
+    let digest: Key = Sha256::digest(record).into();
+    let seen = seen(&signed.signer);
+    match seen {
+        Some((last, _)) if serial < last => return Err(Bad::RolledBack),
+        Some((last, held)) if serial == last && held != digest => return Err(Bad::TwoAtOneSerial),
+        _ => {}
+    }
+    if generation < roster.generation && seen != Some((serial, digest)) {
+        return Err(Bad::OldKey);
     }
     let key = key_of(generation).ok_or(Bad::NoKey)?;
     let plain = unseal(
@@ -180,13 +201,20 @@ pub fn read(
     Ok(Read {
         signer: signed.signer,
         serial,
+        digest,
         state,
     })
 }
 
 fn parse(signer: &Key, plain: &[u8]) -> Option<State> {
     let value: Value = serde_json::from_slice(plain).ok()?;
-    let fields = object(&value, &["names", "items"])?;
+    let fields = object(&value, &["roster", "names", "items"])?;
+    let held = object(&fields["roster"], &["version", "generation", "digest"])?;
+    let roster = Seen {
+        version: held["version"].as_u64()?,
+        generation: held["generation"].as_u64()?,
+        digest: bytes(&held["digest"])?,
+    };
     let names = fields["names"]
         .as_array()
         .filter(|names| names.len() <= MEMBERS)?
@@ -223,7 +251,11 @@ fn parse(signer: &Key, plain: &[u8]) -> Option<State> {
             })
         })
         .collect::<Option<Vec<Item>>>()?;
-    each_once.then_some(State { names, items })
+    each_once.then_some(State {
+        roster,
+        names,
+        items,
+    })
 }
 
 fn bound(team: &TeamId, signer: &Key, generation: u64, serial: u64) -> Vec<u8> {
@@ -317,13 +349,18 @@ impl Request {
 mod tests {
     use super::super::invite::{self, Invite};
     use super::super::keys::team_of;
-    use super::super::roster::{self, tests::*};
+    use super::super::roster::{self, tests::*, Last};
     use super::*;
 
     const ID: Id = [5; 16];
 
     fn asks(to: &Keys, sealed: Vec<u8>) -> State {
         State {
+            roster: Seen {
+                version: 1,
+                generation: 1,
+                digest: [9; 32],
+            },
             names: vec![],
             items: vec![Item {
                 id: ID,
@@ -352,11 +389,13 @@ mod tests {
             ..asks(&ben, sealed_words())
         };
         let record = write(&ana, &roster.team, 1, &TEAM_KEY, 7, &state).unwrap();
+        let digest: Key = Sha256::digest(&record).into();
         assert_eq!(
-            read(&roster, the_key, |_| Some(7), &record),
+            read(&roster, the_key, |_| Some((7, digest)), &record),
             Ok(Read {
                 signer: ana.public().sign,
                 serial: 7,
+                digest,
                 state
             })
         );
@@ -406,7 +445,8 @@ mod tests {
             &asks(&cho, sealed_words()),
         )
         .unwrap();
-        let seen = |_: &Key| Some(4);
+        let held: Key = Sha256::digest(&new).into();
+        let seen = |_: &Key| Some((4, held));
         assert!(read(&roster, the_key, seen, &new).is_ok());
         assert_eq!(read(&roster, the_key, seen, &old), Err(Bad::RolledBack));
         let mut renumbered = old.clone();
@@ -415,6 +455,35 @@ mod tests {
             read(&roster, the_key, seen, &renumbered),
             Err(Bad::Record(record::Bad::Forged))
         );
+        let other = write(&ben, &roster.team, 1, &TEAM_KEY, 4, &State::default()).unwrap();
+        assert_eq!(
+            read(&roster, the_key, seen, &other),
+            Err(Bad::TwoAtOneSerial)
+        );
+    }
+
+    #[test]
+    fn nothing_new_is_taken_under_a_key_from_before_a_removal() {
+        let (ana, _, cho, roster) = team_of_three();
+        let keys = |generation| match generation {
+            1 => Some(TEAM_KEY),
+            2 => Some([43; 32]),
+            _ => None,
+        };
+        let without_ben =
+            roster::write(&ana, 2, 2, &[43; 32], &[ana.public(), cho.public()]).unwrap();
+        let (after, _) = roster::read(&roster.team, Last::AtLeast(2), &without_ben).unwrap();
+        let before = write(&cho, &roster.team, 1, &TEAM_KEY, 5, &State::default()).unwrap();
+        let held: Key = Sha256::digest(&before).into();
+        assert!(read(&after, keys, |_| Some((5, held)), &before).is_ok());
+        assert_eq!(read(&after, keys, |_| None, &before), Err(Bad::OldKey));
+        let lagging = write(&cho, &roster.team, 1, &TEAM_KEY, 6, &State::default()).unwrap();
+        assert_eq!(
+            read(&after, keys, |_| Some((5, held)), &lagging),
+            Err(Bad::OldKey)
+        );
+        let caught_up = write(&cho, &roster.team, 2, &[43; 32], 6, &State::default()).unwrap();
+        assert!(read(&after, keys, |_| Some((5, held)), &caught_up).is_ok());
     }
 
     #[test]
@@ -422,7 +491,7 @@ mod tests {
         let (ana, ben, cho, roster) = team_of_three();
         let without_ben =
             roster::write(&ana, 2, 2, &[43; 32], &[ana.public(), cho.public()]).unwrap();
-        let (after, _) = roster::read(&roster.team, None, &without_ben).unwrap();
+        let (after, _) = roster::read(&roster.team, Last::AtLeast(2), &without_ben).unwrap();
         let keys = |generation| match generation {
             1 => Some(TEAM_KEY),
             2 => Some([43; 32]),
@@ -452,7 +521,7 @@ mod tests {
         let (ana, ben, cho, roster) = team_of_three();
         let naming = |name: &str| State {
             names: vec![(cho.public().sign, name.to_string())],
-            items: vec![],
+            ..State::default()
         };
         let bens = write(&ben, &roster.team, 1, &TEAM_KEY, 1, &naming("ana")).unwrap();
         assert_eq!(
@@ -480,7 +549,7 @@ mod tests {
                 (ben.public().sign, "cho".to_string()),
                 (cho.public().sign, "cho".to_string()),
             ],
-            items: vec![],
+            ..State::default()
         };
         let record = write(&ana, &roster.team, 1, &TEAM_KEY, 1, &twice).unwrap();
         assert_eq!(
@@ -493,28 +562,23 @@ mod tests {
     fn a_state_past_its_limits_is_not_read() {
         let (_, ben, cho, roster) = team_of_three();
         let item = asks(&cho, sealed_words()).items.remove(0);
+        let holding = |items| State {
+            items,
+            ..State::default()
+        };
         let cases = [
-            State {
-                names: vec![],
-                items: vec![item.clone(); ITEMS + 1],
-            },
+            holding(vec![item.clone(); ITEMS + 1]),
             asks(&cho, vec![0; SEALING + TEXT + 1]),
             asks(&cho, vec![0; SEALING - 1]),
             asks(&ben, sealed_words()),
-            State {
-                names: vec![],
-                items: vec![Item {
-                    round: 6,
-                    ..item.clone()
-                }],
-            },
-            State {
-                names: vec![],
-                items: vec![Item {
-                    round: 0,
-                    ..item.clone()
-                }],
-            },
+            holding(vec![Item {
+                round: 6,
+                ..item.clone()
+            }]),
+            holding(vec![Item {
+                round: 0,
+                ..item.clone()
+            }]),
         ];
         for state in cases {
             let record = write(&ben, &roster.team, 1, &TEAM_KEY, 1, &state).unwrap();
@@ -523,16 +587,13 @@ mod tests {
                 Err(Bad::Unreadable)
             );
         }
-        let full = State {
-            names: vec![],
-            items: vec![
-                Item {
-                    sealed: vec![0; SEALING + TEXT],
-                    ..item
-                };
-                9
-            ],
-        };
+        let full = holding(vec![
+            Item {
+                sealed: vec![0; SEALING + TEXT],
+                ..item
+            };
+            9
+        ]);
         assert!(write(&ben, &roster.team, 1, &TEAM_KEY, 1, &full).is_err());
     }
 
@@ -608,7 +669,7 @@ mod tests {
             invite::leave(&ben, &team, 1),
         ];
         let read_all = |record: &[u8]| {
-            let _ = roster::read(&team, None, record);
+            let _ = roster::read(&team, Last::AtLeast(1), record);
             let _ = read(&roster, the_key, |_| None, record);
             let _ = invite::joined(&team, |_| Some(code.clone()), record);
             let _ = invite::left(&roster, record);
@@ -626,7 +687,7 @@ mod tests {
             dice.spoil(&mut body);
             read_all(&record::write(&ana, kinds[dice.below(4)], &body));
         }
-        let plain = br#"{"names":[{"key":"00","name":"ben"}],"items":[{"id":"05","to":"06","round":1,"at":1,"what":"ask","sealed":"00"}]}"#;
+        let plain = br#"{"roster":{"version":1,"generation":1,"digest":"00"},"names":[{"key":"00","name":"ben"}],"items":[{"id":"05","to":"06","round":1,"at":1,"what":"ask","sealed":"00"}]}"#;
         for _ in 0..2_000 {
             let mut plain = plain.to_vec();
             dice.spoil(&mut plain);

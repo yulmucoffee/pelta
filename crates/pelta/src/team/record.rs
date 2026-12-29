@@ -1,6 +1,6 @@
 //! The envelope every published record travels in: who signed it, what kind it is, and the
-//! signature over both and the body. A record is checked in that order, cheapest first, and its
-//! body is read only after the signature holds.
+//! signature over both and the body. Its size is looked at first, and nothing it says is taken
+//! up before the signature holds: not its body, and not its word on which Pelta wrote it.
 
 use super::keys::{is_signed_by, Key, Keys, SIGNATURE};
 
@@ -23,8 +23,9 @@ pub enum Kind {
 pub enum Bad {
     TooLarge,
     NotARecord,
-    /// Written by a newer Pelta than this one.
-    Newer,
+    /// Signed by this key with a newer Pelta than this one. Whether to believe that is up to
+    /// whoever knows the key.
+    Newer(Key),
     AnotherKind,
     Forged,
 }
@@ -52,12 +53,6 @@ pub fn read(kind: Kind, bytes: &[u8]) -> Result<Record<'_>, Bad> {
     }
     let rest = bytes.strip_prefix(MAGIC).ok_or(Bad::NotARecord)?;
     let (&[format, its_kind], rest) = rest.split_first_chunk().ok_or(Bad::NotARecord)?;
-    if format != FORMAT {
-        return Err(Bad::Newer);
-    }
-    if its_kind != kind as u8 {
-        return Err(Bad::AnotherKind);
-    }
     let (signer, rest) = rest.split_first_chunk::<32>().ok_or(Bad::NotARecord)?;
     let (signature, body) = rest
         .split_first_chunk::<SIGNATURE>()
@@ -65,6 +60,12 @@ pub fn read(kind: Kind, bytes: &[u8]) -> Result<Record<'_>, Bad> {
     let signed = [&bytes[..HEAD], body].concat();
     if !is_signed_by(signer, &signed, signature) {
         return Err(Bad::Forged);
+    }
+    if format != FORMAT {
+        return Err(Bad::Newer(*signer));
+    }
+    if its_kind != kind as u8 {
+        return Err(Bad::AnotherKind);
     }
     Ok(Record {
         signer: *signer,
@@ -115,10 +116,27 @@ mod tests {
     }
 
     #[test]
-    fn a_record_from_a_newer_pelta_or_too_large_says_so() {
-        let mut newer = write(&ana(), Kind::State, b"body");
-        newer[MAGIC.len()] = FORMAT + 1;
-        assert_eq!(read(Kind::State, &newer), Err(Bad::Newer));
+    fn only_its_signer_says_a_record_is_from_a_newer_pelta() {
+        let mut claimed = write(&ana(), Kind::State, b"body");
+        claimed[MAGIC.len()] = FORMAT + 1;
+        assert_eq!(read(Kind::State, &claimed), Err(Bad::Forged));
+        let mut signed = [
+            MAGIC,
+            &[FORMAT + 1, Kind::State as u8],
+            &ana().public().sign,
+            b"body",
+        ]
+        .concat();
+        let signature = ana().sign(&signed);
+        signed.splice(HEAD..HEAD, signature);
+        assert_eq!(
+            read(Kind::State, &signed),
+            Err(Bad::Newer(ana().public().sign))
+        );
+    }
+
+    #[test]
+    fn a_record_too_large_or_not_one_at_all_says_so() {
         let large = write(&ana(), Kind::State, &vec![0; LIMIT]);
         assert_eq!(read(Kind::State, &large), Err(Bad::TooLarge));
         assert_eq!(read(Kind::State, b"not one"), Err(Bad::NotARecord));

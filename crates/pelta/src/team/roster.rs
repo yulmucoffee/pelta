@@ -30,11 +30,42 @@ struct Member {
 
 /// The roster a reader last accepted, so that neither an older one nor a second one at the same
 /// version takes its place.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Seen {
     pub version: u64,
     pub generation: u64,
     pub digest: Key,
+}
+
+/// What a reader goes by: the roster it last accepted, or, the first time, the version its
+/// invite was made at.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Last {
+    AtLeast(u64),
+    Seen(Seen),
+}
+
+/// How the roster somebody else goes by stands to one's own.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Standing {
+    Same,
+    /// Theirs is older. They will catch up.
+    Ahead,
+    /// Theirs is newer: the repository has shown this reader an old one.
+    Behind,
+    /// One version, two rosters.
+    Split,
+}
+
+impl Seen {
+    pub fn against(&self, theirs: &Seen) -> Standing {
+        match self.version.cmp(&theirs.version) {
+            std::cmp::Ordering::Less => Standing::Behind,
+            std::cmp::Ordering::Greater => Standing::Ahead,
+            _ if self.digest == theirs.digest => Standing::Same,
+            _ => Standing::Split,
+        }
+    }
 }
 
 #[derive(PartialEq, Eq, Debug)]
@@ -80,7 +111,7 @@ pub fn write(
     ))
 }
 
-pub fn read(team: &TeamId, seen: Option<&Seen>, record: &[u8]) -> Result<(Roster, Seen), Bad> {
+pub fn read(team: &TeamId, last: Last, record: &[u8]) -> Result<(Roster, Seen), Bad> {
     let signed = record::read(Kind::Roster, record).map_err(Bad::Record)?;
     if team_of(&signed.signer) != *team {
         return Err(Bad::NotTheOwner);
@@ -91,15 +122,14 @@ pub fn read(team: &TeamId, seen: Option<&Seen>, record: &[u8]) -> Result<(Roster
         generation: roster.generation,
         digest: Sha256::digest(record).into(),
     };
-    if let Some(seen) = seen {
-        if now.version < seen.version || now.generation < seen.generation {
-            return Err(Bad::RolledBack);
+    match last {
+        Last::AtLeast(version) if now.version < version => Err(Bad::RolledBack),
+        Last::Seen(seen) if now.version < seen.version || now.generation < seen.generation => {
+            Err(Bad::RolledBack)
         }
-        if now.version == seen.version && now.digest != seen.digest {
-            return Err(Bad::TwoAtOneVersion);
-        }
+        Last::Seen(seen) if seen.against(&now) == Standing::Split => Err(Bad::TwoAtOneVersion),
+        _ => Ok((roster, now)),
     }
-    Ok((roster, now))
 }
 
 impl Roster {
@@ -202,7 +232,7 @@ pub mod tests {
             &[ana.public(), ben.public(), cho.public()],
         )
         .unwrap();
-        let (roster, _) = read(&team_of(&ana.public().sign), None, &record).unwrap();
+        let (roster, _) = read(&team_of(&ana.public().sign), Last::AtLeast(1), &record).unwrap();
         (ana, ben, cho, roster)
     }
 
@@ -223,7 +253,10 @@ pub mod tests {
         let (ana, ben, _, _) = team_of_three();
         let team = team_of(&ana.public().sign);
         let theirs = write(&ben, 2, 1, &TEAM_KEY, &[ben.public(), ana.public()]).unwrap();
-        assert_eq!(read(&team, None, &theirs), Err(Bad::NotTheOwner));
+        assert_eq!(
+            read(&team, Last::AtLeast(1), &theirs),
+            Err(Bad::NotTheOwner)
+        );
     }
 
     #[test]
@@ -232,15 +265,17 @@ pub mod tests {
         let team = team_of(&ana.public().sign);
         let both = write(&ana, 1, 1, &TEAM_KEY, &[ana.public(), ben.public()]).unwrap();
         let alone = write(&ana, 2, 2, &[43; 32], &[ana.public()]).unwrap();
-        let (_, seen) = read(&team, None, &both).unwrap();
-        let (roster, seen) = read(&team, Some(&seen), &alone).unwrap();
+        let (_, seen) = read(&team, Last::AtLeast(1), &both).unwrap();
+        let (roster, seen) = read(&team, Last::Seen(seen), &alone).unwrap();
         assert!(!roster.has(&ben.public().sign));
         assert!(roster.team_key(&ben).is_none());
-        assert_eq!(read(&team, Some(&seen), &both), Err(Bad::RolledBack));
-        assert!(read(&team, Some(&seen), &alone).is_ok());
+        assert_eq!(read(&team, Last::Seen(seen), &both), Err(Bad::RolledBack));
+        assert!(read(&team, Last::Seen(seen), &alone).is_ok());
+        assert_eq!(read(&team, Last::AtLeast(2), &both), Err(Bad::RolledBack));
+        assert!(read(&team, Last::AtLeast(2), &alone).is_ok());
         let old_key_again = write(&ana, 3, 1, &TEAM_KEY, &[ana.public()]).unwrap();
         assert_eq!(
-            read(&team, Some(&seen), &old_key_again),
+            read(&team, Last::Seen(seen), &old_key_again),
             Err(Bad::RolledBack)
         );
     }
@@ -251,8 +286,20 @@ pub mod tests {
         let team = team_of(&ana.public().sign);
         let one = write(&ana, 1, 1, &TEAM_KEY, &[ana.public()]).unwrap();
         let other = write(&ana, 1, 1, &TEAM_KEY, &[ana.public(), ben.public()]).unwrap();
-        let (_, seen) = read(&team, None, &one).unwrap();
-        assert_eq!(read(&team, Some(&seen), &other), Err(Bad::TwoAtOneVersion));
+        let (_, seen) = read(&team, Last::AtLeast(1), &one).unwrap();
+        assert_eq!(
+            read(&team, Last::Seen(seen), &other),
+            Err(Bad::TwoAtOneVersion)
+        );
+        let (_, others) = read(&team, Last::AtLeast(1), &other).unwrap();
+        assert_eq!(seen.against(&others), Standing::Split);
+        assert_eq!(seen.against(&seen), Standing::Same);
+        let newer = Seen {
+            version: 2,
+            ..others
+        };
+        assert_eq!(seen.against(&newer), Standing::Behind);
+        assert_eq!(newer.against(&seen), Standing::Ahead);
     }
 
     #[test]
@@ -267,12 +314,12 @@ pub mod tests {
             &[ana.public(), ben.public(), cho.public()],
         )
         .unwrap();
-        let (mut roster, _) = read(&team, None, &record).unwrap();
+        let (mut roster, _) = read(&team, Last::AtLeast(1), &record).unwrap();
         let chos = roster.members[2].wrapped.clone();
         roster.members[1].wrapped = chos;
         assert!(roster.team_key(&ben).is_none());
         assert_eq!(*roster.team_key(&cho).unwrap(), TEAM_KEY);
-        let (mut roster, _) = read(&team, None, &record).unwrap();
+        let (mut roster, _) = read(&team, Last::AtLeast(1), &record).unwrap();
         roster.generation = 2;
         assert!(roster.team_key(&ben).is_none());
     }
@@ -292,7 +339,7 @@ pub mod tests {
             json!([]),
         ] {
             let record = record::write(&ana, Kind::Roster, body.to_string().as_bytes());
-            assert_eq!(read(&team, None, &record), Err(Bad::Unreadable));
+            assert_eq!(read(&team, Last::AtLeast(1), &record), Err(Bad::Unreadable));
         }
     }
 }
