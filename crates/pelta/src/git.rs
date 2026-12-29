@@ -28,6 +28,17 @@ pub fn project(cwd: &Path) -> String {
     .unwrap_or_else(|| cwd.to_string_lossy().into_owned())
 }
 
+/// The folder a person knows a project by: the repository, not the git data inside it.
+pub fn folder(project: &str) -> String {
+    let path = Path::new(project);
+    if path.file_name().is_some_and(|last| last == ".git") {
+        if let Some(parent) = path.parent() {
+            return parent.to_string_lossy().into_owned();
+        }
+    }
+    project.to_string()
+}
+
 /// Changes whenever a commit is made or a file in the working tree changes. `None` outside git.
 pub fn fingerprint(cwd: &Path) -> Option<String> {
     git(cwd, &["rev-parse", "--git-dir"])?;

@@ -23,7 +23,7 @@ pelta: agents asking each other, without a person in between
 for people:
   pelta init                       connect your agents (run once)
   pelta runner [set <agent> <command...>]   which command starts each agent
-  pelta resume                     let a stopped loop ask again";
+  pelta resume [<id>]              let a stopped loop ask again";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -45,7 +45,11 @@ fn main() -> ExitCode {
         ["wait", rest @ ..] => command_wait(rest),
         ["answer", rest @ ..] => command_answer(rest),
         ["status"] => with_store(|db, cwd| ask::status(db, cwd)),
-        ["resume"] => with_store(|db, cwd| ask::resume(db, cwd)),
+        ["resume"] => with_store(|db, cwd| ask::resume(db, cwd, None)),
+        ["resume", id] => match ask::parse_id(id) {
+            Some(id) => with_store(|db, cwd| ask::resume(db, cwd, Some(id))),
+            None => cannot(&format!("`{id}` is not a request id"), "pelta status"),
+        },
         ["runner"] => with_store(|db, _| done(run::list(db))),
         ["runner", "set", agent, command @ ..] if !command.is_empty() => with_store(|db, _| {
             let command: Vec<String> = command.iter().map(|part| part.to_string()).collect();
@@ -211,7 +215,12 @@ fn fake(mode: &str) -> Outcome {
             std::thread::sleep(std::time::Duration::from_millis(1500));
             answer("pass", "all tests passed")
         }
-        // Leaves without answering, as an agent that crashed or forgot would.
+        // Never gets to the work, as an agent whose owner is signed out would.
+        "signed-out" => Outcome {
+            text: "Failed to authenticate: session expired".to_string(),
+            code: 1,
+        },
+        // Leaves without answering, as an agent that forgot would.
         _ => done("I looked around and then stopped.".to_string()),
     }
 }

@@ -44,9 +44,9 @@ events and waits for it, so this time is added to every tool call.
 
 | What runs | Median | 95th | 99th | Slowest |
 | --- | --- | --- | --- | --- |
-| The program starts and exits (`pelta --version`) | 1.15 ms | 1.24 ms | 1.29 ms | 1.43 ms |
-| The hook, on a computer where Pelta was never used | 1.21 ms | 1.32 ms | 1.38 ms | 1.69 ms |
-| The hook, with a store holding 2,000 finished loops, looking for an answer to hand over | 1.50 ms | 1.61 ms | 1.69 ms | 2.21 ms |
+| The program starts and exits (`pelta --version`) | 1.16 ms | 1.29 ms | 1.35 ms | 1.48 ms |
+| The hook, on a computer where Pelta was never used | 1.23 ms | 1.34 ms | 1.40 ms | 1.70 ms |
+| The hook, with a store holding 2,000 finished loops, looking for an answer to hand over | 1.51 ms | 1.64 ms | 1.69 ms | 2.15 ms |
 
 - 1,000 runs after 20 warm-up runs. Three earlier rounds of the same build but an older SQLite gave
   medians of 1.19 to 1.23, 1.26 to 1.29 and 1.52 to 1.55 ms.
@@ -59,7 +59,7 @@ events and waits for it, so this time is added to every tool call.
 
 ## Binary size
 
-2.50 MB: `pelta` 0.1.0 with SQLite built in, Linux x86_64, glibc. Release profile: `opt-level = 3`,
+2.53 MB: `pelta` 0.1.0 with SQLite built in, Linux x86_64, glibc. Release profile: `opt-level = 3`,
 fat LTO, one codegen unit, `panic = "abort"`, stripped.
 
 ## Claude Code

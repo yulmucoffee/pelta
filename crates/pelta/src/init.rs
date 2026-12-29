@@ -62,11 +62,20 @@ pub fn init(db: &Connection, file: Option<&str>, remove: bool) -> Result<String,
     Ok(lines.join("\n"))
 }
 
+/// The agents a person can ask, whether each is ready, and the one thing to do next.
 fn what_to_try(db: &Connection) -> String {
-    format!(
-        "agents you can ask:\n{}\ntry: tell your agent to have another agent run the tests with `pelta ask`",
-        run::list(db)
-    )
+    let agents = run::agents(db, true);
+    let mut lines = vec!["agents you can ask:".to_string()];
+    lines.extend(agents.iter().map(run::Agent::line));
+    lines.push(
+        if agents.iter().any(|agent| agent.trouble.is_none()) {
+            "next: in your project, tell your agent: Fix the failing tests. Don't run them yourself: have another agent run them with `pelta ask`, and keep going until they pass."
+        } else {
+            "next: install or sign in to one of them, then run `pelta init` again"
+        }
+        .to_string(),
+    );
+    lines.join("\n")
 }
 
 /// An app that starts Claude Code for you may give it its own config folder.

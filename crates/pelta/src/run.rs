@@ -16,6 +16,31 @@ const BUILT_IN: &[(&str, &[&str])] = &[
 /// A run that has not finished by then is stopped, so nothing is left running forever.
 const MAX_RUN: Duration = Duration::from_secs(30 * 60);
 
+/// How to ask an agent's own program whether its owner is signed in.
+struct SignIn {
+    program: &'static str,
+    check: &'static [&'static str],
+    /// What the check prints when nobody is signed in, compared without spaces or case.
+    signed_out: &'static str,
+    fix: &'static str,
+}
+
+const SIGN_INS: &[SignIn] = &[
+    SignIn {
+        program: "claude",
+        check: &["auth", "status"],
+        signed_out: "\"loggedin\":false",
+        fix: "claude auth login",
+    },
+    SignIn {
+        program: "codex",
+        check: &["login", "status"],
+        signed_out: "notloggedin",
+        fix: "codex login",
+    },
+];
+const SIGN_IN_CHECK: Duration = Duration::from_secs(5);
+
 pub fn argv(db: &Connection, agent: &str) -> Option<Vec<String>> {
     let stored: Option<String> = db
         .query_row(
@@ -45,8 +70,135 @@ pub fn is_customised(db: &Connection, agent: &str) -> bool {
     .is_some()
 }
 
-pub fn list(db: &Connection) -> String {
-    let mut lines = Vec::new();
+fn program_name(program: &str) -> &str {
+    let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
+    name.strip_suffix(".exe").unwrap_or(name)
+}
+
+fn sign_in(program: &str) -> Option<&'static SignIn> {
+    SIGN_INS
+        .iter()
+        .find(|known| known.program == program_name(program))
+}
+
+/// True if the program can be started: a path that exists, or a name found on PATH.
+pub fn is_installed(program: &str) -> bool {
+    if program.contains(['/', '\\']) {
+        return std::path::Path::new(program).is_file();
+    }
+    let Some(path) = std::env::var_os("PATH") else {
+        return false;
+    };
+    let endings: &[&str] = if cfg!(windows) {
+        &["", ".exe", ".cmd", ".bat"]
+    } else {
+        &[""]
+    };
+    std::env::split_paths(&path).any(|dir| {
+        endings
+            .iter()
+            .any(|ending| dir.join(format!("{program}{ending}")).is_file())
+    })
+}
+
+/// Asks the agent's own program. `None` when it does not say, so Pelta never guesses.
+fn is_signed_out(program: &str) -> Option<&'static SignIn> {
+    let known = sign_in(program)?;
+    let mut child = Command::new(program)
+        .args(known.check)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .ok()?;
+    let started = Instant::now();
+    while child.try_wait().ok()?.is_none() {
+        if started.elapsed() > SIGN_IN_CHECK {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let output = child.wait_with_output().ok()?;
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let said: String = said
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .flat_map(char::to_lowercase)
+        .collect();
+    said.contains(known.signed_out).then_some(known)
+}
+
+/// What stands between a person and asking this agent, if anything.
+fn trouble(db: &Connection, agent: &str, ask_the_program: bool) -> Option<String> {
+    let program = argv(db, agent)?.into_iter().next()?;
+    if !is_installed(&program) {
+        return Some("not installed".to_string());
+    }
+    if ask_the_program {
+        if let Some(known) = is_signed_out(&program) {
+            return Some(format!("signed out: run `{}`", known.fix));
+        }
+    }
+    None
+}
+
+/// What to do after an agent was unavailable, from what it said on its way out.
+pub fn way_back(db: &Connection, agent: &str, said: &str) -> String {
+    let program = argv(db, agent).and_then(|argv| argv.into_iter().next());
+    advice(agent, said, program.as_deref().and_then(sign_in))
+}
+
+fn advice(agent: &str, said: &str, known: Option<&SignIn>) -> String {
+    let again = "run the same `pelta ask` again";
+    if said.starts_with("could not start") {
+        return format!(
+            "your person installs it or sets another command with `pelta runner set {agent} <command...>`, then you {again}"
+        );
+    }
+    let lower = said.to_lowercase();
+    let about_sign_in = [
+        "authenticat",
+        "log in",
+        "login",
+        "logged in",
+        "sign in",
+        "api key",
+    ]
+    .iter()
+    .any(|word| lower.contains(word));
+    match known.filter(|_| about_sign_in) {
+        Some(known) => format!(
+            "your person signs in with `{}`, then you {again}",
+            known.fix
+        ),
+        None => format!("show your person what {agent} said; when it is fixed, {again}"),
+    }
+}
+
+pub struct Agent {
+    pub name: String,
+    pub command: String,
+    /// Why asking it would not work right now, if Pelta can tell.
+    pub trouble: Option<String>,
+}
+
+impl Agent {
+    pub fn line(&self) -> String {
+        match &self.trouble {
+            Some(trouble) => format!("{}: {}   ({trouble})", self.name, self.command),
+            None => format!("{}: {}", self.name, self.command),
+        }
+    }
+}
+
+/// Asking each program whether its owner is signed in takes a moment, so only setup does it.
+pub fn agents(db: &Connection, ask_the_programs: bool) -> Vec<Agent> {
     let mut names: Vec<String> = BUILT_IN.iter().map(|(name, _)| name.to_string()).collect();
     if let Ok(mut statement) = db.prepare("SELECT agent FROM runners ORDER BY agent") {
         if let Ok(rows) = statement.query_map([], |row| row.get::<_, String>(0)) {
@@ -57,11 +209,22 @@ pub fn list(db: &Connection) -> String {
             }
         }
     }
-    for name in names {
-        if let Some(argv) = argv(db, &name) {
-            lines.push(format!("{name}: {}", argv.join(" ")));
-        }
-    }
+    names
+        .into_iter()
+        .filter_map(|name| {
+            let command = argv(db, &name)?.join(" ");
+            let trouble = trouble(db, &name, ask_the_programs);
+            Some(Agent {
+                name,
+                command,
+                trouble,
+            })
+        })
+        .collect()
+}
+
+pub fn list(db: &Connection) -> String {
+    let lines: Vec<String> = agents(db, false).iter().map(Agent::line).collect();
     lines.join("\n")
 }
 
@@ -181,7 +344,12 @@ pub fn run(id: i64) {
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
-            settle(&mut db, id, "blocked", &format!("could not start `{}`: {error}. Check it is installed, or set another command with: pelta runner set {agent} <command...>", argv[0]));
+            settle(
+                &mut db,
+                id,
+                "unavailable",
+                &format!("could not start `{}`: {error}", argv[0]),
+            );
             return;
         }
     };
@@ -202,18 +370,55 @@ pub fn run(id: i64) {
     let said = std::fs::read(&log_path)
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
         .unwrap_or_default();
-    let why = match exit {
-        Some(status) => format!("{agent} finished without answering ({status})."),
-        None => format!(
-            "{agent} was stopped after {} minutes without answering.",
-            MAX_RUN.as_secs() / 60
+    // An agent that ends in an error never got through the work: its owner has something to fix.
+    let (state, why) = match exit {
+        Some(status) if !status.success() => (
+            "unavailable",
+            format!("{agent} ended in an error before answering ({status})."),
+        ),
+        Some(status) => (
+            "blocked",
+            format!("{agent} finished without answering ({status})."),
+        ),
+        None => (
+            "blocked",
+            format!(
+                "{agent} was stopped after {} minutes without answering.",
+                MAX_RUN.as_secs() / 60
+            ),
         ),
     };
     // Does nothing if the agent already answered.
     settle(
         &mut db,
         id,
-        "blocked",
+        state,
         &format!("{why} It said:\n{}", clip(&said, 1_200)),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_signed_out_agent_gets_its_own_sign_in_command() {
+        let said = "claude ended in an error before answering (exit status: 1). It said:\nFailed to authenticate: OAuth session expired";
+        assert_eq!(
+            advice("claude", said, sign_in("/opt/bin/claude")),
+            "your person signs in with `claude auth login`, then you run the same `pelta ask` again"
+        );
+        assert_eq!(
+            advice("tester", said, sign_in("my-agent")),
+            "show your person what tester said; when it is fixed, run the same `pelta ask` again"
+        );
+    }
+
+    #[test]
+    fn a_missing_program_is_told_apart_from_one_that_exists() {
+        assert!(!is_installed("surely-no-such-program-here"));
+        assert!(!is_installed("/surely/no/such/program"));
+        let this_test = std::env::current_exe().unwrap();
+        assert!(is_installed(&this_test.to_string_lossy()));
+    }
 }

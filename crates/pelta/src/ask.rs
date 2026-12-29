@@ -3,6 +3,9 @@
 //! A chain is one back-and-forth between an asker and another agent: ask, fail, fix, ask again.
 //! It ends when the answer is `pass`, after `MAX_ROUNDS` answers without one, or when the other
 //! agent could not do the work. Asking again without changing anything is refused.
+//!
+//! An agent that never got to the work (not signed in, not installed, crashed) is `unavailable`.
+//! That is for a person to fix outside the repository, so the asker may simply ask again.
 
 use crate::store::now;
 use crate::text::clip;
@@ -12,6 +15,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 pub const MAX_ROUNDS: i64 = 5;
+/// Asking an agent that stays unavailable costs the asker a turn each time, so this ends too.
+const MAX_UNAVAILABLE: usize = 3;
 const REQUEST_CHARS: usize = 2_000;
 const ANSWER_CHARS: usize = 4_000;
 /// Agents run commands with a time limit of about two minutes, so the default wait stays under it.
@@ -93,10 +98,16 @@ pub fn ask(db: &mut Connection, cwd: &Path, agent: &str, body: &str, wait: Optio
             "pelta answer --blocked \"<what you would need>\"",
         );
     }
-    if run::argv(db, agent).is_none() {
+    let Some(argv) = run::argv(db, agent) else {
         return cannot(
             &format!("no agent named `{agent}`"),
             "pelta runner   (lists agents; `pelta runner set <agent> <command...>` adds one)",
+        );
+    };
+    if !run::is_installed(&argv[0]) {
+        return cannot(
+            &format!("`{}` is not installed on this computer", argv[0]),
+            "pelta runner   (lists agents you can ask; your person can install this one)",
         );
     }
     let project = git::project(cwd);
@@ -145,7 +156,10 @@ pub fn ask(db: &mut Connection, cwd: &Path, agent: &str, body: &str, wait: Optio
                             code: 3,
                         };
                     }
-                    if fingerprint.is_some() && fingerprint == previous_fingerprint {
+                    if previous_state == "fail"
+                        && fingerprint.is_some()
+                        && fingerprint == previous_fingerprint
+                    {
                         return Outcome {
                             text: format!(
                                 "not sent: nothing changed since r{previous_id} failed\nnext: change the code, then ask again"
@@ -195,7 +209,7 @@ pub fn ask(db: &mut Connection, cwd: &Path, agent: &str, body: &str, wait: Optio
         settle(
             db,
             id,
-            "blocked",
+            "unavailable",
             &format!("Pelta could not start the run: {error}"),
         );
     }
@@ -278,6 +292,7 @@ pub fn report(db: &Connection, id: i64, mark_delivered: bool) -> Outcome {
             ),
             1,
         ),
+        ("unavailable", _) => (format!("\nnext: {}", run::way_back(db, &agent, &answer)), 1),
         _ => (
             "\nnext: fix it, then run the same `pelta ask` again".to_string(),
             1,
@@ -314,6 +329,8 @@ pub fn settle(db: &mut Connection, id: i64, state: &str, answer: &str) -> bool {
     let stop = match state {
         "pass" => None,
         "blocked" => Some(format!("{agent} could not do r{id}")),
+        "unavailable" => (unavailable_in_a_row(&tx, chain) >= MAX_UNAVAILABLE)
+            .then(|| format!("{agent} was unavailable {MAX_UNAVAILABLE} times in a row")),
         _ if round >= MAX_ROUNDS => {
             Some(format!("{MAX_ROUNDS} rounds with {agent} without a pass"))
         }
@@ -324,9 +341,15 @@ pub fn settle(db: &mut Connection, id: i64, state: &str, answer: &str) -> bool {
         (_, Some(_)) => "stopped",
         _ => "open",
     };
+    // A request the agent never got to does not use up one of the rounds.
+    let rounds = if state == "unavailable" {
+        round - 1
+    } else {
+        round
+    };
     let _ = tx.execute(
         "UPDATE chains SET state = ?2, rounds = ?3, why = ?4 WHERE id = ?1",
-        (chain, chain_state, round, &stop),
+        (chain, chain_state, rounds, &stop),
     );
     if let Some(why) = &stop {
         let _ = tx.execute(
@@ -335,6 +358,23 @@ pub fn settle(db: &mut Connection, id: i64, state: &str, answer: &str) -> bool {
         );
     }
     tx.commit().is_ok()
+}
+
+fn unavailable_in_a_row(db: &Connection, chain: i64) -> usize {
+    let Ok(mut statement) =
+        db.prepare("SELECT state FROM requests WHERE chain = ?1 ORDER BY id DESC LIMIT ?2")
+    else {
+        return 0;
+    };
+    let Ok(states) = statement.query_map((chain, MAX_UNAVAILABLE as i64), |row| {
+        row.get::<_, String>(0)
+    }) else {
+        return 0;
+    };
+    states
+        .flatten()
+        .take_while(|state| state == "unavailable")
+        .count()
 }
 
 pub fn answer(db: &mut Connection, id: Option<i64>, state: &str, text: &str) -> Outcome {
@@ -383,31 +423,96 @@ pub fn answer(db: &mut Connection, id: Option<i64>, state: &str, text: &str) -> 
     }
 }
 
-pub fn resume(db: &Connection, cwd: &Path) -> Outcome {
+/// A loop that waits for a person: the request it stopped on, why, and its project.
+struct Stopped {
+    request: i64,
+    why: String,
+    project: String,
+}
+
+fn stopped(db: &Connection) -> Vec<Stopped> {
+    let Ok(mut statement) = db.prepare(
+        "SELECT (SELECT MAX(id) FROM requests WHERE chain = c.id), c.why, c.project FROM chains c WHERE c.state = 'stopped' ORDER BY c.id",
+    ) else {
+        return Vec::new();
+    };
+    let Ok(rows) = statement.query_map([], |row| {
+        Ok(Stopped {
+            request: row.get(0)?,
+            why: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+            project: row.get(2)?,
+        })
+    }) else {
+        return Vec::new();
+    };
+    rows.flatten().collect()
+}
+
+/// Lets stopped loops ask again: the one a request belongs to, or all of this project's.
+pub fn resume(db: &Connection, cwd: &Path, request: Option<i64>) -> Outcome {
     let project = git::project(cwd);
-    let count = db
-        .execute(
-            "UPDATE chains SET state = 'closed' WHERE project = ?1 AND state = 'stopped'",
-            [&project],
-        )
-        .unwrap_or(0);
-    let _ = db.execute("DELETE FROM alerts WHERE project = ?1", [&project]);
+    let all = stopped(db);
+    let (chosen, elsewhere): (Vec<&Stopped>, Vec<&Stopped>) = all
+        .iter()
+        .partition(|stuck| request.map_or(stuck.project == project, |id| stuck.request == id));
+    if chosen.is_empty() {
+        return match (request, elsewhere.first()) {
+            (Some(id), _) => cannot(&format!("r{id} is not stopped"), "pelta status"),
+            (None, None) => Outcome {
+                text: "nothing is stopped".to_string(),
+                code: 0,
+            },
+            (None, Some(first)) => {
+                let mut lines = vec!["nothing is stopped in this folder".to_string()];
+                lines.extend(elsewhere.iter().map(|stuck| {
+                    format!(
+                        "stopped: {} (r{}) in {}",
+                        stuck.why,
+                        stuck.request,
+                        git::folder(&stuck.project)
+                    )
+                }));
+                lines.push(format!("next: pelta resume r{}", first.request));
+                Outcome {
+                    text: lines.join("\n"),
+                    code: 1,
+                }
+            }
+        };
+    }
+    for stuck in &chosen {
+        let _ = db.execute(
+            "UPDATE chains SET state = 'closed' WHERE state = 'stopped' AND id = (SELECT chain FROM requests WHERE id = ?1)",
+            [stuck.request],
+        );
+        let _ = db.execute(
+            "DELETE FROM alerts WHERE project = ?1 AND body LIKE ?2",
+            (&stuck.project, format!("%(r{})", stuck.request)),
+        );
+    }
     Outcome {
-        text: format!("resumed: {count} stopped loop(s) may ask again"),
+        text: format!("resumed: {} stopped loop(s) may ask again", chosen.len()),
         code: 0,
     }
 }
 
+/// What is open in this project, and everything that waits for a person, wherever it is.
 pub fn status(db: &Connection, cwd: &Path) -> Outcome {
     let project = git::project(cwd);
-    let mut lines = Vec::new();
-    if let Ok(mut alerts) = db.prepare("SELECT body FROM alerts WHERE project = ?1 ORDER BY id") {
-        if let Ok(rows) = alerts.query_map([&project], |row| row.get::<_, String>(0)) {
-            for body in rows.flatten() {
-                lines.push(format!("needs a person: {body}   (then: pelta resume)"));
-            }
-        }
-    }
+    let mut lines: Vec<String> = stopped(db)
+        .iter()
+        .map(|stuck| {
+            let place = if stuck.project == project {
+                String::new()
+            } else {
+                format!(" in {}", git::folder(&stuck.project))
+            };
+            format!(
+                "needs a person: {} (r{}){place}   (then: pelta resume r{})",
+                stuck.why, stuck.request, stuck.request
+            )
+        })
+        .collect();
     if let Ok(mut open) = db.prepare(
         "SELECT r.id, r.state, r.round, c.agent FROM chains c JOIN requests r ON r.chain = c.id WHERE c.project = ?1 AND c.state = 'open' AND r.id = (SELECT MAX(id) FROM requests WHERE chain = c.id) ORDER BY r.id",
     ) {
