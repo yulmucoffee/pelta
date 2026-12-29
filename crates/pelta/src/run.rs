@@ -251,6 +251,12 @@ pub fn start(id: i64) -> Result<(), String> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    on_its_own(&mut command);
+    command.spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// Cuts a child loose from the terminal and the process that starts it.
+pub fn on_its_own(command: &mut Command) {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -263,7 +269,6 @@ pub fn start(id: i64) -> Result<(), String> {
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
         command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
     }
-    command.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 fn prompt(id: i64, round: i64, body: &str) -> String {

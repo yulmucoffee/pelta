@@ -78,6 +78,30 @@ fn what_to_try(db: &Connection) -> String {
     lines.join("\n")
 }
 
+/// Whether Claude Code is on this computer, and whether Pelta's hooks are in its settings.
+pub fn claude_code() -> &'static str {
+    let Some(dir) = claude_config_dir().filter(|dir| dir.is_dir()) else {
+        return "not installed";
+    };
+    let connected = read(&dir.join("settings.json")).is_ok_and(|settings| {
+        settings
+            .get("hooks")
+            .and_then(Value::as_object)
+            .is_some_and(|hooks| {
+                hooks
+                    .values()
+                    .filter_map(Value::as_array)
+                    .flatten()
+                    .any(is_ours)
+            })
+    });
+    if connected {
+        "connected"
+    } else {
+        "not connected"
+    }
+}
+
 /// An app that starts Claude Code for you may give it its own config folder.
 fn claude_config_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|dir| !dir.is_empty()) {

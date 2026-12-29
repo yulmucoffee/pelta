@@ -152,6 +152,16 @@ fn hook_input(world: &World, session: &str, command: &str) -> String {
     .to_string()
 }
 
+/// One request to the screen's server, written as a browser would, and everything it sends back.
+fn http(host: &str, request: &str) -> String {
+    use std::io::Read;
+    let mut stream = std::net::TcpStream::connect(host).unwrap();
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut answer = String::new();
+    let _ = stream.read_to_string(&mut answer);
+    answer
+}
+
 fn first_line(text: &str) -> &str {
     text.lines().next().unwrap_or("")
 }
@@ -503,6 +513,25 @@ fn the_session_that_ran_the_command_is_the_asker() {
 }
 
 #[test]
+fn a_new_session_is_told_once_that_pelta_is_here() {
+    let world = World::new();
+    let start = |source: &str, env: &[(&str, &str)]| {
+        let input = serde_json::json!({"session_id": "s", "cwd": world.repo(), "source": source});
+        world.pelta_as(
+            &["hook", "claude-code", "SessionStart"],
+            env,
+            &input.to_string(),
+        )
+    };
+    let told = r#"{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Pelta is installed on this computer. When your person mentions Pelta, run `pelta --help`."}}"#;
+    for source in ["startup", "clear", "compact"] {
+        assert_eq!(start(source, &[]).out, told, "{source}");
+    }
+    assert_eq!(start("resume", &[]).out, "");
+    assert_eq!(start("startup", &[("PELTA_REQUEST", "1")]).out, "");
+}
+
+#[test]
 fn a_hook_never_fails_and_says_nothing_when_there_is_nothing() {
     let world = World::new();
     for (event, input) in [
@@ -630,4 +659,93 @@ fn outside_git_the_loop_still_runs() {
         first_line(&outside(&["ask", "tester", "check"]).out),
         "r2 fail (tester, round 2 of 5)"
     );
+}
+
+#[test]
+fn the_screen_serves_one_page_to_this_computer_and_ends_when_it_closes() {
+    use std::io::{BufRead, BufReader};
+    let world = World::new();
+    world.agent("blocked");
+    assert_eq!(world.ask().code, 1);
+
+    let shown = world.pelta(&["show", "--print"]);
+    assert_eq!(shown.code, 0, "{}", shown.err);
+    let (host, secret) = shown
+        .out
+        .strip_prefix("http://")
+        .and_then(|rest| rest.trim_end_matches('/').split_once('/'))
+        .expect("an address with a secret in it");
+    assert!(host.starts_with("127.0.0.1:"), "{host}");
+    assert_eq!(secret.len(), 32);
+    let get = |path: &str, host_header: &str| {
+        http(
+            host,
+            &format!("GET {path} HTTP/1.1\r\nHost: {host_header}\r\n\r\n"),
+        )
+    };
+    let post = |action: &str, origin: &str, body: &str| {
+        http(
+            host,
+            &format!(
+                "POST /{secret}/{action} HTTP/1.1\r\nHost: {host}\r\n{origin}Content-Length: {}\r\n\r\n{body}",
+                body.len()
+            ),
+        )
+    };
+
+    let page = get(&format!("/{secret}/"), host);
+    assert!(page.starts_with("HTTP/1.1 200 OK"), "{page}");
+    assert!(page.contains("<title>Pelta</title>"));
+    let wrong = "0".repeat(32);
+    assert!(get(&format!("/{wrong}/"), host).starts_with("HTTP/1.1 404"));
+    assert!(get("/", host).starts_with("HTTP/1.1 404"));
+    assert!(get(&format!("/{secret}/"), "pelta.example").starts_with("HTTP/1.1 404"));
+
+    let mut events = std::net::TcpStream::connect(host).unwrap();
+    write!(
+        events,
+        "GET /{secret}/events HTTP/1.1\r\nHost: {host}\r\n\r\n"
+    )
+    .unwrap();
+    let mut lines = BufReader::new(events.try_clone().unwrap()).lines();
+    let mut next_data = || {
+        lines
+            .by_ref()
+            .map_while(Result::ok)
+            .find_map(|line| line.strip_prefix("data: ").map(str::to_string))
+            .expect("the screen sends what it shows")
+    };
+    let data = next_data();
+    assert!(data.contains("\"name\":\"repo\""), "{data}");
+    assert!(
+        data.contains("\"body\":\"run the tests and report\""),
+        "{data}"
+    );
+    assert!(data.contains("\"chain_state\":\"stopped\""), "{data}");
+
+    assert!(post("resume", "", "r1").starts_with("HTTP/1.1 404"));
+    assert!(post("resume", "Origin: http://pelta.example\r\n", "r1").starts_with("HTTP/1.1 404"));
+    assert_eq!(
+        first_line(&world.pelta(&["status"]).out),
+        "needs a person: tester could not do r1 (r1)   (then: pelta resume r1)"
+    );
+    let resumed = post("resume", &format!("Origin: http://{host}\r\n"), "r1");
+    assert!(resumed.starts_with("HTTP/1.1 200 OK"), "{resumed}");
+    assert!(
+        resumed.ends_with("resumed: 1 stopped loop(s) may ask again"),
+        "{resumed}"
+    );
+    assert_eq!(world.pelta(&["status"]).out, "nothing open");
+    assert!(next_data().contains("\"chain_state\":\"closed\""));
+
+    drop(lines);
+    drop(events);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while std::net::TcpStream::connect(host).is_ok() {
+        assert!(
+            Instant::now() < deadline,
+            "the screen kept running after its page closed"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
 }

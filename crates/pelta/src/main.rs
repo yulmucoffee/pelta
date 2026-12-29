@@ -7,6 +7,7 @@ mod init;
 mod run;
 mod store;
 mod text;
+mod view;
 
 use ask::Outcome;
 use std::process::ExitCode;
@@ -19,6 +20,8 @@ pelta: agents asking each other, without a person in between
   pelta wait <id>                  keep waiting for an answer
   pelta answer --pass|--fail|--blocked \"<result>\"   reply to the request you were sent
   pelta status                     what is open, and what waits on a person
+
+  pelta show                       open the screen in the browser, for your person
 
 for people:
   pelta init                       connect your agents (run once)
@@ -62,6 +65,12 @@ fn main() -> ExitCode {
             }
         }),
         ["init", rest @ ..] => command_init(rest),
+        ["show"] => command_show(false),
+        ["show", "--print"] => command_show(true),
+        ["serve"] => {
+            view::serve();
+            return ExitCode::SUCCESS;
+        }
         #[cfg(feature = "dev-fake")]
         ["fake", mode, ..] => fake(mode),
         [other, ..] => cannot(&format!("no command `{other}`"), "pelta --help"),
@@ -201,6 +210,24 @@ fn command_init(args: &[&str]) -> Outcome {
         },
         Err(error) => cannot(&error, "pelta --help"),
     })
+}
+
+fn command_show(print: bool) -> Outcome {
+    if let Err(error) = store::open() {
+        return cannot(
+            &error,
+            "check that folder can be written, or set PELTA_HOME to one that can",
+        );
+    }
+    match view::start() {
+        Ok(address) if print => done(address),
+        Ok(address) if view::open(&address) => done("opened the screen in the browser".to_string()),
+        Ok(_) => cannot(
+            "could not open a browser on this computer",
+            "pelta show --print   (your person runs it and opens the address it prints)",
+        ),
+        Err(error) => cannot(&error, "pelta show"),
+    }
 }
 
 /// Tests only: stands in for another agent. Started by `pelta run` like a real one.
