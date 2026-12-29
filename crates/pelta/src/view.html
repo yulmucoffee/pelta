@@ -47,6 +47,7 @@ svg.l{position:absolute;left:var(--left);top:0;width:calc(100% - var(--left));he
 .e .w{color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .e .x{white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 .e .x.all{display:block}
+.more{justify-self:start;height:32px;padding:0 8px;margin-left:-8px;color:var(--dim)}
 .pass{color:var(--green)}.fail{color:var(--red)}.blocked,.unavailable{color:var(--amber)}
 .set{max-width:640px;display:grid;gap:4px}
 .s{display:grid;grid-template-columns:120px minmax(0,1fr) auto;column-gap:16px;align-items:center;min-height:40px}
@@ -76,7 +77,7 @@ const T = KO ? {
   sentence: '실패하는 테스트를 고쳐줘. 테스트는 직접 돌리지 말고 `pelta ask claude`로 다른 에이전트에게 시키고, 통과할 때까지 계속해.',
   blocked: (a) => `${a}가 확인하지 못했어요`, unavailable: (a) => `${a}가 시작하지 못했어요`, rounds: (a) => `${a}와 다섯 번 해도 통과하지 못했어요`,
   resume: '다시 묻게 하기', copy: '복사', copied: '복사됨', ranges: ['10분', '1시간', '오늘', '1주'], now: '지금', agent: '에이전트', commits: '커밋',
-  state: { pass: '통과', fail: '실패', blocked: '확인 못 함', unavailable: '시작 못 함', running: '확인하는 중' }, log: '로그',
+  state: { pass: '통과', fail: '실패', blocked: '확인 못 함', unavailable: '시작 못 함', running: '확인하는 중' }, log: '로그', more: (n) => `${n}개 더 보기`,
   waiting: '답을 기다리는 중', turn: '고칠 차례', stopped: '멈춤', working: '작업 중', idle: '쉬는 중',
   agents: '에이전트', ready: '준비됨', 'not installed': '설치 안 됨', hooks: 'Claude Code 연결', on: '연결됨', off: '연결 안 됨', connect: '연결', disconnect: '끊기',
   gone: '화면이 끝났어요. 터미널에서 pelta show를 다시 실행하세요.', settings: '설정', back: '뒤로',
@@ -85,7 +86,7 @@ const T = KO ? {
   sentence: "Fix the failing tests. Don't run them yourself: have another agent run them with `pelta ask claude`, and keep going until they pass.",
   blocked: (a) => `${a} could not do the check`, unavailable: (a) => `${a} could not start`, rounds: (a) => `Five rounds with ${a} without a pass`,
   resume: 'Let it ask again', copy: 'Copy', copied: 'Copied', ranges: ['10 min', '1 hour', 'Today', '1 week'], now: 'Now', agent: 'Agent', commits: 'Commits',
-  state: { pass: 'Pass', fail: 'Fail', blocked: 'Could not check', unavailable: 'Could not start', running: 'Checking' }, log: 'Log',
+  state: { pass: 'Pass', fail: 'Fail', blocked: 'Could not check', unavailable: 'Could not start', running: 'Checking' }, log: 'Log', more: (n) => `${n} more`,
   waiting: 'Waiting for the answer', turn: 'Its turn to fix', stopped: 'Stopped', working: 'Working', idle: 'Idle',
   agents: 'Agents', ready: 'Ready', 'not installed': 'Not installed', hooks: 'Claude Code hooks', on: 'Connected', off: 'Not connected', connect: 'Connect', disconnect: 'Disconnect',
   gone: 'This screen has ended. Run pelta show again in your terminal.', settings: 'Settings', back: 'Back',
@@ -96,7 +97,8 @@ const TONE = { pass: 'var(--green)', fail: 'var(--red)', blocked: 'var(--amber)'
 const SVG = 'http://www.w3.org/2000/svg';
 const $ = (id) => document.getElementById(id);
 let D = null, range = null, settings = false;
-const open = new Set(), whole = new Set();
+const open = new Set(), whole = new Set(), long = new Set();
+const LOG = 8, APART = 18;
 
 function h(tag, props, ...kids) {
   const el = document.createElement(tag);
@@ -184,7 +186,10 @@ function render() {
   $('axis').replaceChildren(...ticks);
   $('axis').hidden = settings || !D.projects.length;
 
-  const shown = D.projects.map((p) => project(p, from, now, span, x, width)).filter(Boolean);
+  const order = (p) => [p.requests.some((r) => r.chain_state === 'stopped') ? 1 : 0,
+    Math.max(0, ...p.requests.map((r) => r.answered || r.asked), ...p.sessions.map((v) => v.seen), ...p.commits.map((c) => c.at))];
+  const first = (a, b) => { const [ua, ta] = order(a), [ub, tb] = order(b); return ub - ua || tb - ta; };
+  const shown = [...D.projects].sort(first).map((p) => project(p, from, now, span, x, width)).filter(Boolean);
   const line = h('div', { id: 'nowline', style: `left:calc(var(--left) + ${width}px)` });
   $('projects').replaceChildren(line, ...shown);
   $('projects').hidden = settings;
@@ -206,7 +211,7 @@ function project(p, from, now, span, x, width) {
   const at = new Map();
   p.lanes.forEach((lane, i) => { if (used.has(i)) at.set(i, at.size); });
   const y = (lane) => at.get(lane) * 32 + 16;
-  const doing = new Map(), halted = new Set();
+  const doing = new Map(), halted = new Set(), marks = [];
   const path = (d, color, extra) => svg.append(s('path', { d, stroke: color, ...extra }));
   const dotted = { 'stroke-dasharray': '1 5' };
 
@@ -222,7 +227,7 @@ function project(p, from, now, span, x, width) {
       path(`M${a} ${y(r.from)}L${a + slope} ${y(r.to)}H${b}`, theirs);
       if (r.answered) {
         path(`M${b} ${y(r.to)}L${b + slope} ${y(r.from)}`, theirs);
-        svg.append(mark(r.state, b, y(r.to)));
+        marks.push([r.to, b, r.state]);
       } else {
         svg.append(s('circle', { cx: b, cy: y(r.to), r: 4, fill: theirs }), s('circle', { cx: b, cy: y(r.from), r: 4, fill: mine }));
       }
@@ -231,6 +236,12 @@ function project(p, from, now, span, x, width) {
       doing.set(r.from, [r.chain_state === 'stopped' ? T.stopped : !r.answered ? T.waiting : r.state === 'pass' ? '' : T.turn]);
     });
   }
+  // Answers that land on top of each other show as the latest one. The log has the rest.
+  marks.sort((a, b) => a[1] - b[1]);
+  marks.forEach(([lane, at, state], i) => {
+    const hidden = marks.slice(i + 1).some(([later, x]) => later === lane && x - at < APART);
+    if (!hidden) svg.append(mark(state, at, y(lane)));
+  });
   const busy = new Map();
   for (const r of requests) for (const lane of [r.from, r.to]) busy.set(lane, Math.max(busy.get(lane) || from, r.answered || now));
   const drawn = new Set();
@@ -277,12 +288,14 @@ function log(p, requests, commits, span) {
   }
   for (const c of commits) entries.push([c.at, c.hash, T.commits, null, c.subject]);
   entries.sort((a, b) => b[0] - a[0]);
-  return h('div', { class: 'log' }, h('h2', {}, T.log), ...entries.map(([t, id, who, state, text]) => {
+  const all = long.has(p.folder), rest = entries.length - LOG;
+  const more = !all && rest > 0 && h('button', { class: 'more', onclick: () => { long.add(p.folder); render(); } }, T.more(rest));
+  return h('div', { class: 'log' }, h('h2', {}, T.log), ...entries.slice(0, all ? entries.length : LOG).map(([t, id, who, state, text]) => {
     const key = `${p.folder} ${id}`;
     const body = h('span', { class: whole.has(key) ? 'x all' : 'x', onclick: () => { whole.has(key) ? whole.delete(key) : whole.add(key); body.classList.toggle('all'); } },
       state ? h('b', { class: state }, `${T.state[state]} `) : '', text || '');
     return h('div', { class: 'e' }, h('span', { class: 't' }, clock(t, span)), h('span', { class: 'w' }, who), body);
-  }));
+  }), more);
 }
 
 function panel() {
