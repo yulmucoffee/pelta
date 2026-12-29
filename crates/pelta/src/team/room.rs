@@ -102,12 +102,23 @@ impl Drop for Made {
     }
 }
 
+/// A room under a linked folder goes by where it is, so that the run, its sandbox and what it
+/// starts all mean the same folder. Windows resolves a path into a form git does not take.
+fn where_it_really_is(folder: PathBuf) -> PathBuf {
+    if cfg!(windows) {
+        return folder;
+    }
+    folder.canonicalize().unwrap_or(folder)
+}
+
 /// A copy of one commit that shares nothing with the folder it came from: no settings, no
 /// hooks, no history, and no way back to it. The commit is fetched from the project's origin
 /// as its owner would fetch it, unless the folder already holds it.
 fn make(rooms: &Path, folder: &Path, commit: &str) -> Result<Made, &'static str> {
     clear_away(rooms);
     let root = rooms.join(store::random(8).map_err(|_| "agent-error")?);
+    std::fs::create_dir_all(&root).map_err(|_| "agent-error")?;
+    let root = where_it_really_is(root);
     let made = Made {
         tree: root.join("tree"),
         tmp: root.join("tmp"),
