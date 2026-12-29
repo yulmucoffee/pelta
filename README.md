@@ -14,7 +14,7 @@ step 0: measurements that decide whether the design's targets are reachable.
 
 | Question | Result | Where |
 | --- | --- | --- |
-| How long does a hook take? | 1.0 ms doing nothing, 1.4 ms reading one row from a local SQLite file (median, Linux) | [docs/measurements.md](docs/measurements.md#hook-time) |
+| How long does a hook take? | Reading one row from a local SQLite file: 1.3 to 1.4 ms on Linux, 2.6 ms on macOS, 7.1 ms on Windows (medians). Doing nothing: 1.0 ms on Linux | [docs/measurements.md](docs/measurements.md#hook-time) |
 | How big is the binary? | 0.28 MB without SQLite, 2.13 MB with it | [docs/measurements.md](docs/measurements.md#binary-size) |
 | Can an agent approve a request on its owner's behalf in Claude Code? | No, in the three ways tried | [docs/measurements.md](docs/measurements.md#claude-code) |
 

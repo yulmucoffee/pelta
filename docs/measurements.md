@@ -18,8 +18,19 @@ time is added to every tool call of every agent. The design's target is 5 ms.
 - Linux 6.18 x86_64, 4 virtual cores (Intel Xeon 2.30 GHz), release build, 2026-12-29.
 - Starting any process from this machine costs about 0.9 ms (`/bin/true` from Python, median of
   1,000), so the hook's own work is about 0.1 ms without SQLite and 0.5 ms with it.
-- Not measured: macOS and Windows, where starting a process costs more; a cold first run; a hub
-  that is not a local file.
+- Not measured: a cold first run; a hub that is not a local file.
+
+On GitHub's hosted runners, with the SQLite read, 300 runs each (first run of the `check` workflow,
+2026-12-29):
+
+| Runner | Median | 95th | 99th | Slowest |
+| --- | --- | --- | --- | --- |
+| `ubuntu-latest` | 1.31 ms | 1.37 ms | 1.43 ms | 1.45 ms |
+| `macos-latest` (macos-26-arm64) | 2.62 ms | 2.97 ms | 3.15 ms | 3.66 ms |
+| `windows-latest` | 7.13 ms | 8.38 ms | 8.91 ms | 11.43 ms |
+
+Windows misses the 5 ms target. How much of that is the cost of starting any process there is not
+known yet: the workflow now also times the variant that does nothing, which is that floor.
 
 ## Binary size
 
