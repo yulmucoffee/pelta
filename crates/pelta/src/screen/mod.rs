@@ -7,7 +7,7 @@
 //! website cannot know it, and cannot reach the server under another name.
 
 use crate::core::store::{self, now};
-use crate::core::{agent, ask, git, init, run};
+use crate::core::{agent, ask, git, init, person, run};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -45,12 +45,14 @@ const BEFORE_FIRST_PAGE: Duration = Duration::from_secs(60);
 const AGENTS_FOR: Duration = Duration::from_secs(60);
 const REQUEST_LIMIT: u64 = 16 * 1024;
 
-/// The address comes back through a pipe, so it is never on disk or in a list of running programs.
-pub fn start() -> Result<String, String> {
+/// The address comes back through a pipe, so Pelta never writes it down. The browser that opens it
+/// is given it, as any page's address is. `serve` is a person's call, and the pass lets this one start.
+pub fn start(db: &Connection) -> Result<String, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let once = person::pass(db, &["serve"]).ok_or("the screen did not start")?;
     let mut command = Command::new(exe);
     command
-        .arg("serve")
+        .args(["serve", person::PASS_FLAG, &once])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -67,15 +69,26 @@ pub fn start() -> Result<String, String> {
     Ok(address)
 }
 
+/// Whoever holds the address can change settings on the page. It goes to the system's own opener,
+/// not to whatever a changed `PATH` or `BROWSER` would put in its place.
 pub fn open(address: &str) -> bool {
     let mut command = if cfg!(target_os = "macos") {
-        Command::new("open")
+        Command::new("/usr/bin/open")
     } else if cfg!(windows) {
         let mut command = Command::new("cmd");
         command.args(["/C", "start", ""]);
         command
     } else {
-        Command::new("xdg-open")
+        let Some(opener) = ["/usr/bin", "/bin", "/usr/local/bin"]
+            .iter()
+            .map(|folder| Path::new(folder).join("xdg-open"))
+            .find(|opener| opener.is_file())
+        else {
+            return false;
+        };
+        let mut command = Command::new(opener);
+        command.env_remove("BROWSER");
+        command
     };
     command
         .arg(address)
@@ -105,11 +118,14 @@ pub fn serve() {
     let Ok(port) = listener.local_addr().map(|address| address.port()) else {
         return;
     };
+    let Ok(secret) = store::random(16) else {
+        return;
+    };
     let server = Arc::new(Server {
         host: format!("127.0.0.1:{port}"),
-        secret: secret(),
-        last_shown: std::fs::read_to_string(shown_at())
-            .ok()
+        secret,
+        last_shown: shown_at()
+            .and_then(|at| std::fs::read_to_string(at).ok())
             .and_then(|at| at.trim().parse().ok()),
         pages: AtomicUsize::new(0),
         shown: Mutex::new((0, Arc::new(String::from("{}")))),
@@ -128,21 +144,8 @@ pub fn serve() {
     }
 }
 
-fn shown_at() -> std::path::PathBuf {
-    store::home().join("shown")
-}
-
-/// The standard library has no random numbers of its own, but it seeds its hash maps from the
-/// operating system. Hashing with those hidden keys gives a value nobody outside can predict.
-fn secret() -> String {
-    use std::hash::{BuildHasher, Hasher};
-    (0..2)
-        .map(|part| {
-            let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
-            hasher.write_u8(part);
-            format!("{:016x}", hasher.finish())
-        })
-        .collect()
+fn shown_at() -> Option<std::path::PathBuf> {
+    store::home().map(|home| home.join("shown"))
 }
 
 fn watch(server: &Server) {
@@ -314,7 +317,9 @@ fn events(server: &Server, mut stream: &TcpStream) -> std::io::Result<()> {
         }
     }
     server.pages.fetch_add(1, Ordering::SeqCst);
-    let _ = std::fs::write(shown_at(), now().to_string());
+    if let Some(at) = shown_at() {
+        let _ = std::fs::write(at, now().to_string());
+    }
     let _open = Open(&server.pages);
 
     stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n")?;
@@ -367,7 +372,7 @@ fn agents_now(db: &Connection) -> Value {
     let agents: Vec<Value> = run::agents(db, true)
         .iter()
         .map(|agent| {
-            let changed = !init::is_standard(&agent.name, &agent.command);
+            let changed = run::is_customised(db, &agent.name);
             json!({"name": agent.name, "command": changed.then_some(&agent.command), "trouble": agent.trouble})
         })
         .collect();
@@ -408,7 +413,7 @@ fn data(db: &Connection, agents: Value, last_shown: Option<i64>) -> Value {
     let harness = harnesses(db);
 
     if let Ok(mut statement) = db.prepare(
-        "SELECT c.project, c.asker, c.agent, c.state, c.why, c.id, r.id, r.round, r.state, r.body, r.answer, r.created, r.answered, r.cwd \
+        "SELECT c.project, c.asker, c.agent, c.state, c.why, c.id, r.id, r.round, r.state, r.body, r.answer, r.created, r.answered, r.cwd, r.note \
          FROM requests r JOIN chains c ON c.id = r.chain \
          WHERE r.created >= ?1 OR c.state = 'stopped' ORDER BY r.id",
     ) {
@@ -424,7 +429,7 @@ fn data(db: &Connection, agents: Value, last_shown: Option<i64>) -> Value {
             project.remember(&text(13).unwrap_or_default());
             project.requests.push(json!({
                 "id": number(6), "round": number(7), "state": text(8), "body": text(9),
-                "answer": text(10), "asked": number(11), "answered": number(12),
+                "answer": text(10), "note": text(14), "asked": number(11), "answered": number(12),
                 "chain": number(5), "chain_state": text(3), "why": text(4),
                 "from": from, "to": to,
             }));
@@ -544,12 +549,5 @@ mod tests {
         let page = page();
         assert!(!page.contains("logos/"));
         assert_eq!(page.matches("url(\"data:image/svg+xml,%3Csvg").count(), 3);
-    }
-
-    #[test]
-    fn each_run_gets_another_secret() {
-        let (one, other) = (secret(), secret());
-        assert_eq!(one.len(), 32);
-        assert_ne!(one, other);
     }
 }

@@ -1,6 +1,6 @@
 //! Codex.
 
-use super::json_hooks;
+use super::json_hooks::{self, Person};
 use crate::core::agent::{Agent, Event, Hooks, Reply, SignIn};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -25,6 +25,13 @@ impl Agent for Codex {
             signed_out: "notloggedin",
             fix: "codex login",
         })
+    }
+    fn marks(&self) -> &'static [&'static str] {
+        &[
+            "CODEX_THREAD_ID",
+            "CODEX_SANDBOX",
+            "CODEX_SANDBOX_NETWORK_DISABLED",
+        ]
     }
     fn hooks(&self) -> Option<&dyn Hooks> {
         Some(self)
@@ -51,9 +58,15 @@ impl Hooks for Codex {
     fn connected(&self) -> &'static str {
         "connected once you allow Pelta's hooks: type /hooks in Codex"
     }
-    /// Left alone, Codex may write nowhere, and its answer has to reach Pelta's store.
+    /// Left alone, Codex may write nowhere, and a project's tests write as they run.
     fn command_when_connected(&self) -> &'static [&'static str] {
-        &[
+        &["codex", "exec", "--sandbox", "workspace-write", "{prompt}"]
+    }
+    fn may(&self) -> &'static str {
+        "it may run commands and write inside the project on its own, nowhere else"
+    }
+    fn commands_before(&self) -> &'static [&'static [&'static str]] {
+        &[&[
             "codex",
             "exec",
             "--sandbox",
@@ -61,10 +74,7 @@ impl Hooks for Codex {
             "--add-dir",
             "{store}",
             "{prompt}",
-        ]
-    }
-    fn may(&self) -> &'static str {
-        "it may run commands and write inside the project on its own, nowhere else"
+        ]]
     }
     fn is_before_a_command(&self, event: &str) -> bool {
         event == json_hooks::BEFORE_A_COMMAND
@@ -73,12 +83,12 @@ impl Hooks for Codex {
         json_hooks::read(event, input)
     }
     /// Codex cannot ask its person from a hook, so the command is refused and the agent passes it on.
-    fn say(&self, event: &str, reply: Reply) -> Value {
+    fn say(&self, event: &str, input: &Value, reply: Reply) -> Value {
         json_hooks::say(
             event,
+            input,
             reply,
-            (
-                "deny",
+            Person::Told(
                 "This Pelta command is your person's call. Ask them to run it in a terminal.",
             ),
         )

@@ -6,9 +6,11 @@
 //!
 //! An agent that never got to the work (not signed in, not installed, crashed) is `unavailable`.
 //! That is for a person to fix outside the repository, so the asker may simply ask again.
+//!
+//! What another agent wrote is only ever printed as lines marked `> `. Every other line is Pelta's.
 
 use super::store::now;
-use super::text::clip;
+use super::text::{clip, plain, quoted};
 use super::{git, run};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use std::path::Path;
@@ -17,6 +19,8 @@ use std::time::{Duration, Instant};
 pub const MAX_ROUNDS: i64 = 5;
 /// Asking an agent that stays unavailable costs the asker a turn each time, so this ends too.
 const MAX_UNAVAILABLE: usize = 3;
+/// A last limit for a project whose agents keep finding new ways to ask.
+const MAX_AN_HOUR: i64 = 30;
 const REQUEST_CHARS: usize = 2_000;
 const ANSWER_CHARS: usize = 4_000;
 /// Agents run commands with a time limit of about two minutes, so the default wait stays under it.
@@ -35,12 +39,22 @@ fn cannot(what: &str, next: &str) -> Outcome {
     }
 }
 
-/// Who is asking. A hook records the session; without hooks, the folder stands in for it.
-fn asker(db: &Connection, cwd: &Path) -> String {
-    if let Ok(session) = std::env::var("PELTA_SESSION") {
-        if !session.is_empty() {
-            return session;
-        }
+/// Who is asking. A hook records the session; without hooks, the project stands in for it.
+/// A session name is believed only if a hook recorded that session: any other name would start a
+/// loop of its own, with its own five rounds.
+fn asker(db: &Connection, cwd: &Path, project: &str) -> String {
+    let recorded = |session: &String| {
+        db.query_row(
+            "SELECT 1 FROM sessions WHERE id = ?1",
+            [session],
+            |_| Ok(()),
+        )
+        .optional()
+        .unwrap_or(None)
+        .is_some()
+    };
+    if let Some(session) = std::env::var("PELTA_SESSION").ok().filter(recorded) {
+        return session;
     }
     let cwd = same_folder_name(&cwd.to_string_lossy());
     db.query_row(
@@ -51,10 +65,10 @@ fn asker(db: &Connection, cwd: &Path) -> String {
     .optional()
     .ok()
     .flatten()
-    .unwrap_or_else(|| format!("dir:{cwd}"))
+    .unwrap_or_else(|| format!("dir:{project}"))
 }
 
-/// A folder can be reached under two names (a link on the way, or `/var` on macOS). The hook and
+/// Symlinks and `..` give one folder several names. The hook that records who is asking and
 /// the command must agree on one.
 pub fn same_folder_name(folder: &str) -> String {
     std::fs::canonicalize(folder)
@@ -70,12 +84,6 @@ pub fn is_answering() -> bool {
 
 pub fn parse_id(text: &str) -> Option<i64> {
     text.trim_start_matches('r').parse().ok()
-}
-
-fn token() -> String {
-    use std::hash::{BuildHasher, Hasher};
-    let random = std::collections::hash_map::RandomState::new();
-    format!("{:016x}", random.build_hasher().finish())
 }
 
 pub fn ask(db: &mut Connection, cwd: &Path, agent: &str, body: &str, wait: Option<u64>) -> Outcome {
@@ -95,7 +103,7 @@ pub fn ask(db: &mut Connection, cwd: &Path, agent: &str, body: &str, wait: Optio
     if is_answering() {
         return cannot(
             "an agent answering a request cannot ask another one",
-            "pelta answer --blocked \"<what you would need>\"",
+            "say what you would need, and end your reply with the line `pelta: blocked`",
         );
     }
     let Some(argv) = run::argv(db, agent) else {
@@ -110,33 +118,67 @@ pub fn ask(db: &mut Connection, cwd: &Path, agent: &str, body: &str, wait: Optio
             "pelta runner   (lists agents you can ask; your person can install this one)",
         );
     }
+    let missing = run::missing(db, agent);
+    if !missing.is_empty() {
+        return cannot(
+            &format!(
+                "`{agent}` runs its commands in a sandbox, which needs {} on this computer",
+                missing.join(" and ")
+            ),
+            "your person installs it, then you run the same `pelta ask` again",
+        );
+    }
     let project = git::project(cwd);
-    let asker = asker(db, cwd);
+    let asker = asker(db, cwd, &project);
     let fingerprint = git::fingerprint(cwd);
 
     let id = {
         let Ok(tx) = db.transaction_with_behavior(TransactionBehavior::Immediate) else {
             return cannot("the store is busy", "run the same command again");
         };
-        let last: Option<(i64, String, i64, Option<String>)> = tx
+        // A stop holds for everyone who asks this agent in this project, under whatever name.
+        let stopped: Option<Option<String>> = tx
             .query_row(
-                "SELECT id, state, rounds, why FROM chains WHERE project = ?1 AND asker = ?2 AND agent = ?3 ORDER BY id DESC LIMIT 1",
+                "SELECT why FROM chains WHERE project = ?1 AND agent = ?2 AND state = 'stopped' ORDER BY id DESC LIMIT 1",
+                (&project, agent),
+                |row| row.get(0),
+            )
+            .optional()
+            .unwrap_or(None);
+        if let Some(why) = stopped {
+            return Outcome {
+                text: format!(
+                    "stopped: {}. Your person has been told.\nnext: wait for your person; do not ask again",
+                    why.as_deref().unwrap_or("this loop was stopped")
+                ),
+                code: 1,
+            };
+        }
+        let asked_this_hour: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM requests r JOIN chains c ON c.id = r.chain WHERE c.project = ?1 AND r.created > ?2",
+                (&project, now() - 3600),
+                |row| row.get(0),
+            )
+            .unwrap_or(0);
+        if asked_this_hour >= MAX_AN_HOUR {
+            return Outcome {
+                text: format!(
+                    "not sent: this project already asked {MAX_AN_HOUR} times in the last hour\nnext: wait for your person; do not ask again"
+                ),
+                code: 1,
+            };
+        }
+        let last: Option<(i64, String)> = tx
+            .query_row(
+                "SELECT id, state FROM chains WHERE project = ?1 AND asker = ?2 AND agent = ?3 ORDER BY id DESC LIMIT 1",
                 (&project, &asker, agent),
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()
             .unwrap_or(None);
         let mut chain = None;
-        if let Some((chain_id, state, _, why)) = &last {
-            if state == "stopped" {
-                return Outcome {
-                    text: format!(
-                        "stopped: {}. Your person has been told.\nnext: wait for your person; do not ask again",
-                        why.as_deref().unwrap_or("this loop was stopped")
-                    ),
-                    code: 1,
-                };
-            }
+        if let Some((chain_id, state)) = &last {
             if state == "open" {
                 chain = Some(*chain_id);
                 let previous: Option<(i64, String, Option<String>)> = tx
@@ -192,8 +234,8 @@ pub fn ask(db: &mut Connection, cwd: &Path, agent: &str, body: &str, wait: Optio
             .unwrap_or(0)
             + 1;
         let inserted = tx.execute(
-            "INSERT INTO requests (chain, round, cwd, body, fingerprint, token, state, created) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'running', ?7)",
-            (chain, round, cwd.to_string_lossy().as_ref(), body, &fingerprint, token(), now()),
+            "INSERT INTO requests (chain, round, cwd, body, fingerprint, token, state, created) VALUES (?1, ?2, ?3, ?4, ?5, '', 'running', ?6)",
+            (chain, round, cwd.to_string_lossy().as_ref(), plain(body), &fingerprint, now()),
         );
         let id = tx.last_insert_rowid();
         if inserted.is_err() || tx.commit().is_err() {
@@ -210,7 +252,8 @@ pub fn ask(db: &mut Connection, cwd: &Path, agent: &str, body: &str, wait: Optio
             db,
             id,
             "unavailable",
-            &format!("Pelta could not start the run: {error}"),
+            Some(&format!("Pelta could not start the run: {error}")),
+            "",
         );
     }
     wait_for(db, id, wait.unwrap_or(DEFAULT_WAIT))
@@ -239,6 +282,7 @@ pub fn report(db: &Connection, id: i64, mark_delivered: bool) -> Outcome {
     struct Row {
         round: i64,
         state: String,
+        note: Option<String>,
         answer: Option<String>,
         agent: String,
         chain_state: String,
@@ -246,16 +290,17 @@ pub fn report(db: &Connection, id: i64, mark_delivered: bool) -> Outcome {
     }
     let row = db
         .query_row(
-            "SELECT r.round, r.state, r.answer, c.agent, c.state, c.why FROM requests r JOIN chains c ON c.id = r.chain WHERE r.id = ?1",
+            "SELECT r.round, r.state, r.note, r.answer, c.agent, c.state, c.why FROM requests r JOIN chains c ON c.id = r.chain WHERE r.id = ?1",
             [id],
             |row| {
                 Ok(Row {
                     round: row.get(0)?,
                     state: row.get(1)?,
-                    answer: row.get(2)?,
-                    agent: row.get(3)?,
-                    chain_state: row.get(4)?,
-                    why: row.get(5)?,
+                    note: row.get(2)?,
+                    answer: row.get(3)?,
+                    agent: row.get(4)?,
+                    chain_state: row.get(5)?,
+                    why: row.get(6)?,
                 })
             },
         )
@@ -264,6 +309,7 @@ pub fn report(db: &Connection, id: i64, mark_delivered: bool) -> Outcome {
     let Some(Row {
         round,
         state,
+        note,
         answer,
         agent,
         chain_state,
@@ -272,47 +318,63 @@ pub fn report(db: &Connection, id: i64, mark_delivered: bool) -> Outcome {
     else {
         return cannot(&format!("no request r{id}"), "pelta status");
     };
-    let head = format!("r{id} {state} ({agent}, round {round} of {MAX_ROUNDS})");
+    let mut lines = vec![format!(
+        "r{id} {state} ({agent}, round {round} of {MAX_ROUNDS})"
+    )];
     if state == "running" {
+        lines.push(format!("next: pelta wait r{id}"));
         return Outcome {
-            text: format!("{head}\nnext: pelta wait r{id}"),
+            text: lines.join("\n"),
             code: 3,
         };
     }
     if mark_delivered {
         let _ = db.execute("UPDATE requests SET delivered = 1 WHERE id = ?1", [id]);
     }
+    let note = note.unwrap_or_default();
     let answer = answer.unwrap_or_default();
-    let (tail, code) = match (state.as_str(), chain_state.as_str()) {
-        ("pass", _) => (String::new(), 0),
-        (_, "stopped") => (
-            format!(
-                "\nstopped: {}. Your person has been told. Do not ask again.",
+    lines.extend((!note.is_empty()).then(|| note.clone()));
+    lines.extend((!answer.is_empty()).then(|| quoted(&answer)));
+    if state == "blocked" {
+        lines.extend(run::sandbox(db, &agent));
+    }
+    let code = match (state.as_str(), chain_state.as_str()) {
+        ("pass", _) => 0,
+        (_, "stopped") => {
+            lines.push(format!(
+                "stopped: {}. Your person has been told. Do not ask again.",
                 why.as_deref().unwrap_or("this loop was stopped")
-            ),
-            1,
-        ),
-        ("unavailable", _) => (format!("\nnext: {}", run::way_back(db, &agent, &answer)), 1),
-        _ => (
-            "\nnext: fix it, then run the same `pelta ask` again".to_string(),
-            1,
-        ),
+            ));
+            1
+        }
+        ("unavailable", _) => {
+            lines.push(format!(
+                "next: {}",
+                run::way_back(db, &agent, &note, &answer)
+            ));
+            1
+        }
+        _ => {
+            lines.push("next: fix it, then run the same `pelta ask` again".to_string());
+            1
+        }
     };
     Outcome {
-        text: format!("{head}\n{answer}{tail}"),
+        text: lines.join("\n"),
         code,
     }
 }
 
-/// Records an answer and applies the stop rules. Returns false if the request was already answered.
-pub fn settle(db: &mut Connection, id: i64, state: &str, answer: &str) -> bool {
+/// Records an answer and applies the stop rules. `note` is what Pelta itself has to say about the
+/// run, `answer` what the other agent wrote. Returns false if the request was already answered.
+pub fn settle(db: &mut Connection, id: i64, state: &str, note: Option<&str>, answer: &str) -> bool {
     let Ok(tx) = db.transaction_with_behavior(TransactionBehavior::Immediate) else {
         return false;
     };
     let changed = tx
         .execute(
-            "UPDATE requests SET state = ?2, answer = ?3, answered = ?4 WHERE id = ?1 AND state = 'running'",
-            (id, state, clip(answer, ANSWER_CHARS), now()),
+            "UPDATE requests SET state = ?2, note = ?3, answer = ?4, answered = ?5 WHERE id = ?1 AND state = 'running'",
+            (id, state, note, clip(&plain(answer), ANSWER_CHARS), now()),
         )
         .unwrap_or(0);
     if changed == 0 {
@@ -375,52 +437,6 @@ fn unavailable_in_a_row(db: &Connection, chain: i64) -> usize {
         .flatten()
         .take_while(|state| state == "unavailable")
         .count()
-}
-
-pub fn answer(db: &mut Connection, id: Option<i64>, state: &str, text: &str) -> Outcome {
-    let given: Option<i64> = std::env::var("PELTA_REQUEST")
-        .ok()
-        .and_then(|v| parse_id(&v));
-    let Some(id) = id.or(given) else {
-        return cannot(
-            "no request to answer here",
-            "only the agent a request was sent to can answer it",
-        );
-    };
-    let row: Option<(String, String)> = db
-        .query_row(
-            "SELECT token, state FROM requests WHERE id = ?1",
-            [id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()
-        .unwrap_or(None);
-    let Some((token, current)) = row else {
-        return cannot(&format!("no request r{id}"), "pelta status");
-    };
-    // The run that was sent the request carries its token. The asker does not, so it cannot pass itself.
-    if std::env::var("PELTA_TOKEN").ok().as_deref() != Some(token.as_str()) {
-        return cannot(
-            &format!("r{id} was not sent to you"),
-            &format!("pelta wait r{id}   (the answer comes from the agent it was sent to)"),
-        );
-    }
-    if text.trim().is_empty() {
-        return cannot(
-            "the answer is empty",
-            &format!("pelta answer --{state} \"<what happened>\""),
-        );
-    }
-    if current != "running" || !settle(db, id, state, text) {
-        return cannot(
-            &format!("r{id} already has an answer"),
-            "nothing; you are done",
-        );
-    }
-    Outcome {
-        text: format!("r{id} recorded: {state}"),
-        code: 0,
-    }
 }
 
 /// A loop that waits for a person: the request it stopped on, why, and its project.

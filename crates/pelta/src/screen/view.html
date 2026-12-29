@@ -115,7 +115,8 @@ function s(tag, props) {
   for (const [k, v] of Object.entries(props)) el.setAttribute(k, v);
   return el;
 }
-const known = (agent) => KNOWN[agent] || [agent === 'agent' ? T.agent : agent, 'light-dark(#6b6b6b,#a3a3a3)', 'own'];
+const own = (words, key) => (Object.hasOwn(words, key) ? words[key] : undefined);
+const known = (agent) => own(KNOWN, agent) || [agent === 'agent' ? T.agent : agent, 'light-dark(#6b6b6b,#a3a3a3)', 'own'];
 const logo = (agent) => h('i', { class: `lg ${known(agent)[2]}`, style: `--own:${known(agent)[1]}`, 'aria-hidden': 'true' });
 const line1 = (text) => (text || '').split('\n').find((line) => line.trim()) || '';
 function clock(t, span) {
@@ -153,7 +154,8 @@ function headline() {
   if (!r) return D.projects.length ? { say: T.clear } : { say: T.connected, sub: `${T.first}: ${T.sentence}`, act: [T.copy, (button) => copy(button, T.sentence)] };
   const agent = known(p.lanes[r.to].agent)[0];
   const say = r.state === 'fail' ? T.rounds(agent) : r.state === 'blocked' ? T.blocked(agent) : T.unavailable(agent);
-  const sub = r.next || (r.answer || '').split('\n').filter((line) => line.trim()).at(-1);
+  const said = (r.answer || '').split('\n').filter((line) => line.trim()).at(-1);
+  const sub = r.note || (said && `${agent}: ${said}`);
   return { of: p.name, say, sub, act: r.chain_state === 'stopped' && [T.resume, () => post('resume', `r${r.id}`)] };
 }
 
@@ -231,7 +233,7 @@ function project(p, from, now, span, x, width) {
       } else {
         svg.append(s('circle', { cx: b, cy: y(r.to), r: 4, fill: theirs }), s('circle', { cx: b, cy: y(r.from), r: 4, fill: mine }));
       }
-      doing.set(r.to, r.answered ? [T.state[r.state], r.state, line1(r.answer)] : [r.body]);
+      doing.set(r.to, r.answered ? [own(T.state, r.state), r.state, line1(r.answer) || line1(r.note)] : [r.body]);
       if (r.chain_state === 'stopped') halted.add(r.from);
       doing.set(r.from, [r.chain_state === 'stopped' ? T.stopped : !r.answered ? T.waiting : r.state === 'pass' ? '' : T.turn]);
     });
@@ -266,7 +268,7 @@ function project(p, from, now, span, x, width) {
 }
 
 function mark(state, cx, cy) {
-  const g = s('g', { transform: `translate(${cx} ${cy})`, stroke: TONE[state], 'stroke-width': 1.5 });
+  const g = s('g', { transform: `translate(${cx} ${cy})`, stroke: own(TONE, state) || 'var(--amber)', 'stroke-width': 1.5 });
   g.append(s('circle', { r: 10, fill: 'var(--paper)', stroke: 'none' }));
   g.append(state === 'blocked' || state === 'unavailable' ? s('path', { d: 'M0 -7L7.5 6H-7.5Z', fill: 'var(--paper)' }) : s('circle', { r: 7, fill: 'var(--paper)' }));
   g.append(s('path', { d: state === 'pass' ? 'M-3 0l2 2 4-4' : 'M0 -3V1M0 3.5v.01' }));
@@ -278,14 +280,14 @@ function log(p, requests, commits, span) {
   const entries = [];
   for (const r of requests) {
     entries.push([r.asked, `a${r.id}`, `${name(r.from)} › ${name(r.to)}`, null, r.body]);
-    if (r.answered) entries.push([r.answered, `b${r.id}`, `${name(r.to)} › ${name(r.from)}`, r.state, r.answer]);
+    if (r.answered) entries.push([r.answered, `b${r.id}`, `${name(r.to)} › ${name(r.from)}`, r.state, [r.note, r.answer].filter(Boolean).join('\n')]);
   }
   for (const c of commits) entries.push([c.at, c.hash, T.commits, null, c.subject]);
   entries.sort((a, b) => b[0] - a[0]);
   return h('div', { class: 'log' }, h('h2', {}, T.log), ...entries.map(([t, id, who, state, text]) => {
     const key = `${p.folder} ${id}`;
     const body = h('span', { class: whole.has(key) ? 'x all' : 'x', onclick: () => { whole.has(key) ? whole.delete(key) : whole.add(key); body.classList.toggle('all'); } },
-      state ? h('b', { class: state }, `${T.state[state]} `) : '', text || '');
+      state ? h('b', { class: state }, `${own(T.state, state) || state} `) : '', text || '');
     return h('div', { class: 'e' }, h('span', { class: 't' }, clock(t, span)), h('span', { class: 'w' }, who), body);
   }));
 }
@@ -293,7 +295,7 @@ function log(p, requests, commits, span) {
 function panel() {
   const rows = [h('h2', {}, T.agents)];
   for (const a of D.agents || []) {
-    const status = !a.trouble ? T.ready : T[a.trouble] || a.trouble;
+    const status = !a.trouble ? T.ready : own(T, a.trouble) || a.trouble;
     rows.push(h('div', { class: 's' }, h('span', { class: 'k' }, known(a.name)[0]), h('span', { class: 'cut' }, status, a.command && ' ', a.command && h('code', { class: 'k' }, a.command))));
   }
   for (const [agent, link] of Object.entries(D.links || {})) {

@@ -47,7 +47,7 @@ pub fn init(
             path.display()
         ));
         if !run::is_customised(db, agent.name()) {
-            run::set(db, agent.name(), &owned(hooks.command_when_connected()))?;
+            run::give(db, agent.name(), hooks.command_when_connected())?;
             lines.push(format!(
                 "{}: when another agent asks it, {}",
                 agent.name(),
@@ -76,10 +76,6 @@ fn chosen(only: Option<&str>) -> Result<Vec<(&'static dyn Agent, &'static dyn Ho
     }
 }
 
-fn owned(command: &[&str]) -> Vec<String> {
-    command.iter().map(|part| part.to_string()).collect()
-}
-
 /// The agents a person can ask, whether each is ready, and the one thing to do next.
 fn what_to_try(db: &Connection) -> String {
     let agents = run::agents(db, true);
@@ -96,15 +92,27 @@ fn what_to_try(db: &Connection) -> String {
     lines.join("\n")
 }
 
-/// True for a command Pelta itself gives this agent, with or without `pelta init`.
-pub fn is_standard(name: &str, command: &str) -> bool {
-    agent::named(name).is_some_and(|agent| {
-        let connected = agent.hooks().map(|hooks| hooks.command_when_connected());
-        [Some(agent.command()), connected]
-            .iter()
-            .flatten()
-            .any(|standard| standard.join(" ") == command)
-    })
+/// Takes back the command a person chose for an agent. A connected agent answers with the command
+/// `pelta init` gave it again.
+pub fn reset(db: &Connection, name: &str) -> Result<(), String> {
+    run::forget(db, name)?;
+    let connected = agent::named(name)
+        .and_then(|agent| agent.hooks())
+        .filter(|hooks| link(*hooks) == "connected");
+    match connected {
+        Some(hooks) => run::give(db, name, hooks.command_when_connected()),
+        None => Ok(()),
+    }
+}
+
+/// True while Pelta was never set up on this computer: no agent connected and none ever given a
+/// command. Then there is nothing for `pelta init` to change behind a person's back.
+pub fn is_first(db: &Connection) -> bool {
+    let connected = agent::all()
+        .iter()
+        .filter_map(|agent| agent.hooks())
+        .any(|hooks| link(hooks) == "connected");
+    !connected && !run::has_commands(db)
 }
 
 /// Whether this agent is on this computer, and whether Pelta's hooks are in its file.

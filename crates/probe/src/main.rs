@@ -83,7 +83,7 @@ fn run_once(pelta: &str, args: &[&str], home: &Path) -> Duration {
 /// Lets `pelta` create its own store, then fills it so the hook's lookup has something to skip.
 fn seed(pelta: &str, home: &Path) -> PathBuf {
     let created = Command::new(pelta)
-        .args(["runner", "set", "probe", "true"])
+        .arg("status")
         .env("PELTA_HOME", home)
         .stdout(Stdio::null())
         .status()

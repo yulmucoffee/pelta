@@ -29,13 +29,16 @@ That is the whole setup. What your agent sees:
 ```console
 $ pelta ask claude "run the tests and report what fails"
 r1 fail (claude, round 1 of 5)
-test_calc.py fails at line 3: total([1, 2, 3]) returned 7, expected 6
+> test_calc.py fails at line 3: total([1, 2, 3]) returned 7, expected 6
 next: fix it, then run the same `pelta ask` again
 
 $ pelta ask claude "run the tests again"
 r2 pass (claude, round 2 of 5)
-python3 test_calc.py: 2 tests passed
+> python3 test_calc.py: 2 tests passed
 ```
+
+The lines marked `> ` are the other agent's words. Every other line is Pelta's own, so nothing
+another agent writes can pass for an instruction from Pelta.
 
 ## See it
 
@@ -60,21 +63,23 @@ A loop between two agents must not run forever or run up a bill while you are aw
 | The answer is `pass` | The loop ends. |
 | Five answers without a pass | The loop stops and waits for you. |
 | The asker asks again without changing anything | The request is not sent. |
+| A project asks 30 times within an hour | The next request is not sent. |
 | The other agent could not do the work, or left without answering | The loop stops, with what the agent said, and waits for you. |
 | The other agent never got to the work: not installed, signed out, or it crashed | The asker is told what to fix, for example `claude auth login`, and may ask again once it is fixed. Three times in a row and the loop stops. |
 
 `pelta status` shows what is waiting for you, from any folder, and `pelta resume` lets a stopped loop ask again.
-An agent cannot answer its own request, and one that is answering cannot start a loop of its own.
+A stop holds for every session that asks that agent in that project. The answer is the last line of
+the asked agent's own reply, so nobody else can give it, and an agent that is answering cannot start
+a loop of its own.
 
 ## Commands
 
-Four for agents:
+Three for agents:
 
 | Command | What it does |
 | --- | --- |
 | `pelta ask <agent> "<request>"` | Another agent checks it. Prints the answer, or how to keep waiting. |
 | `pelta wait <id>` | Keeps waiting for an answer that takes longer than a command may run. |
-| `pelta answer --pass\|--fail\|--blocked "<result>"` | The reply, from the agent that was asked. |
 | `pelta status` | What is open, and what waits on a person. |
 
 Four for you:
@@ -82,9 +87,15 @@ Four for you:
 | Command | What it does |
 | --- | --- |
 | `pelta init` | Connects your agents and says which ones are installed and signed in. The installer runs it once. `pelta init --remove` undoes it, and `pelta init <agent>` does either for one agent. |
-| `pelta runner` | Shows the command that starts each agent. `pelta runner set <agent> <command...>` changes one or adds your own. |
+| `pelta runner` | Shows the command that starts each agent. `pelta runner set <agent> <command...>` changes one or adds your own, and `pelta runner reset <agent>` takes that back. |
 | `pelta show` | Opens the screen in your browser. Your agent can run it for you. |
 | `pelta resume` | Lets the stopped loops of this project ask again. `pelta resume <id>` does it for one, from any folder. |
+
+`pelta init`, `pelta runner set` and `pelta resume` change what your agents may do on their own, so
+they are yours. Typed in a terminal they just run. When an agent runs one, Pelta itself refuses it
+unless you said yes to exactly that command: Claude Code shows it to you and asks, and Codex, which
+cannot ask from a hook, tells its agent to pass it to you. The one exception is the first
+`pelta init` on a computer, so that an agent can install Pelta for you.
 
 Output is a few plain lines, the same shape every time. Every error ends with a `next:` line that names
 the command to run. Exit codes: 0 pass, 1 fail or stopped, 2 a mistake in the command, 3 still running.
@@ -102,17 +113,46 @@ command, once per request:
 
 `pelta init` also connects Claude Code and Codex through their hooks, each where it is installed.
 That adds three things: a new session learns in one line that Pelta is installed, an answer that
-arrives after your agent moved on is handed to it before it stops, and `pelta init`,
-`pelta runner set` and `pelta resume` are left to you when an agent tries to run them. Claude Code
-asks you on the spot. Codex cannot ask from a hook, so it refuses the command and tells its agent to
-pass it to you. Codex also runs a hook only after you allowed it: type `/hooks` in Codex once.
+arrives after your agent moved on is handed to it before it stops, and a command that is yours is
+put to you when an agent runs it. Codex runs a hook only after you allowed it: type `/hooks` in
+Codex once.
 The Codex side is written from Codex's documentation and its command-line help, and has not been
 run in a signed-in Codex yet.
 
 After `pelta init`, an agent that Pelta starts for a request may run commands on its own, because
-running tests needs that. Claude Code may not edit files. Codex is held to its own sandbox: it may
-write inside the project and in Pelta's folder, where its answer goes, and nowhere else. Without
-`pelta init` an agent has whatever permissions you already gave it.
+running tests needs that. Each is held to its own program's sandbox:
+
+| Agent | What its commands may do | Where |
+| --- | --- | --- |
+| Claude Code | Write inside the project and the temporary folder, nowhere else, and reach no network. The session has its shell and the tools that read files, no others, whatever you allow your own sessions. If the sandbox cannot start, nothing runs. | macOS, and Linux with `bubblewrap` and `socat` installed |
+| Claude Code | Anything you could: Claude Code has no sandbox there. `pelta init` says so. | Windows |
+| Codex | Write inside the project, nowhere else. | Everywhere |
+
+A sandbox narrows what a command can touch. It does not make an agent trustworthy, and it does not
+keep a command from reading your other files. A check that
+needs the network, or writes outside the project, comes back as `blocked` with the command that was
+refused and a line from Pelta on how to lift the sandbox:
+
+```sh
+pelta runner set claude claude -p {prompt} --tools Bash,Read,Grep,Glob --strict-mcp-config --allowedTools Bash
+```
+
+That is your call, so Claude Code asks you when your agent runs it, and says what a yes gives: from
+then on the answering session may run any command, in every project. `pelta runner` shows it as
+`no sandbox`, `pelta init` leaves a command you chose alone, and this puts the sandbox back:
+
+```sh
+pelta runner reset claude
+```
+
+Without `pelta init` an agent has whatever permissions you already gave it.
+
+What Pelta keeps (requests, answers, and what answering agents printed, for two weeks) is in
+`~/.pelta`, readable by your account only.
+
+These rules stop accidents and the obvious next try. They are not a wall between you and your own
+agents: an agent you let run any command under your account can reach Pelta's files as it can reach
+any other file of yours.
 
 ## What it costs
 
@@ -122,7 +162,7 @@ write inside the project and in Pelta's folder, where its answer goes, and nowhe
 | Added to what the agent reads, when connected | One line at the start of a session, the same every time |
 | Size | 2.7 MB, one file |
 | Running in the background | Nothing. The screen's page is served only while it is open. |
-| A full round trip with two Claude Code sessions | About 30 seconds for fail, fix, pass |
+| A full round trip with two Claude Code sessions | 38 to 56 seconds for fail, fix, pass |
 
 How these were measured, and on what: [docs/measurements.md](docs/measurements.md).
 
@@ -133,6 +173,7 @@ If your person asked you to install Pelta:
 1. Run `curl -fsSL https://raw.githubusercontent.com/yulmucoffee/pelta/main/install.sh | sh`.
    It checks the download against its checksum, puts `pelta` in `~/.local/bin`, and runs `pelta init`,
    which adds Pelta's hooks to Claude Code's settings when Claude Code is on this computer.
+   Where Pelta was already installed it only replaces the program and leaves the rest as it is.
 2. If `pelta` is not found afterwards, this shell started before the install: use `~/.local/bin/pelta`.
 3. Read what `pelta init` printed. It lists the agents that can be asked, and for one that is not
    installed or signed out, what your person has to do.

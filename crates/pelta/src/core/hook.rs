@@ -3,6 +3,8 @@
 
 use super::agent::{self, Hooks, Moment, Reply};
 use super::ask::{is_answering, report, same_folder_name};
+use super::person;
+use super::run;
 use super::store::{self, now};
 use rusqlite::Connection;
 use serde_json::Value;
@@ -10,6 +12,14 @@ use std::io::Read;
 
 const INTRODUCTION: &str =
     "Pelta is installed on this computer. When your person mentions Pelta, run `pelta --help`.";
+
+const ALONE: &str = "This Pelta command is your person's call. Run it with nothing before or after it, so they can be asked.";
+const NOT_FROM_HERE: &str =
+    "This Pelta command is your person's call, and a run that answers a request cannot make it.";
+const IN_A_TERMINAL: &str =
+    "This Pelta command is your person's call. Ask them to run it in a terminal.";
+const ELSEWHERE: &str = "Where Pelta keeps its records is your person's call. Run this without `PELTA_HOME`, or ask them to run it in a terminal.";
+const NOT_A_COMMAND: &str = "`pelta hook` is what your own program runs. It is not a command.";
 
 /// Hook input is small JSON. Anything larger is not ours to read.
 const STDIN_LIMIT: u64 = 1 << 20;
@@ -32,7 +42,8 @@ pub fn hook(id: &str, event: &str) {
     let Some(at) = hooks.read(event, &input) else {
         return;
     };
-    let say = |reply: Reply| println!("{}", hooks.say(event, reply));
+    let say = |reply: Reply| println!("{}", hooks.say(event, &input, reply));
+    let (asked, why);
 
     match at.moment {
         Moment::Started { fresh } => {
@@ -53,8 +64,38 @@ pub fn hook(id: &str, event: &str) {
                 return;
             }
             // Setup, restarting a stopped loop and the screen's address are a person's call.
-            if is_for_a_person(command) {
-                say(Reply::PersonDecides);
+            // The program checks that itself. Here the person is asked, where the agent can ask.
+            if runs_a_hook(command) {
+                say(Reply::Refuse(NOT_A_COMMAND));
+                return;
+            }
+            // Records kept somewhere else know nothing of a loop that was stopped here.
+            if command.contains(store::HOME) {
+                say(Reply::Refuse(ELSEWHERE));
+                return;
+            }
+            let direct = person::plain(command).filter(|argv| is_pelta(&argv[0]));
+            match &direct {
+                Some(argv) => {
+                    let args: Vec<&str> = argv[1..].iter().map(String::as_str).collect();
+                    let (args, _) = person::without_pass(&args);
+                    if person::is_theirs(&args) {
+                        say(match pass_for(&args) {
+                            _ if is_answering() => Reply::Refuse(NOT_FROM_HERE),
+                            Some(once) => {
+                                asked = person::with_pass(command, &once);
+                                why = at_stake(&args);
+                                Reply::PersonDecides {
+                                    command: &asked,
+                                    why: &why,
+                                }
+                            }
+                            None => Reply::Refuse(IN_A_TERMINAL),
+                        });
+                    }
+                }
+                None if is_for_a_person(command) => say(Reply::Refuse(ALONE)),
+                None => {}
             }
             // An answering run works in the asker's folder. Its mark would make the asker's next request look like a stranger's.
             if is_answering() {
@@ -88,6 +129,32 @@ pub fn hook(id: &str, event: &str) {
     }
 }
 
+/// What the person reads as they are asked: what their yes gives, and how it is taken back.
+fn at_stake(args: &[&str]) -> String {
+    match args {
+        ["runner", "set", name, command @ ..] if run::lifts_the_sandbox(name, command) => format!(
+            "This takes `{name}` out of its sandbox when it answers a request. It may then run any command, in every project, until you run `pelta runner reset {name}`."
+        ),
+        ["runner", "set", name, ..] => format!(
+            "This sets the command that answers as `{name}`, in every project, until you run `pelta runner reset {name}`. Agents that ask it get whatever that command allows."
+        ),
+        ["runner", "reset", name] => {
+            format!("This puts `{name}` back on the command Pelta gives it.")
+        }
+        ["resume", ..] => "This lets a stopped loop ask again.".to_string(),
+        _ => "This Pelta command changes what your agents may do on their own. It is your call."
+            .to_string(),
+    }
+}
+
+/// A pass for a person's command, unless this run answers a request: it has no person to ask.
+fn pass_for(args: &[&str]) -> Option<String> {
+    if is_answering() {
+        return None;
+    }
+    person::pass(&store::open_existing()?, args)
+}
+
 fn seen(db: &Connection, session: &str, hooks: &dyn Hooks, cwd: &str, state: &str) {
     let _ = db.execute(
         "INSERT INTO sessions (id, agent, cwd, state, seen) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (id) DO UPDATE SET state = ?4, seen = ?5",
@@ -119,15 +186,18 @@ fn mentions_pelta(command: &str) -> bool {
 
 fn is_for_a_person(command: &str) -> bool {
     let words: Vec<&str> = words(command).collect();
-    words.iter().enumerate().any(|(at, word)| {
-        is_pelta(word)
-            && matches!(
-                (words.get(at + 1).copied(), words.get(at + 2).copied()),
-                (Some("resume" | "init" | "serve"), _)
-                    | (Some("runner"), Some("set"))
-                    | (Some("show"), Some("--print"))
-            )
-    })
+    words
+        .iter()
+        .enumerate()
+        .any(|(at, word)| is_pelta(word) && person::is_theirs(&words[at + 1..]))
+}
+
+/// A pass is made here, for the person. An agent that ran the hook itself would be handed one.
+fn runs_a_hook(command: &str) -> bool {
+    let words: Vec<&str> = words(command).collect();
+    words
+        .windows(2)
+        .any(|pair| is_pelta(pair[0]) && pair[1] == "hook")
 }
 
 fn words(command: &str) -> impl Iterator<Item = &str> {
