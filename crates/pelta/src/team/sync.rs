@@ -264,20 +264,22 @@ fn listing(places: &[Place]) -> String {
     hex(&Sha256::digest(lines.concat()))
 }
 
-/// A member takes the owner's roster if it is the team's and no older than the one held.
+/// A member takes the roster in the owner's place if it is the team's and no older than the one
+/// held.
 fn member_takes_up<'a>(
     db: &Connection,
     team: &Team,
     rosters: impl Iterator<Item = (&'a Key, &'a [u8])>,
 ) -> Option<String> {
     let mut trouble = None;
-    for (_, record) in rosters {
+    for (place, record) in rosters {
         let last = match team.roster(db) {
             Some((_, seen, _)) => Last::Seen(seen),
             None => Last::AtLeast(0),
         };
         match roster::read(&team.id, last, record) {
-            Ok((roster, _)) => team.keep_roster(db, &roster, record),
+            Ok((roster, _)) if roster.owner == *place => team.keep_roster(db, &roster, record),
+            Ok(_) => {}
             Err(roster::Bad::TwoAtOneVersion) => trouble = Some(SPLIT.to_string()),
             Err(_) => {}
         }

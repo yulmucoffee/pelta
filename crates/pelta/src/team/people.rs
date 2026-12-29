@@ -238,15 +238,15 @@ pub fn join(db: &Connection, args: &[&str]) -> Outcome {
     };
     let found = place.places().and_then(|places| {
         place.fetch(&places)?;
-        Ok(places
-            .iter()
-            .flat_map(|place_of| place.read(place_of))
-            .filter(|(kind, _)| *kind == "roster")
-            .find_map(|(_, record)| {
-                let last = Last::AtLeast(u64::from(invite.version));
-                let (roster, _) = roster::read(&invite.team, last, &record).ok()?;
-                Some((roster, record))
-            }))
+        Ok(places.iter().find_map(|its| {
+            let (_, record) = place
+                .read(its)
+                .into_iter()
+                .find(|(kind, _)| *kind == "roster")?;
+            let last = Last::AtLeast(u64::from(invite.version));
+            let (roster, _) = roster::read(&invite.team, last, &record).ok()?;
+            (roster.owner == its.member).then_some((roster, record))
+        }))
     });
     let (roster, roster_record) = match found {
         Ok(Some(found)) => found,
