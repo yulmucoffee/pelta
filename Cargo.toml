@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = ["crates/pelta", "crates/probe"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/yulmucoffee/pelta"
+
+# The hook runs on every agent event, so the release build is tuned for start time and size.
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
