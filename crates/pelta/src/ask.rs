@@ -37,16 +37,24 @@ fn asker(db: &Connection, cwd: &Path) -> String {
             return session;
         }
     }
-    let cwd = cwd.to_string_lossy();
+    let cwd = same_folder_name(&cwd.to_string_lossy());
     db.query_row(
         "SELECT session FROM marks WHERE cwd = ?1 AND at >= ?2",
-        (cwd.as_ref(), now() - 30),
+        (&cwd, now() - 30),
         |row| row.get(0),
     )
     .optional()
     .ok()
     .flatten()
     .unwrap_or_else(|| format!("dir:{cwd}"))
+}
+
+/// A folder can be reached under two names (a link on the way, or `/var` on macOS). The hook and
+/// the command must agree on one.
+pub fn same_folder_name(folder: &str) -> String {
+    std::fs::canonicalize(folder)
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| folder.to_string())
 }
 
 pub fn parse_id(text: &str) -> Option<i64> {

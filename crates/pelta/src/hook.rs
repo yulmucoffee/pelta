@@ -1,7 +1,7 @@
 //! What runs on an agent's events. It must be fast and must never fail the agent's turn:
 //! on any problem it prints nothing and the agent carries on.
 
-use crate::ask::report;
+use crate::ask::{report, same_folder_name};
 use crate::store::{self, now};
 use rusqlite::Connection;
 use serde_json::{json, Value};
@@ -68,7 +68,7 @@ pub fn hook(agent: &str, event: &str) {
             if let Some(db) = store::open_existing() {
                 let _ = db.execute(
                     "INSERT INTO marks (cwd, session, at) VALUES (?1, ?2, ?3) ON CONFLICT (cwd) DO UPDATE SET session = ?2, at = ?3",
-                    (cwd, session, now()),
+                    (same_folder_name(cwd), session, now()),
                 );
             }
         }

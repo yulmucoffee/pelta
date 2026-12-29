@@ -6,7 +6,7 @@ You fix with one agent and test with another. Today you copy the test output fro
 into the other, wait, and do it again. With Pelta the fixing agent asks, the other one runs the tests,
 and the answer comes back by itself, round after round, until the tests pass.
 
-Pelta is one 2.4 MB program. No account, no server, nothing running in the background.
+Pelta is one 2.5 MB program. No account, no server, nothing running in the background.
 
 ## Try it
 
@@ -93,7 +93,7 @@ you already gave that agent.
 | | |
 | --- | --- |
 | Added to each agent event, when connected | 0.3 ms of Pelta's own work on top of starting a process (1.5 ms in all on Linux) |
-| Size | 2.4 MB, one file |
+| Size | 2.5 MB, one file |
 | Running in the background | Nothing |
 | A full round trip with two Claude Code sessions | About 30 seconds for fail, fix, pass |
 
