@@ -232,11 +232,7 @@ mod tests {
         )
         .unwrap();
         let found = search(&root);
-        let names: Vec<_> = found
-            .iter()
-            .map(|at| at.strip_prefix(&root).unwrap().to_str().unwrap())
-            .collect();
-        assert_eq!(names, ["one", "team/two", "wip"]);
+        assert_eq!(found, ["one", "team/two", "wip"].map(|at| root.join(at)));
         assert_eq!(data_of(&root.join("wip")), Some(two.clone()));
         assert_eq!(data_of(&root.join("team/two")), Some(two));
         std::fs::remove_dir_all(root).unwrap();

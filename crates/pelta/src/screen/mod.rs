@@ -24,12 +24,12 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 const PAGE: &str = include_str!("view.html");
-/// The page is one file: it names each part on a line of its own, and gets the part in that place.
+/// The page is one file: it names each part where it belongs, and gets the part in that place.
 const PARTS: [(&str, &str); 4] = [
-    ("\nview.css\n", include_str!("view.css")),
-    ("\nwords.js\n", include_str!("words.js")),
-    ("\nlines.js\n", include_str!("lines.js")),
-    ("\nview.js\n", include_str!("view.js")),
+    (">view.css<", include_str!("view.css")),
+    (">words.js<", include_str!("words.js")),
+    (">lines.js<", include_str!("lines.js")),
+    (">view.js<", include_str!("view.js")),
 ];
 const LOGOS: [(&str, &str); 3] = [
     (
@@ -259,7 +259,7 @@ fn read_request(stream: &TcpStream) -> Option<Request> {
 
 fn page() -> String {
     let page = PARTS.iter().fold(PAGE.to_string(), |page, (name, part)| {
-        page.replace(name, &format!("\n{part}"))
+        page.replace(name, &format!(">\n{part}<"))
     });
     LOGOS.iter().fold(page, |page, (file, picture)| {
         page.replace(file, &as_an_address(picture))
@@ -564,9 +564,10 @@ mod tests {
     }
 
     #[test]
-    fn the_page_carries_every_logo_it_names() {
+    fn the_page_carries_every_part_and_logo_it_names() {
         let page = page();
         assert!(!page.contains("logos/"));
+        assert!(PARTS.iter().all(|(name, _)| !page.contains(name)));
         assert_eq!(page.matches("url(\"data:image/svg+xml,%3Csvg").count(), 3);
     }
 }
