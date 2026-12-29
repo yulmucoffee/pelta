@@ -33,7 +33,7 @@ const BEFORE_FIRST_PAGE: Duration = Duration::from_secs(60);
 const AGENTS_FOR: Duration = Duration::from_secs(60);
 const REQUEST_LIMIT: u64 = 16 * 1024;
 
-/// Starts the server on its own and returns the address of the page.
+/// The address comes back through a pipe, so it is never on disk or in a list of running programs.
 pub fn start() -> Result<String, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut command = Command::new(exe);
@@ -133,7 +133,6 @@ fn secret() -> String {
         .collect()
 }
 
-/// Redraws when the store changes, and ends the server once no page is open.
 fn watch(server: &Server) {
     let Ok(db) = store::open() else {
         std::process::exit(1);
@@ -274,7 +273,7 @@ fn same(given: &str, secret: &str) -> bool {
             == 0
 }
 
-/// Keeps one page up to date. While this runs, the page counts as open.
+/// While this runs, the page counts as open.
 fn events(server: &Server, mut stream: &TcpStream) -> std::io::Result<()> {
     struct Open<'a>(&'a AtomicUsize);
     impl Drop for Open<'_> {
@@ -456,7 +455,6 @@ fn data(db: &Connection, agents: Value, last_shown: Option<i64>) -> Value {
     })
 }
 
-/// Which harness each recorded session runs in.
 fn harnesses(db: &Connection) -> BTreeMap<String, String> {
     let mut found = BTreeMap::new();
     if let Ok(mut statement) = db.prepare("SELECT id, agent FROM sessions") {
