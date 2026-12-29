@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// Three for each of ten members. More than that is not a team's doing.
-const REFS: usize = 32;
+/// How many places of people who are not members are looked at: more than a team can invite.
+const OTHERS: usize = 32;
 const PATIENCE: Duration = Duration::from_secs(60);
 /// Hosts whose repositories answer at the same path over https, so an ssh address can be checked.
 const ALSO_HTTPS: [&str; 3] = ["github.com", "gitlab.com", "bitbucket.org"];
@@ -67,26 +67,23 @@ impl Address {
             let (host, path) = written.split_once(':')?;
             (Way::Ssh, host, path)
         };
-        let named =
-            match way {
-                Way::Ssh => {
-                    let host = host.split_once('@').map_or(host, |(user, host)| {
-                        if plain(user, "._-") {
-                            host
-                        } else {
-                            ""
-                        }
-                    });
-                    match host.split_once(':') {
-                        Some((host, port)) if written.starts_with("ssh://") && plain(port, "") => {
-                            host
-                        }
-                        Some(_) => "",
-                        None => host,
+        let named = match way {
+            Way::Ssh => {
+                let host = host.split_once('@').map_or(host, |(user, host)| {
+                    if plain(user, "._-") && !user.starts_with('-') {
+                        host
+                    } else {
+                        ""
                     }
+                });
+                match host.split_once(':') {
+                    Some((host, port)) if written.starts_with("ssh://") && plain(port, "") => host,
+                    Some(_) => "",
+                    None => host,
                 }
-                _ => host,
-            };
+            }
+            _ => host,
+        };
         let is_an_address = plain(named, ".-")
             && !named.starts_with(['.', '-'])
             && plain(path, "._-/~")
@@ -198,22 +195,54 @@ impl Hub {
         )
     }
 
-    /// Every member's place in this team's part of the repository.
-    pub fn places(&self) -> Result<Vec<Place>, String> {
+    /// The places of these members, however many others the repository holds.
+    pub fn places_of(&self, members: &[Key]) -> Result<Vec<Place>, String> {
+        if members.is_empty() {
+            return Ok(Vec::new());
+        }
         let team = hex(&self.team);
-        let listed = self.git(
+        let asked: Vec<String> = members
+            .iter()
+            .map(|member| format!("refs/pelta/{team}/{}", hex(member)))
+            .collect();
+        let mut args = vec!["ls-remote", "--refs", "--", &self.address.written];
+        args.extend(asked.iter().map(String::as_str));
+        let listed = self.listed(&self.git(As::Me, &args, None)?);
+        Ok(listed
+            .into_iter()
+            .filter(|place| members.contains(&place.member))
+            .collect())
+    }
+
+    /// The members' places and those of whoever else has one, who may be asking to join. Only so
+    /// many of the others are looked at, so making more of them keeps nobody but newcomers out.
+    pub fn places(&self, members: &[Key]) -> Result<Vec<Place>, String> {
+        let everything = format!("refs/pelta/{}/*", hex(&self.team));
+        let listed = self.listed(&self.git(
             As::Me,
             &[
                 "ls-remote",
                 "--refs",
                 "--",
                 &self.address.written,
-                &format!("refs/pelta/{team}/*"),
+                &everything,
             ],
             None,
-        )?;
-        let prefix = format!("refs/pelta/{team}/");
-        let places: Vec<Place> = String::from_utf8_lossy(&listed)
+        )?);
+        let (mut theirs, others): (Vec<Place>, Vec<Place>) = listed
+            .into_iter()
+            .partition(|place| members.contains(&place.member));
+        if others.len() > OTHERS {
+            // So many that the list may have been cut short before a member's place.
+            theirs = self.places_of(members)?;
+        }
+        theirs.extend(others.into_iter().take(OTHERS));
+        Ok(theirs)
+    }
+
+    fn listed(&self, lines: &[u8]) -> Vec<Place> {
+        let prefix = format!("refs/pelta/{}/", hex(&self.team));
+        String::from_utf8_lossy(lines)
             .lines()
             .filter_map(|line| {
                 let (at, name) = line.split_once('\t')?;
@@ -222,14 +251,7 @@ impl Hub {
                     at: Some(at).filter(|at| is_an_object(at))?.to_string(),
                 })
             })
-            .collect();
-        if places.len() > REFS {
-            return Err(format!(
-                "{} holds more places than a team of ten has",
-                self.address
-            ));
-        }
-        Ok(places)
+            .collect()
     }
 
     /// Brings what is at these places here, and leaves out whatever is larger than a record.
@@ -319,7 +341,7 @@ impl Hub {
 
     /// Takes a member's place out of the repository, if it is there.
     pub fn clear(&self, member: &Key) -> Result<(), String> {
-        if self.places()?.iter().all(|place| place.member != *member) {
+        if self.places_of(&[*member])?.is_empty() {
             return Ok(());
         }
         self.push(&format!(":refs/pelta/{}/{}", hex(&self.team), hex(member)))
@@ -348,12 +370,19 @@ impl Hub {
         if is_an_object(&object) {
             Ok(object)
         } else {
-            Err("git gave no object".to_string())
+            Err(self.cannot_keep())
         }
     }
 
+    /// Whatever git or the repository's server prints stays out of the answer: the errors are
+    /// Pelta's own words, since agents read them.
     fn git(&self, who: As, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, String> {
         let mut command = Command::new("git");
+        for (name, _) in std::env::vars_os() {
+            if name.to_string_lossy().starts_with("GIT_") {
+                command.env_remove(name);
+            }
+        }
         command
             .arg("--git-dir")
             .arg(&self.folder)
@@ -363,7 +392,6 @@ impl Hub {
             command
                 .args(["-c", "credential.helper="])
                 .env("GIT_CONFIG_NOSYSTEM", "1")
-                .env("GIT_CONFIG_COUNT", "0")
                 .env("GIT_CONFIG_GLOBAL", null_device())
                 .env("HOME", &self.folder)
                 .env("USERPROFILE", &self.folder)
@@ -372,22 +400,18 @@ impl Hub {
         command
             .args(args)
             .envs(SURROUNDINGS)
-            .env("GIT_ALLOW_PROTOCOL", self.address.way.protocols());
-        for elsewhere in ELSEWHERE {
-            command.env_remove(elsewhere);
-        }
-        command
+            .env("GIT_ALLOW_PROTOCOL", self.address.way.protocols())
+            .env_remove("SSH_ASKPASS")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .stderr(Stdio::null());
         let mut child = command
             .spawn()
-            .map_err(|e| format!("cannot start git: {e}"))?;
+            .map_err(|_| "git could not be started on this computer".to_string())?;
         if let (Some(mut stdin), Some(input)) = (child.stdin.take(), input) {
             let _ = stdin.write_all(input);
         }
         let out = gather(child.stdout.take(), 4 * record::LIMIT);
-        let err = gather(child.stderr.take(), 4096);
         let started = Instant::now();
         let status = loop {
             match child.try_wait() {
@@ -398,7 +422,11 @@ impl Hub {
                 _ => {
                     let _ = child.kill();
                     let _ = child.wait();
-                    return Err(format!("{} did not answer in time", self.address));
+                    return Err(format!(
+                        "{} did not answer in {} seconds",
+                        self.address,
+                        PATIENCE.as_secs()
+                    ));
                 }
             }
         };
@@ -406,9 +434,19 @@ impl Hub {
         if status.success() {
             return Ok(out);
         }
-        let said = String::from_utf8_lossy(&err.join().unwrap_or_default()).into_owned();
-        let last = said.lines().rev().find(|line| !line.trim().is_empty());
-        Err(crate::core::text::plain(last.unwrap_or("git failed")))
+        Err(match args.first() {
+            Some(&("ls-remote" | "fetch" | "push")) => {
+                format!("git could not reach {}, or was refused there", self.address)
+            }
+            _ => self.cannot_keep(),
+        })
+    }
+
+    fn cannot_keep(&self) -> String {
+        format!(
+            "git could not keep a record under {}",
+            self.folder.display()
+        )
     }
 }
 
@@ -419,19 +457,6 @@ const SETTINGS: [&str; 5] = [
     "gc.auto=0",
     "push.negotiate=false",
     "fetch.recurseSubmodules=false",
-];
-
-/// What the surroundings could say to send git to another folder or to ask through a program.
-const ELSEWHERE: [&str; 9] = [
-    "GIT_ASKPASS",
-    "SSH_ASKPASS",
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_COMMON_DIR",
-    "GIT_INDEX_FILE",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    "GIT_NAMESPACE",
 ];
 
 /// A record's object says nothing of who made it or when.
@@ -492,6 +517,8 @@ mod tests {
             "",
             "--upload-pack=touch x",
             "-oProxyCommand=x:y/z",
+            "-oX@github.com:a/b",
+            "ssh://-oX@github.com/a/b",
             "ext::sh -c 'touch x'",
             "http://github.com/yuna/team",
             "git://github.com/yuna/team",

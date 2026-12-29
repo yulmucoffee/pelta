@@ -93,7 +93,9 @@ pub fn invite(db: &Connection, args: &[&str]) -> Outcome {
     sync::changed_here(db);
     if let Err(error) = sync::once(db) {
         return cannot(
-            &format!("the invite is made, but {address} could not be written: {error}"),
+            &format!(
+                "the invite is made, but the team's repository does not show the team yet: {error}"
+            ),
             "check that you may write to that repository, then run the same command again",
         );
     }
@@ -115,6 +117,9 @@ fn free_name(db: &Connection, team: Option<&Team>, name: &str) -> Result<(), Str
     }
     if run::argv(db, name).is_some() {
         return Err(format!("`{name}` is the name of an agent on this computer"));
+    }
+    if !local::can_be_a_teammate(db, name) {
+        return Err(format!("`{name}` is a word Pelta keeps for itself"));
     }
     let is_taken = team.is_some_and(|team| {
         team.members(db)
@@ -188,10 +193,10 @@ fn reachable_and_private(id: &[u8; 16], hub: &str, to_reach_it: &str) -> Result<
             &format!("Pelta cannot tell whether {address} is private"),
             "give the repository's https address",
         )),
-        Some(false) => place.places().err().map(|error| {
+        Some(false) => place.places(&[]).err().map(|error| {
             cannot(
-                &format!("cannot read {address}: {error}"),
-                &format!("{to_reach_it}, then run the same command again"),
+                &error,
+                &format!("{to_reach_it} (`git ls-remote {address}` shows what git says), then run the same command again"),
             )
         }),
     };
@@ -236,7 +241,7 @@ pub fn join(db: &Connection, args: &[&str]) -> Outcome {
         Ok(place) => place,
         Err(outcome) => return outcome,
     };
-    let found = place.places().and_then(|places| {
+    let found = place.places(&[]).and_then(|places| {
         place.fetch(&places)?;
         Ok(places.iter().find_map(|its| {
             let (_, record) = place
@@ -259,10 +264,7 @@ pub fn join(db: &Connection, args: &[&str]) -> Outcome {
         }
         Err(error) => {
             place.forget();
-            return cannot(
-                &format!("cannot read {hub}: {error}"),
-                "run the same command again",
-            );
+            return cannot(&error, "run the same command again");
         }
     };
     let again = "run the same command again";
@@ -283,7 +285,7 @@ pub fn join(db: &Connection, args: &[&str]) -> Outcome {
     let word = invite::check_word(&roster.owner, &mine);
     if let Err(error) = sync::once(db) {
         return cannot(
-            &format!("{hub} could not be written: {error}"),
+            &error,
             "check that you may write to that repository; Pelta tries again on its own",
         );
     }
@@ -313,12 +315,12 @@ pub fn remove(db: &Connection, args: &[&str]) -> Outcome {
         .iter()
         .find(|member| member.name.as_deref() == Some(name) && member.sign != me)
     else {
-        let withdrawn = db.execute("DELETE FROM invites WHERE name = ?1 AND used = 0", [name]);
-        return match withdrawn {
-            Ok(1..) => done(format!(
+        return if team.forget_invites(db, name) {
+            done(format!(
                 "the invite for {name} is withdrawn\nnext: pelta status"
-            )),
-            _ => cannot(&format!("no teammate named `{name}`"), "pelta status"),
+            ))
+        } else {
+            cannot(&format!("no teammate named `{name}`"), "pelta status")
         };
     };
     let Some((roster, _, _)) = team.roster(db) else {
@@ -336,6 +338,7 @@ pub fn remove(db: &Connection, args: &[&str]) -> Outcome {
         return cannot(&error, again);
     }
     team.drop_member(db, &gone.sign);
+    team.forget_invites(db, name);
     if let Ok(hub) = sync::hub_of(&team) {
         let _ = hub.clear(&gone.sign);
     }
@@ -348,8 +351,8 @@ pub fn remove(db: &Connection, args: &[&str]) -> Outcome {
              next: pelta status"
         )),
         Err(error) => cannot(
-            &format!("{name} is removed here, but {hub} could not be written: {error}"),
-            "pelta sync, when it can be reached",
+            &format!("{name} is removed here, but the team has not been told: {error}"),
+            "pelta sync, when the repository can be reached",
         ),
     }
 }
@@ -388,7 +391,6 @@ pub fn leave(db: &Connection, args: &[&str]) -> Outcome {
         .find(|member| Some(member.sign) == me)
         .and_then(|member| member.name.clone())
         .unwrap_or_else(|| "<your name>".to_string());
-    let address = team.hub.clone();
     if let Ok(hub) = hub {
         hub.forget();
     }
@@ -397,10 +399,10 @@ pub fn leave(db: &Connection, args: &[&str]) -> Outcome {
     let untold = match told {
         Ok(()) => String::new(),
         Err(error) if is_a_member => format!(
-            "{address} could not be told ({error}). The team counts you in until its owner runs `pelta remove {name}`.\n"
+            "The team could not be told ({error}). It counts you in until its owner runs `pelta remove {name}`.\n"
         ),
         Err(error) => {
-            format!("What this computer left at {address} could not be taken away ({error}).\n")
+            format!("What this computer left there could not be taken away ({error}).\n")
         }
     };
     done(format!(
@@ -429,11 +431,15 @@ fn status(db: &Connection) -> Vec<String> {
             "team: its owner's Pelta did not let this computer in before the invite ended (then: pelta leave, and ask for a new invite)"
                 .to_string(),
         );
-    } else if let (Some(_), Some(roster), Some(me)) = (&team.code, &roster, &me) {
-        lines.push(format!(
-            "team: asked to join, waiting for its owner's Pelta (check word {})",
-            invite::check_word(&roster.owner, me)
-        ));
+    } else if let (Some(code), Some(roster), Some(me)) = (&team.code, &roster, &me) {
+        let word = invite::check_word(&roster.owner, me);
+        let changed_without_me =
+            Invite::read(code).is_some_and(|invite| roster.version > u64::from(invite.version));
+        lines.push(if changed_without_me {
+            format!("team: asked to join (check word {word}). The member list has changed since, without this computer: if its owner sees you as joined, another computer used your line, so tell them")
+        } else {
+            format!("team: asked to join, waiting for its owner's Pelta (check word {word})")
+        });
     } else {
         let names: Vec<String> = members
             .iter()
@@ -449,6 +455,11 @@ fn status(db: &Connection) -> Vec<String> {
         lines.push(format!("team: {}", names.join(", ")));
     }
     if let (true, Some(roster)) = (team.mine, &roster) {
+        for name in team.used_twice(db) {
+            lines.push(format!(
+                "team: the line for {name} was used from two computers and only one was let in. Compare check words with {name}; if theirs differs: pelta remove {name}, then invite again"
+            ));
+        }
         for member in members.iter().filter(|member| now() - member.since < DAY) {
             let keys = roster.members().find(|keys| keys.sign == member.sign);
             if let (Some(name), Some(keys)) = (&member.name, keys) {
@@ -467,8 +478,7 @@ fn status(db: &Connection) -> Vec<String> {
     }
     if let Some((ago, said)) = sync::out_of_reach(db).filter(|(ago, _)| *ago > 5 * 60) {
         lines.push(format!(
-            "team: {} was last reached {} min ago: {said}",
-            team.hub,
+            "team: its repository was last reached {} min ago ({said})",
             ago / 60
         ));
     }

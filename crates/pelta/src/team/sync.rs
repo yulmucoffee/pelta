@@ -10,7 +10,7 @@ use super::local::{self, Said, Team};
 use super::record;
 use super::roster::{self, Last, Roster, Seen, Standing, MEMBERS};
 use super::state::{self, Id, State};
-use crate::core::run::{self, on_its_own};
+use crate::core::run::on_its_own;
 use crate::core::store::{self, now};
 use rusqlite::Connection;
 use sha2::{Digest, Sha256};
@@ -148,7 +148,12 @@ fn pass(db: &Connection, team: &Team) -> Result<(), String> {
         return Ok(());
     }
     let hub = hub_of(team)?;
-    if is_open_to_anyone(db, &hub) {
+    let checked: i64 = db
+        .query_row("SELECT checked FROM teams", [], |row| row.get(0))
+        .unwrap_or(0);
+    let is_due = now() - checked >= DAY;
+    // A repository that anyone can read shows them who is in the team and when they are active.
+    if is_due && hub.can_anyone_read_it() == Some(true) {
         team.set_trouble(db, Some(OPEN_TO_ANYONE));
         return Ok(());
     }
@@ -157,7 +162,22 @@ fn pass(db: &Connection, team: &Team) -> Result<(), String> {
     }
     let keys = team.keys()?;
     let me = keys.public();
-    let places = hub.places()?;
+    let mut known: Vec<Key> = team
+        .roster(db)
+        .map(|(roster, _, _)| roster.members().map(|member| member.sign).collect())
+        .unwrap_or_default();
+    if !known.contains(&me.sign) {
+        known.push(me.sign);
+    }
+    let places = if team.mine {
+        hub.places(&known)?
+    } else {
+        hub.places_of(&known)?
+    };
+    if is_due {
+        // Only now is it known that the repository answered at all, and not to everyone.
+        let _ = db.execute("UPDATE teams SET checked = ?1", [now()]);
+    }
     let last: Option<String> = db
         .query_row("SELECT listing FROM teams", [], |row| row.get(0))
         .unwrap_or(None);
@@ -239,22 +259,6 @@ fn pass(db: &Connection, team: &Team) -> Result<(), String> {
     Ok(())
 }
 
-/// Checked when a team starts and once a day after: a repository that anyone can read shows
-/// them who is in the team and when they are active.
-fn is_open_to_anyone(db: &Connection, hub: &Hub) -> bool {
-    let checked: i64 = db
-        .query_row("SELECT checked FROM teams", [], |row| row.get(0))
-        .unwrap_or(0);
-    if now() - checked < DAY {
-        return false;
-    }
-    let is_open = hub.can_anyone_read_it() == Some(true);
-    if !is_open {
-        let _ = db.execute("UPDATE teams SET checked = ?1", [now()]);
-    }
-    is_open
-}
-
 fn listing(places: &[Place]) -> String {
     let mut lines: Vec<String> = places
         .iter()
@@ -315,6 +319,7 @@ fn owner_takes_up<'a>(
     let mut staying: Vec<Public> = roster.members().copied().collect();
     let known = team.members(db);
     let mut coming: Vec<(Id, Key, String)> = Vec::new();
+    let mut asked_twice: Vec<(Id, Key)> = Vec::new();
     for (place, record) in joins {
         let asked = invite::joined(
             &team.id,
@@ -322,8 +327,16 @@ fn owner_takes_up<'a>(
             record,
         );
         let Ok((id, asking)) = asked else {
+            let again = invite::joined(&team.id, |id| team.spent_invite(db, id), record);
+            if let Ok((id, another)) = again {
+                asked_twice.push((id, another.sign));
+            }
             continue;
         };
+        if coming.iter().any(|(used, _, _)| *used == id) {
+            asked_twice.push((id, asking.sign));
+            continue;
+        }
         let is_new = asking.sign == *place
             && staying.len() < MEMBERS
             && staying
@@ -333,7 +346,6 @@ fn owner_takes_up<'a>(
             known
                 .iter()
                 .all(|member| member.name.as_ref() != Some(name))
-                && coming.iter().all(|(used, _, _)| *used != id)
         };
         let name = team
             .open_invite(db, &id)
@@ -360,14 +372,21 @@ fn owner_takes_up<'a>(
             _ => {}
         }
     }
+    let tell_of_second_uses = || {
+        for (id, another) in &asked_twice {
+            team.also_used_by(db, id, another);
+        }
+    };
     if coming.is_empty() && going.is_empty() {
+        tell_of_second_uses();
         return Ok(());
     }
     let version = next_roster(db, team, keys, &roster, &staying, !going.is_empty())?;
     for (id, sign, name) in &coming {
-        team.use_invite(db, id);
+        team.use_invite(db, id, sign);
         team.add(db, sign, Some(name), version);
     }
+    tell_of_second_uses();
     for sign in &going {
         team.drop_member(db, sign);
         let _ = hub.clear(sign);
@@ -439,7 +458,7 @@ fn hear<'a>(
                             .iter()
                             .find(|(key, _)| *key == member.sign)
                             .map(|(_, name)| name.as_str())
-                            .filter(|name| run::argv(db, name).is_none());
+                            .filter(|name| local::can_be_a_teammate(db, name));
                         team.name(db, &member.sign, name);
                     }
                 }

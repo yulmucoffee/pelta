@@ -5,9 +5,19 @@ use super::invite::Invite;
 use super::keys::{derive, hex, unhex, unhex_exact, Key, Keys, Secret, TeamId};
 use super::roster::{self, Last, Roster, Seen};
 use super::state::Id;
+use crate::core::run;
 use crate::core::store::{self, now, only_mine};
 use rusqlite::{Connection, OptionalExtension};
 use std::io::{Read, Write};
+
+/// Words a command could take for something other than a person.
+const KEPT: [&str; 4] = ["pelta", "me", "all", "team"];
+
+/// True for a name that nothing on this computer already goes by, so `pelta ask <name>` can only
+/// mean the teammate.
+pub fn can_be_a_teammate(db: &Connection, name: &str) -> bool {
+    !KEPT.contains(&name) && run::argv(db, name).is_none()
+}
 
 /// A computer is in one team at most.
 pub struct Team {
@@ -325,9 +335,19 @@ impl Team {
 
     /// The invite an id stands for, with the name it was made for, while it may still be used.
     pub fn open_invite(&self, db: &Connection, id: &Id) -> Option<(Invite, String)> {
+        self.kept_invite(db, id, "used = 0 AND until >= ?3")
+    }
+
+    /// An invite that has let somebody in. Its secret still tells whether another asked with it.
+    pub fn spent_invite(&self, db: &Connection, id: &Id) -> Option<Invite> {
+        self.kept_invite(db, id, "used = 1 AND ?3 > 0")
+            .map(|(invite, _)| invite)
+    }
+
+    fn kept_invite(&self, db: &Connection, id: &Id, which: &str) -> Option<(Invite, String)> {
         let (name, nonce, hub, version, until): (String, String, String, i64, i64) = db
             .query_row(
-                "SELECT name, nonce, hub, version, until FROM invites WHERE id = ?1 AND team = ?2 AND used = 0 AND until >= ?3",
+                &format!("SELECT name, nonce, hub, version, until FROM invites WHERE id = ?1 AND team = ?2 AND {which}"),
                 (hex(id), hex(&self.id), now()),
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
             )
@@ -342,8 +362,47 @@ impl Team {
         Some((invite, name))
     }
 
-    pub fn use_invite(&self, db: &Connection, id: &Id) {
-        let _ = db.execute("UPDATE invites SET used = 1 WHERE id = ?1", [hex(id)]);
+    pub fn use_invite(&self, db: &Connection, id: &Id, by: &Key) {
+        let _ = db.execute(
+            "UPDATE invites SET used = 1, taken_by = ?2 WHERE id = ?1",
+            (hex(id), hex(by)),
+        );
+    }
+
+    /// Somebody else asked with an invite that had already let one computer in.
+    pub fn also_used_by(&self, db: &Connection, id: &Id, another: &Key) {
+        let _ = db.execute(
+            "UPDATE invites SET twice = 1 WHERE id = ?1 AND used = 1 AND taken_by != ?2",
+            (hex(id), hex(another)),
+        );
+    }
+
+    /// The names whose invite was used from more than one computer.
+    pub fn used_twice(&self, db: &Connection) -> Vec<String> {
+        let Ok(mut statement) =
+            db.prepare("SELECT name FROM invites WHERE team = ?1 AND twice = 1 ORDER BY name")
+        else {
+            return Vec::new();
+        };
+        let rows = statement.query_map([hex(&self.id)], |row| row.get(0));
+        rows.map(|rows| rows.flatten().collect())
+            .unwrap_or_default()
+    }
+
+    /// Lets go of every invite made for a name, used or not. True if one was still open.
+    pub fn forget_invites(&self, db: &Connection, name: &str) -> bool {
+        let was_open = db
+            .query_row(
+                "SELECT 1 FROM invites WHERE team = ?1 AND name = ?2 AND used = 0",
+                (hex(&self.id), name),
+                |_| Ok(()),
+            )
+            .is_ok();
+        let _ = db.execute(
+            "DELETE FROM invites WHERE team = ?1 AND name = ?2",
+            (hex(&self.id), name),
+        );
+        was_open
     }
 
     /// Who has been invited and has not come in, with the time their invite ends.
