@@ -4,316 +4,42 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Pelta</title>
-<style>
-:root{color-scheme:light dark;--paper:light-dark(#fff,#181818);--ground:light-dark(#f7f7f7,#1d1d1d);--fill:light-dark(#ebebeb,#3a3a3a);--line:light-dark(#e2e2e2,#343434);--ink:light-dark(#171717,#efefef);--dim:light-dark(#666,#a3a3a3);--rest:light-dark(#b3b3b3,#5e5e5e);--red:light-dark(#c62828,#f2877f);--amber:light-dark(#b25e09,#e0a458);--green:light-dark(#23803a,#67ce4f);--left:25rem;--row:32px}
-*{box-sizing:border-box}
-body{margin:0;font:400 14px/20px "Pretendard Variable",Pretendard,-apple-system,"Apple SD Gothic Neo","Malgun Gothic","Segoe UI",sans-serif;color:var(--ink);background:var(--paper);word-break:keep-all;-webkit-font-smoothing:antialiased}
-button{font:inherit;color:inherit;background:none;border:0;border-radius:8px;margin:0;padding:0;cursor:pointer}
-button:hover{background:var(--fill)}
-:focus-visible{outline:2px solid var(--ink);outline-offset:-2px}
-code{font:13px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
-.cut{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.wrap{max-width:1760px;margin:0 auto;padding:48px 48px 64px}
-header{display:flex;align-items:flex-start;gap:16px;margin-bottom:40px}
-header>div{flex:1;min-width:0;display:grid;gap:8px;justify-items:start;position:relative}
-#back{position:absolute;left:-40px;top:4px;width:32px;height:32px;display:grid;place-items:center;color:var(--dim)}
-#back svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
-main{position:relative}
-#nowline{position:absolute;top:0;width:0;border-left:1px solid var(--line)}
-h1{margin:0;font-size:28px;line-height:40px;font-weight:600;letter-spacing:-.02em;text-wrap:pretty}
-h1 span{color:var(--dim);font-weight:500;margin-right:10px}
-.sub{margin:0;font-size:15px;line-height:24px;color:var(--dim);max-width:100%}
-.act{height:36px;padding:0 12px;box-shadow:inset 0 0 0 1px var(--line);font-weight:600}
-.tabs{display:flex;gap:4px;justify-content:flex-end;margin-right:-8px}
-.tabs .tabs{margin-right:12px}
-.tabs button{height:32px;padding:0 8px;color:var(--dim);white-space:nowrap}
-.tabs [aria-pressed=true]{color:var(--ink);font-weight:600}
-.axis{position:relative;height:32px;margin-left:var(--left);color:var(--dim);font-size:13px;font-variant-numeric:tabular-nums}
-.axis span{position:absolute;top:6px;white-space:nowrap;transform:translateX(-50%)}
-.axis .now{right:0;transform:none;color:var(--ink);font-weight:600}
-section{margin-top:40px}
-#nowline+section{margin-top:24px}
-section>button{display:block;height:var(--row);padding:0 8px;margin-left:-8px;font-weight:600}
-.rows{position:relative}
-.r{display:flex;align-items:center;gap:8px;height:var(--row);width:calc(var(--left) - 24px)}
-.lg{width:16px;height:16px;flex:none;background:center/contain no-repeat}
-.lg.own{box-shadow:inset 0 0 0 1.5px var(--own);border-radius:5px}
-.lg.claude-code{background-image:url("logos/claude-code.svg")}
-.lg.codex{background-image:url("logos/codex.svg")}
-.lg.antigravity{background-image:url("logos/antigravity.svg")}
-.r .a{flex:none;width:104px;color:var(--dim)}
-.r .d{flex:1;min-width:0}
-svg.l{position:absolute;left:var(--left);top:0;width:calc(100% - var(--left));height:100%;overflow:visible;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.log{margin-top:48px;margin-left:var(--left);display:grid}
-.log h2,.set h2{margin:0 0 8px;font-size:14px;line-height:20px;font-weight:600}
-.e{display:grid;grid-template-columns:72px 232px minmax(0,1fr);column-gap:16px;padding:10px 0;align-items:start}
-.e .t{color:var(--dim);font-size:13px;font-variant-numeric:tabular-nums}
-.e .w{color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.e .x{white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
-.e .x.all{display:block}
-.pass{color:var(--green)}.fail{color:var(--red)}.blocked,.unavailable{color:var(--amber)}
-.set{max-width:640px;display:grid;gap:4px}
-.s{display:grid;grid-template-columns:120px minmax(0,1fr) auto;column-gap:16px;align-items:center;min-height:40px}
-.s .k{color:var(--dim)}
-.s button{height:32px;padding:0 12px;box-shadow:inset 0 0 0 1px var(--line)}
-.gone{position:fixed;inset:auto 0 0 0;padding:12px 48px;background:var(--ground);color:var(--dim)}
-[hidden]{display:none!important}
-@media (max-width:900px){:root{--left:11rem}.r .d{display:none}.e{grid-template-columns:64px minmax(0,1fr)}.e .w{grid-column:2}.e .x{grid-column:2}}
-@media (max-width:560px){#back{position:static;margin-left:-8px}.wrap{padding:24px 16px 48px}:root{--left:7.5rem}.r .a{width:auto}header{flex-direction:column}nav.tabs{margin:0 0 0 -8px}.log{margin-left:0}}
-</style>
+<style>view.css</style>
 </head>
 <body>
 <div class="wrap">
 <header>
-<div><button id="back" hidden><svg viewBox="0 0 16 16"><path d="M7 3 2 8l5 5M2 8h12"/></svg></button><h1 id="say"></h1><p class="sub cut" id="sub" hidden></p><button class="act" id="act" hidden></button></div>
-<nav class="tabs"><span class="tabs" id="ranges"></span><button id="gear"></button></nav>
-</header>
-<div class="axis" id="axis"></div>
-<main id="projects"></main>
-<div class="set" id="set" hidden></div>
+<div class="head">
+<button id="back" class="icon" hidden></button>
+<h1 id="say" aria-live="polite"></h1>
+<div class="sub"><p id="sub" hidden></p><button id="act" class="act" hidden></button></div>
 </div>
-<div class="gone" id="gone" hidden></div>
-<script>
-const KO = navigator.language.startsWith('ko');
-const T = KO ? {
-  clear: '확인할 일이 없어요', connected: '연결됐어요', first: '에이전트에게 이렇게 말해 보세요',
-  sentence: '실패하는 테스트를 고쳐줘. 테스트는 직접 돌리지 말고 `pelta ask claude`로 다른 에이전트에게 시키고, 통과할 때까지 계속해.',
-  blocked: (a) => `${a}가 확인하지 못했어요`, unavailable: (a) => `${a}가 시작하지 못했어요`, rounds: (a) => `${a}와 다섯 번 해도 통과하지 못했어요`,
-  resume: '다시 묻게 하기', copy: '복사', copied: '복사됨', ranges: ['10분', '1시간', '오늘', '1주'], now: '지금', agent: '에이전트', commits: '커밋',
-  state: { pass: '통과', fail: '실패', blocked: '확인 못 함', unavailable: '시작 못 함', running: '확인하는 중' }, log: '로그',
-  waiting: '답을 기다리는 중', turn: '고칠 차례', stopped: '멈춤', working: '작업 중', idle: '쉬는 중',
-  agents: '에이전트', ready: '준비됨', 'not installed': '설치 안 됨', hooks: (agent) => `${agent} 연결`, on: '연결됨', off: '연결 안 됨', connect: '연결', disconnect: '끊기',
-  gone: '화면이 끝났어요. 터미널에서 pelta show를 다시 실행하세요.', settings: '설정', back: '뒤로',
-} : {
-  clear: 'Nothing needs you', connected: 'Connected', first: 'Tell your agent',
-  sentence: "Fix the failing tests. Don't run them yourself: have another agent run them with `pelta ask claude`, and keep going until they pass.",
-  blocked: (a) => `${a} could not do the check`, unavailable: (a) => `${a} could not start`, rounds: (a) => `Five rounds with ${a} without a pass`,
-  resume: 'Let it ask again', copy: 'Copy', copied: 'Copied', ranges: ['10 min', '1 hour', 'Today', '1 week'], now: 'Now', agent: 'Agent', commits: 'Commits',
-  state: { pass: 'Pass', fail: 'Fail', blocked: 'Could not check', unavailable: 'Could not start', running: 'Checking' }, log: 'Log',
-  waiting: 'Waiting for the answer', turn: 'Its turn to fix', stopped: 'Stopped', working: 'Working', idle: 'Idle',
-  agents: 'Agents', ready: 'Ready', 'not installed': 'Not installed', hooks: (agent) => `${agent} hooks`, on: 'Connected', off: 'Not connected', connect: 'Connect', disconnect: 'Disconnect',
-  gone: 'This screen has ended. Run pelta show again in your terminal.', settings: 'Settings', back: 'Back',
-};
-const SPANS = [600, 3600, 86400, 604800];
-const KNOWN = { 'claude-code': ['Claude Code', '#d97757', 'claude-code'], claude: ['Claude Code', '#d97757', 'claude-code'], codex: ['Codex', 'light-dark(#3941ff,#6681ff)', 'codex'], antigravity: ['Antigravity', 'light-dark(#179f94,#2fa896)', 'antigravity'] };
-const TONE = { pass: 'var(--green)', fail: 'var(--red)', blocked: 'var(--amber)', unavailable: 'var(--amber)' };
-const SVG = 'http://www.w3.org/2000/svg';
-const $ = (id) => document.getElementById(id);
-let D = null, range = null, settings = false;
-const open = new Set(), whole = new Set();
-
-function h(tag, props, ...kids) {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(props || {})) {
-    if (k === 'class') el.className = v; else if (k.startsWith('on')) el.addEventListener(k.slice(2), v); else if (v !== undefined && v !== false) el.setAttribute(k, v);
-  }
-  el.append(...kids.filter((kid) => kid !== null && kid !== undefined && kid !== false));
-  return el;
-}
-function s(tag, props) {
-  const el = document.createElementNS(SVG, tag);
-  for (const [k, v] of Object.entries(props)) el.setAttribute(k, v);
-  return el;
-}
-const own = (words, key) => (Object.hasOwn(words, key) ? words[key] : undefined);
-const known = (agent) => own(KNOWN, agent) || [agent === 'agent' ? T.agent : agent, 'light-dark(#6b6b6b,#a3a3a3)', 'own'];
-const logo = (agent) => h('i', { class: `lg ${known(agent)[2]}`, style: `--own:${known(agent)[1]}`, 'aria-hidden': 'true' });
-const line1 = (text) => (text || '').split('\n').find((line) => line.trim()) || '';
-function clock(t, span) {
-  const d = new Date(t * 1000);
-  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hourCycle: 'h23' });
-  return span > 86400 || d.toDateString() !== new Date().toDateString() ? `${d.toLocaleDateString([], { month: 'numeric', day: 'numeric' })} ${time}` : time;
-}
-async function post(action, body) {
-  await fetch(action, { method: 'POST', body });
-}
-function copy(button, text) {
-  navigator.clipboard.writeText(text).then(() => { button.textContent = T.copied; });
-}
-
-function latest(d) {
-  let last = 0;
-  for (const p of d.projects) {
-    for (const r of p.requests) last = Math.max(last, r.asked || 0);
-    for (const c of p.commits) last = Math.max(last, c.at);
-    for (const x of p.sessions) last = Math.max(last, x.seen);
-  }
-  return last;
-}
-function headline() {
-  const stopped = [], unavailable = [];
-  for (const p of D.projects) {
-    const last = new Map();
-    for (const r of p.requests) last.set(r.chain, r);
-    for (const r of last.values()) {
-      if (r.chain_state === 'stopped') stopped.push([p, r]);
-      else if (r.chain_state === 'open' && r.state === 'unavailable') unavailable.push([p, r]);
-    }
-  }
-  const [p, r] = stopped.at(-1) || unavailable.at(-1) || [];
-  if (!r) return D.projects.length ? { say: T.clear } : { say: T.connected, sub: `${T.first}: ${T.sentence}`, act: [T.copy, (button) => copy(button, T.sentence)] };
-  const agent = known(p.lanes[r.to].agent)[0];
-  const say = r.state === 'fail' ? T.rounds(agent) : r.state === 'blocked' ? T.blocked(agent) : T.unavailable(agent);
-  const said = (r.answer || '').split('\n').filter((line) => line.trim()).at(-1);
-  const sub = r.note || (said && `${agent}: ${said}`);
-  return { of: p.name, say, sub, act: r.chain_state === 'stopped' && [T.resume, () => post('resume', `r${r.id}`)] };
-}
-
-function render() {
-  if (!D) return;
-  const now = Date.now() / 1000;
-  if (range === null) {
-    const back = now - (D.last_shown || latest(D));
-    const fits = SPANS.findIndex((span) => back < span * 0.8);
-    range = fits < 0 ? SPANS.length - 1 : fits;
-  }
-  const span = SPANS[range], from = now - span;
-
-  const top = settings ? { say: T.settings } : headline();
-  $('say').replaceChildren(top.of ? h('span', {}, top.of) : '', top.say);
-  $('sub').hidden = !top.sub; $('sub').textContent = top.sub || ''; $('sub').title = top.sub || '';
-  $('act').hidden = !top.act;
-  if (top.act) { $('act').textContent = top.act[0]; $('act').onclick = () => top.act[1]($('act')); }
-  $('ranges').replaceChildren(...T.ranges.map((name, i) => h('button', { 'aria-pressed': String(i === range), onclick: () => { range = i; render(); } }, name)));
-  $('ranges').parentElement.hidden = settings;
-  $('gear').textContent = T.settings;
-  $('gear').onclick = () => { settings = true; render(); };
-  $('back').hidden = !settings; $('back').setAttribute('aria-label', T.back);
-  $('back').onclick = () => { settings = false; render(); };
-
-  const width = $('axis').clientWidth - 24;
-  const x = (t) => Math.max(0, (t - from) / span) * width;
-  const step = [60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400].find((size) => width / (span / size) >= 88) || 86400;
-  const ticks = [];
-  const offset = new Date().getTimezoneOffset() * 60;
-  for (let t = Math.ceil((from - offset) / step) * step + offset; x(t) < width - 120; t += step) ticks.push(h('span', { style: `left:${x(t)}px` }, clock(t, span)));
-  ticks.push(h('span', { class: 'now' }, `${T.now} ${clock(now, 0)}`));
-  $('axis').replaceChildren(...ticks);
-  $('axis').hidden = settings || !D.projects.length;
-
-  const shown = D.projects.map((p) => project(p, from, now, span, x, width)).filter(Boolean);
-  const line = h('div', { id: 'nowline', style: `left:calc(var(--left) + ${width}px)` });
-  $('projects').replaceChildren(line, ...shown);
-  $('projects').hidden = settings;
-  const last = [...document.querySelectorAll('.rows')].at(-1);
-  line.style.height = last ? `${last.offsetTop + last.offsetHeight}px` : 0;
-  $('set').hidden = !settings;
-  if (settings) $('set').replaceChildren(...panel());
-}
-
-function project(p, from, now, span, x, width) {
-  const inside = (t) => t >= from;
-  const requests = p.requests.filter((r) => inside(r.answered || now));
-  const commits = p.commits.filter((c) => inside(c.at));
-  const sessions = p.sessions.filter((v) => inside(v.seen));
-  if (!requests.length && !commits.length && !sessions.length) return null;
-
-  const rows = [], svg = s('svg', { class: 'l' });
-  const used = new Set([...requests.flatMap((r) => [r.from, r.to]), ...sessions.map((v) => v.lane)]);
-  const at = new Map();
-  p.lanes.forEach((lane, i) => { if (used.has(i)) at.set(i, at.size); });
-  const y = (lane) => at.get(lane) * 32 + 16;
-  const doing = new Map(), halted = new Set();
-  const path = (d, color, extra) => svg.append(s('path', { d, stroke: color, ...extra }));
-  const dotted = { 'stroke-dasharray': '1 5' };
-
-  const chains = new Map();
-  for (const r of requests) chains.set(r.chain, [...(chains.get(r.chain) || []), r]);
-  for (const chain of chains.values()) {
-    chain.forEach((r, i) => {
-      const [, mine] = known(p.lanes[r.from].agent), [, theirs] = known(p.lanes[r.to].agent);
-      const a = x(Math.max(r.asked, from)), b = x(r.answered || now), slope = Math.min(12, (b - a) / 2);
-      const next = chain[i + 1];
-      path(`M${a} ${y(r.from)}H${b + slope}`, mine, dotted);
-      if (next) path(`M${b + slope} ${y(r.from)}H${x(next.asked)}`, mine);
-      path(`M${a} ${y(r.from)}L${a + slope} ${y(r.to)}H${b}`, theirs);
-      if (r.answered) {
-        path(`M${b} ${y(r.to)}L${b + slope} ${y(r.from)}`, theirs);
-        svg.append(mark(r.state, b, y(r.to)));
-      } else {
-        svg.append(s('circle', { cx: b, cy: y(r.to), r: 4, fill: theirs }), s('circle', { cx: b, cy: y(r.from), r: 4, fill: mine }));
-      }
-      doing.set(r.to, r.answered ? [own(T.state, r.state), r.state, line1(r.answer) || line1(r.note)] : [r.body]);
-      if (r.chain_state === 'stopped') halted.add(r.from);
-      doing.set(r.from, [r.chain_state === 'stopped' ? T.stopped : !r.answered ? T.waiting : r.state === 'pass' ? '' : T.turn]);
-    });
-  }
-  const busy = new Map();
-  for (const r of requests) for (const lane of [r.from, r.to]) busy.set(lane, Math.max(busy.get(lane) || from, r.answered || now));
-  const drawn = new Set();
-  for (const v of sessions) {
-    if (drawn.has(v.lane)) continue;
-    drawn.add(v.lane);
-    const [, color] = known(p.lanes[v.lane].agent), working = v.state === 'working' && !halted.has(v.lane), since = busy.get(v.lane);
-    const cx = x(working ? now : v.seen);
-    if (since < now && cx > x(since) + 12) path(`M${x(since) + 12} ${y(v.lane)}H${cx}`, color, working ? {} : dotted);
-    if (since !== now) svg.append(s('circle', working ? { cx, cy: y(v.lane), r: 4, fill: color } : { cx, cy: y(v.lane), r: 3, stroke: color, fill: 'var(--paper)' }));
-    if (!doing.has(v.lane)) doing.set(v.lane, [working ? T.working : T.idle]);
-  }
-  for (const [lane] of at) {
-    const [name] = known(p.lanes[lane].agent), [text, tone, more] = doing.get(lane) || [''];
-    rows.push(h('div', { class: 'r' }, logo(p.lanes[lane].agent), h('span', { class: 'a cut' }, name),
-      h('span', { class: 'd cut' }, tone ? h('span', { class: tone }, text) : text, more ? ` ${more}` : '')));
-  }
-  if (commits.length) {
-    const cy = at.size * 32 + 16;
-    for (const c of commits) { const tick = s('circle', { cx: x(c.at), cy, r: 3, fill: 'var(--rest)' }); tick.append(s('title', {})); tick.firstChild.textContent = c.subject; svg.append(tick); }
-    rows.push(h('div', { class: 'r' }, h('i', { class: 'lg' }), h('span', { class: 'a cut' }, T.commits), h('span', { class: 'd cut' }, commits[0].subject)));
-  }
-
-  const isOpen = open.has(p.folder) || D.projects.length === 1;
-  const toggle = () => { open.has(p.folder) ? open.delete(p.folder) : open.add(p.folder); render(); };
-  return h('section', {}, h('button', { 'aria-expanded': String(isOpen), onclick: toggle }, p.name),
-    h('div', { class: 'rows' }, ...rows, svg), isOpen && log(p, requests, commits, span));
-}
-
-function mark(state, cx, cy) {
-  const g = s('g', { transform: `translate(${cx} ${cy})`, stroke: own(TONE, state) || 'var(--amber)', 'stroke-width': 1.5 });
-  g.append(s('circle', { r: 10, fill: 'var(--paper)', stroke: 'none' }));
-  g.append(state === 'blocked' || state === 'unavailable' ? s('path', { d: 'M0 -7L7.5 6H-7.5Z', fill: 'var(--paper)' }) : s('circle', { r: 7, fill: 'var(--paper)' }));
-  g.append(s('path', { d: state === 'pass' ? 'M-3 0l2 2 4-4' : 'M0 -3V1M0 3.5v.01' }));
-  return g;
-}
-
-function log(p, requests, commits, span) {
-  const name = (lane) => known(p.lanes[lane].agent)[0];
-  const entries = [];
-  for (const r of requests) {
-    entries.push([r.asked, `a${r.id}`, `${name(r.from)} › ${name(r.to)}`, null, r.body]);
-    if (r.answered) entries.push([r.answered, `b${r.id}`, `${name(r.to)} › ${name(r.from)}`, r.state, [r.note, r.answer].filter(Boolean).join('\n')]);
-  }
-  for (const c of commits) entries.push([c.at, c.hash, T.commits, null, c.subject]);
-  entries.sort((a, b) => b[0] - a[0]);
-  return h('div', { class: 'log' }, h('h2', {}, T.log), ...entries.map(([t, id, who, state, text]) => {
-    const key = `${p.folder} ${id}`;
-    const body = h('span', { class: whole.has(key) ? 'x all' : 'x', onclick: () => { whole.has(key) ? whole.delete(key) : whole.add(key); body.classList.toggle('all'); } },
-      state ? h('b', { class: state }, `${own(T.state, state) || state} `) : '', text || '');
-    return h('div', { class: 'e' }, h('span', { class: 't' }, clock(t, span)), h('span', { class: 'w' }, who), body);
-  }));
-}
-
-function panel() {
-  const rows = [h('h2', {}, T.agents)];
-  for (const a of D.agents || []) {
-    const status = !a.trouble ? T.ready : own(T, a.trouble) || a.trouble;
-    rows.push(h('div', { class: 's' }, h('span', { class: 'k' }, known(a.name)[0]), h('span', { class: 'cut' }, status, a.command && ' ', a.command && h('code', { class: 'k' }, a.command))));
-  }
-  for (const [agent, link] of Object.entries(D.links || {})) {
-    if (link === 'not installed') continue;
-    const on = link === 'connected';
-    rows.push(h('div', { class: 's' }, h('span', { class: 'k' }, T.hooks(known(agent)[0])), h('span', {}, on ? T.on : T.off),
-      h('button', { onclick: () => post(on ? 'disconnect' : 'connect', agent) }, on ? T.disconnect : T.connect)));
-  }
-  return rows;
-}
-
-const events = new EventSource('events');
-events.onmessage = (message) => { D = JSON.parse(message.data); render(); };
-events.onerror = () => { if (events.readyState === EventSource.CLOSED) return; setTimeout(() => { if (events.readyState !== EventSource.OPEN) { $('gone').textContent = T.gone; $('gone').hidden = false; } }, 8000); };
-events.onopen = () => { $('gone').hidden = true; };
-document.documentElement.lang = KO ? 'ko' : 'en';
-addEventListener('resize', render);
-setInterval(render, 15000);
-</script>
+<div class="tools">
+<button id="gear" class="icon"></button>
+<div class="tabs"><div id="bys" role="group"></div><div id="spans" role="group"></div></div>
+</div>
+</header>
+<main id="time">
+<div class="axis"><div id="axis"></div></div>
+<div id="area">
+<div id="boxes"></div>
+<div id="lines"><svg id="svg" aria-hidden="true"></svg><i id="now"></i><div id="heads"></div><div id="marks"></div></div>
+<div id="names"></div>
+<button id="more" class="more" hidden></button>
+<p id="none" hidden></p>
+<div id="tip" hidden></div>
+</div>
+<section id="log" hidden>
+<h2 id="log-name"></h2>
+<div id="entries"></div>
+<button id="rest" class="more" hidden></button>
+</section>
+</main>
+<section id="settings" hidden></section>
+</div>
+<div id="gone" hidden></div>
+<script>words.js</script>
+<script>lines.js</script>
+<script>view.js</script>
 </body>
 </html>

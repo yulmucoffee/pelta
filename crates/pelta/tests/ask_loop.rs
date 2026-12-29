@@ -1233,7 +1233,8 @@ fn the_screen_serves_one_page_to_this_computer_and_ends_when_it_closes() {
         "{resumed}"
     );
     assert_eq!(world.pelta(&["status"]).out, "nothing open");
-    assert!(next_data().contains("\"chain_state\":\"closed\""));
+    // Between the two it may also say which agents are ready.
+    assert!((0..3).any(|_| next_data().contains("\"chain_state\":\"closed\"")));
 
     drop(lines);
     drop(events);
