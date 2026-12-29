@@ -1,0 +1,26 @@
+# Working on Pelta
+
+Pelta is judged on three things: it is light, it does not break, and an agent can use it without being taught. Every change is held to them.
+
+## Code
+
+- Names and structure carry the meaning. A comment says why, never what. No commented-out code.
+- Write everything here from scratch. Do not copy code from other projects.
+- Every dependency costs size, build time and trust. Add one only when the PR says why nothing smaller works. `cargo deny check` must pass.
+- A hook never fails the agent's turn, prints nothing when it has nothing to say, and starts no other program.
+
+## What agents read
+
+- Few commands, short output, the same shape every time.
+- Every error ends with a `next:` line naming what to run.
+- Tests compare the exact text. Changing a word an agent reads is a behaviour change.
+
+## Before a pull request
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace --all-features
+```
+
+Numbers in the README and `docs/measurements.md` come from runs anyone can repeat. When a change moves one, rerun it and update the number in the same PR.

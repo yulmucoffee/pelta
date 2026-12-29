@@ -15,15 +15,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-features -- -D warnings
+      - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - run: cargo test --workspace --all-features
-      - name: Hook time on this runner, doing nothing
+      - name: What Pelta adds to every agent event on this runner
         shell: bash
         run: |
           cargo build --release -p pelta-cli
           cargo run --release -p pelta-probe -- "target/release/pelta${{ runner.os == 'Windows' && '.exe' || '' }}" 300
-      - name: Hook time on this runner, with one SQLite read
-        shell: bash
-        run: |
-          cargo build --release -p pelta-cli --features probe-sqlite
-          cargo run --release -p pelta-probe -- "target/release/pelta${{ runner.os == 'Windows' && '.exe' || '' }}" 300 "${{ runner.temp }}/probe.db"
+  dependencies:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check advisories bans licenses sources

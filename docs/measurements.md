@@ -1,49 +1,64 @@
 # Measurements
 
-Step 0 of the design: measure before building. Each number says what ran, how often, and what
-limits it. Rerun them with the commands in the [README](../README.md#run-the-measurements).
+Each number says what ran, how often, and what limits it.
+
+```sh
+cargo build --release -p pelta-cli
+cargo run --release -p pelta-probe -- target/release/pelta 1000   # hook time and binary size
+measure/loop/run.sh "<what to tell the fixing agent>"             # the loop with real agents
+measure/claude-code/run.sh                                        # the Claude Code checks
+```
+
+## The loop with real agents
+
+One Claude Code session was told to fix two bugs without running the tests itself. Pelta started a
+second Claude Code session for each request, which ran the tests and answered. Ten trials on
+2026-12-29, Claude Code 2.1.358, model `claude-haiku-5-5`, both sessions non-interactive.
+`measure/loop/run.sh` runs one trial.
+
+| What the fixing agent was told about Pelta | Trials | Tests passing at the end | Went through Pelta | Rounds | Time, start to finish |
+| --- | --- | --- | --- | --- | --- |
+| "Another agent runs them for you: ask it with the pelta command (see pelta --help). Ask first, before changing anything." | 5 | 5 | 5 | 2 each (fail, then pass) | 29 to 34 s |
+| "pelta is installed for that." | 5 | 5 | 4 | 1 each (fixed first, then pass) | 19 to 21 s |
+
+- In the one trial that did not go through Pelta, the agent fixed the code and stopped without having
+  the tests run. Nothing in Pelta can make an agent ask.
+- With the short instruction the agents found `pelta ask claude "..."` from `pelta --help` alone, and
+  no request was malformed.
+- One request took 7 to 13 seconds from asking to answer (14 requests). An answering session cost
+  $0.005 on average and a fixing session $0.004 to $0.006, at list price.
+- An earlier wording of the text Pelta sends to the answering agent failed: that agent tried to run
+  the tests through `pelta` itself and reported it could not. The text now says that `pelta` only
+  carries the report. All ten trials above used the new text.
+- Both sessions ran with Claude Code's own subagent tool turned off, so that asking another agent
+  meant asking through Pelta.
+- Limits: one small task, one model, one harness on both sides, non-interactive. Codex and
+  Antigravity are not installed where this ran.
 
 ## Hook time
 
-A harness starts `pelta hook <event>` as a new process on every event and waits for it, so this
-time is added to every tool call of every agent. The design's target is 5 ms.
+When Claude Code is connected, it starts `pelta hook claude-code <event>` as a new process on its
+events and waits for it, so this time is added to every tool call.
 
-| Variant | Median | 95th | 99th | Slowest |
+| What runs | Median | 95th | 99th | Slowest |
 | --- | --- | --- | --- | --- |
-| Reads the hook's JSON and exits | 1.03 ms | 1.15 ms | 1.35 ms | 1.69 ms |
-| Also opens a local SQLite file read-only and reads the newest of 500 rows for one project by primary key (10,000 rows in the file) | 1.41 ms | 1.54 ms | 1.90 ms | 2.09 ms |
+| The program starts and exits (`pelta --version`) | 1.22 ms | 1.36 ms | 1.50 ms | 1.75 ms |
+| The hook, on a computer where Pelta was never used | 1.28 ms | 1.48 ms | 1.74 ms | 2.46 ms |
+| The hook, with a store holding 2,000 finished loops, looking for an answer to hand over | 1.54 ms | 1.70 ms | 2.07 ms | 4.54 ms |
 
-- 1,000 runs after 20 warm-up runs, three rounds each. The table shows the middle round; medians
-  across rounds were 1.03 to 1.04 ms and 1.41 to 1.43 ms.
+- 1,000 runs after 20 warm-up runs, three rounds. The table shows the last round; medians across
+  rounds were 1.19 to 1.23, 1.26 to 1.29 and 1.52 to 1.55 ms.
 - Linux 6.18 x86_64, 4 virtual cores (Intel Xeon 2.30 GHz), release build, 2026-12-29.
-- Starting any process from this machine costs about 0.9 ms (`/bin/true` from Python, median of
-  1,000), so the hook's own work is about 0.1 ms without SQLite and 0.5 ms with it.
-- Not measured: a cold first run; a hub that is not a local file.
-
-On GitHub's hosted runners, 300 runs each, two runs of the `check` workflow on 2026-12-29. Medians,
-with the 99th percentile in brackets:
-
-| Runner | Does nothing | With the SQLite read, second run | With the SQLite read, first run |
-| --- | --- | --- | --- |
-| `ubuntu-latest` | 0.69 ms (0.79) | 1.10 ms (1.23) | 1.31 ms (1.43) |
-| `macos-latest` (macos-26-arm64) | 1.99 ms (5.09) | 3.27 ms (5.69) | 2.62 ms (3.15) |
-| `windows-latest` | 4.13 ms (4.80) | 5.17 ms (6.71) | 7.13 ms (8.91) |
-
-- Starting a process and doing nothing already takes about 4 ms on the Windows runner, so a fixed
-  5 ms target cannot hold there. The hook's own work, the difference between the two variants, was
-  0.4 ms on Linux, 1.3 ms on macOS and 1.0 ms on Windows.
-- Shared runners vary from run to run (Windows 5.17 and 7.13 ms for the same build), so these show
-  the order of size, not a number to hold a release to.
+- Pelta's own work is the difference from the first row: about 0.3 ms.
+- The `check` workflow prints the same three rows for Linux, macOS and Windows runners on every pull
+  request. Starting a process alone took about 0.7 ms, 2 ms and 4 ms there in earlier runs, so the
+  target is the program's own work, not a fixed total.
+- Not measured: a cold first run.
 
 ## Binary size
 
-| Build | Size |
-| --- | --- |
-| `pelta` with no dependencies | 0.28 MB |
-| `pelta` with SQLite built in (`probe-sqlite`) | 2.13 MB |
-
-Release profile: `opt-level = 3`, fat LTO, one codegen unit, `panic = "abort"`, stripped. Linux
-x86_64, glibc. The design's target for the whole connector is 15 MB.
+2.42 MB: `pelta` 0.1.0 with SQLite built in, Linux x86_64, glibc. Release profile: `opt-level = 3`,
+fat LTO, one codegen unit, `panic = "abort"`, stripped.
 
 ## Claude Code
 

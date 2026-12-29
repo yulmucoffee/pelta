@@ -1,0 +1,420 @@
+//! Asking another agent, answering, and the rules that stop a loop that is going nowhere.
+//!
+//! A chain is one back-and-forth between an asker and another agent: ask, fail, fix, ask again.
+//! It ends when the answer is `pass`, after `MAX_ROUNDS` answers without one, or when the other
+//! agent could not do the work. Asking again without changing anything is refused.
+
+use crate::store::now;
+use crate::text::clip;
+use crate::{git, run};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+pub const MAX_ROUNDS: i64 = 5;
+const REQUEST_CHARS: usize = 2_000;
+const ANSWER_CHARS: usize = 4_000;
+/// Agents run commands with a time limit of about two minutes, so the default wait stays under it.
+const DEFAULT_WAIT: u64 = 100;
+
+/// What a command prints and the code it exits with. 0 pass or done, 1 no, 2 cannot, 3 still running.
+pub struct Outcome {
+    pub text: String,
+    pub code: u8,
+}
+
+fn cannot(what: &str, next: &str) -> Outcome {
+    Outcome {
+        text: format!("error: {what}\nnext: {next}"),
+        code: 2,
+    }
+}
+
+/// Who is asking. A hook records the session; without hooks, the folder stands in for it.
+fn asker(db: &Connection, cwd: &Path) -> String {
+    if let Ok(session) = std::env::var("PELTA_SESSION") {
+        if !session.is_empty() {
+            return session;
+        }
+    }
+    let cwd = cwd.to_string_lossy();
+    db.query_row(
+        "SELECT session FROM marks WHERE cwd = ?1 AND at >= ?2",
+        (cwd.as_ref(), now() - 30),
+        |row| row.get(0),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .unwrap_or_else(|| format!("dir:{cwd}"))
+}
+
+pub fn parse_id(text: &str) -> Option<i64> {
+    text.trim_start_matches('r').parse().ok()
+}
+
+fn token() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let random = std::collections::hash_map::RandomState::new();
+    format!("{:016x}", random.build_hasher().finish())
+}
+
+pub fn ask(db: &mut Connection, cwd: &Path, agent: &str, body: &str, wait: Option<u64>) -> Outcome {
+    let body = body.trim();
+    if body.is_empty() {
+        return cannot(
+            "the request is empty",
+            &format!("pelta ask {agent} \"<what to check>\""),
+        );
+    }
+    if body.chars().count() > REQUEST_CHARS {
+        return cannot(
+            &format!("the request is longer than {REQUEST_CHARS} characters"),
+            "say what to check in a few lines; the other agent reads the repository itself",
+        );
+    }
+    if run::argv(db, agent).is_none() {
+        return cannot(
+            &format!("no agent named `{agent}`"),
+            "pelta runner   (lists agents; `pelta runner set <agent> <command...>` adds one)",
+        );
+    }
+    let project = git::project(cwd);
+    let asker = asker(db, cwd);
+    if asker.starts_with("run:") {
+        return cannot(
+            "an agent answering a request cannot ask another one",
+            "pelta answer --blocked \"<what you would need>\"",
+        );
+    }
+    let fingerprint = git::fingerprint(cwd);
+
+    let id = {
+        let Ok(tx) = db.transaction_with_behavior(TransactionBehavior::Immediate) else {
+            return cannot("the store is busy", "run the same command again");
+        };
+        let last: Option<(i64, String, i64, Option<String>)> = tx
+            .query_row(
+                "SELECT id, state, rounds, why FROM chains WHERE project = ?1 AND asker = ?2 AND agent = ?3 ORDER BY id DESC LIMIT 1",
+                (&project, &asker, agent),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .optional()
+            .unwrap_or(None);
+        let mut chain = None;
+        if let Some((chain_id, state, _, why)) = &last {
+            if state == "stopped" {
+                return Outcome {
+                    text: format!(
+                        "stopped: {}. Your person has been told.\nnext: wait for your person; do not ask again",
+                        why.as_deref().unwrap_or("this loop was stopped")
+                    ),
+                    code: 1,
+                };
+            }
+            if state == "open" {
+                chain = Some(*chain_id);
+                let previous: Option<(i64, String, Option<String>)> = tx
+                    .query_row(
+                        "SELECT id, state, fingerprint FROM requests WHERE chain = ?1 ORDER BY id DESC LIMIT 1",
+                        [chain_id],
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    )
+                    .optional()
+                    .unwrap_or(None);
+                if let Some((previous_id, previous_state, previous_fingerprint)) = previous {
+                    if previous_state == "running" {
+                        return Outcome {
+                            text: format!(
+                                "r{previous_id} is still running\nnext: pelta wait r{previous_id}"
+                            ),
+                            code: 3,
+                        };
+                    }
+                    if fingerprint.is_some() && fingerprint == previous_fingerprint {
+                        return Outcome {
+                            text: format!(
+                                "not sent: nothing changed since r{previous_id} failed\nnext: change the code, then ask again"
+                            ),
+                            code: 1,
+                        };
+                    }
+                }
+            }
+        }
+        let chain = match chain {
+            Some(chain) => chain,
+            None => {
+                if tx
+                    .execute(
+                        "INSERT INTO chains (project, asker, agent, state) VALUES (?1, ?2, ?3, 'open')",
+                        (&project, &asker, agent),
+                    )
+                    .is_err()
+                {
+                    return cannot("the store refused the request", "run the same command again");
+                }
+                tx.last_insert_rowid()
+            }
+        };
+        let round: i64 = tx
+            .query_row("SELECT rounds FROM chains WHERE id = ?1", [chain], |row| {
+                row.get(0)
+            })
+            .unwrap_or(0)
+            + 1;
+        let inserted = tx.execute(
+            "INSERT INTO requests (chain, round, cwd, body, fingerprint, token, state, created) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'running', ?7)",
+            (chain, round, cwd.to_string_lossy().as_ref(), body, &fingerprint, token(), now()),
+        );
+        let id = tx.last_insert_rowid();
+        if inserted.is_err() || tx.commit().is_err() {
+            return cannot(
+                "the store refused the request",
+                "run the same command again",
+            );
+        }
+        id
+    };
+
+    if let Err(error) = run::start(id) {
+        settle(
+            db,
+            id,
+            "blocked",
+            &format!("Pelta could not start the run: {error}"),
+        );
+    }
+    wait_for(db, id, wait.unwrap_or(DEFAULT_WAIT))
+}
+
+pub fn wait_for(db: &Connection, id: i64, seconds: u64) -> Outcome {
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    loop {
+        let state: Option<String> = db
+            .query_row("SELECT state FROM requests WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })
+            .optional()
+            .unwrap_or(None);
+        match state.as_deref() {
+            None => return cannot(&format!("no request r{id}"), "pelta status"),
+            Some("running") if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            _ => return report(db, id, true),
+        }
+    }
+}
+
+pub fn report(db: &Connection, id: i64, mark_delivered: bool) -> Outcome {
+    struct Row {
+        round: i64,
+        state: String,
+        answer: Option<String>,
+        agent: String,
+        chain_state: String,
+        why: Option<String>,
+    }
+    let row = db
+        .query_row(
+            "SELECT r.round, r.state, r.answer, c.agent, c.state, c.why FROM requests r JOIN chains c ON c.id = r.chain WHERE r.id = ?1",
+            [id],
+            |row| {
+                Ok(Row {
+                    round: row.get(0)?,
+                    state: row.get(1)?,
+                    answer: row.get(2)?,
+                    agent: row.get(3)?,
+                    chain_state: row.get(4)?,
+                    why: row.get(5)?,
+                })
+            },
+        )
+        .optional()
+        .unwrap_or(None);
+    let Some(Row {
+        round,
+        state,
+        answer,
+        agent,
+        chain_state,
+        why,
+    }) = row
+    else {
+        return cannot(&format!("no request r{id}"), "pelta status");
+    };
+    let head = format!("r{id} {state} ({agent}, round {round} of {MAX_ROUNDS})");
+    if state == "running" {
+        return Outcome {
+            text: format!("{head}\nnext: pelta wait r{id}"),
+            code: 3,
+        };
+    }
+    if mark_delivered {
+        let _ = db.execute("UPDATE requests SET delivered = 1 WHERE id = ?1", [id]);
+    }
+    let answer = answer.unwrap_or_default();
+    let (tail, code) = match (state.as_str(), chain_state.as_str()) {
+        ("pass", _) => (String::new(), 0),
+        (_, "stopped") => (
+            format!(
+                "\nstopped: {}. Your person has been told. Do not ask again.",
+                why.as_deref().unwrap_or("this loop was stopped")
+            ),
+            1,
+        ),
+        _ => (
+            "\nnext: fix it, then run the same `pelta ask` again".to_string(),
+            1,
+        ),
+    };
+    Outcome {
+        text: format!("{head}\n{answer}{tail}"),
+        code,
+    }
+}
+
+/// Records an answer and applies the stop rules. Returns false if the request was already answered.
+pub fn settle(db: &mut Connection, id: i64, state: &str, answer: &str) -> bool {
+    let Ok(tx) = db.transaction_with_behavior(TransactionBehavior::Immediate) else {
+        return false;
+    };
+    let changed = tx
+        .execute(
+            "UPDATE requests SET state = ?2, answer = ?3, answered = ?4 WHERE id = ?1 AND state = 'running'",
+            (id, state, clip(answer, ANSWER_CHARS), now()),
+        )
+        .unwrap_or(0);
+    if changed == 0 {
+        return false;
+    }
+    let (chain, round, project, agent): (i64, i64, String, String) = match tx.query_row(
+        "SELECT c.id, r.round, c.project, c.agent FROM requests r JOIN chains c ON c.id = r.chain WHERE r.id = ?1",
+        [id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+    ) {
+        Ok(row) => row,
+        Err(_) => return false,
+    };
+    let stop = match state {
+        "pass" => None,
+        "blocked" => Some(format!("{agent} could not do r{id}")),
+        _ if round >= MAX_ROUNDS => {
+            Some(format!("{MAX_ROUNDS} rounds with {agent} without a pass"))
+        }
+        _ => None,
+    };
+    let chain_state = match (state, &stop) {
+        ("pass", _) => "passed",
+        (_, Some(_)) => "stopped",
+        _ => "open",
+    };
+    let _ = tx.execute(
+        "UPDATE chains SET state = ?2, rounds = ?3, why = ?4 WHERE id = ?1",
+        (chain, chain_state, round, &stop),
+    );
+    if let Some(why) = &stop {
+        let _ = tx.execute(
+            "INSERT INTO alerts (project, body, created) VALUES (?1, ?2, ?3)",
+            (&project, format!("{why} (r{id})"), now()),
+        );
+    }
+    tx.commit().is_ok()
+}
+
+pub fn answer(db: &mut Connection, id: Option<i64>, state: &str, text: &str) -> Outcome {
+    let given: Option<i64> = std::env::var("PELTA_REQUEST")
+        .ok()
+        .and_then(|v| parse_id(&v));
+    let Some(id) = id.or(given) else {
+        return cannot(
+            "no request to answer here",
+            "only the agent a request was sent to can answer it",
+        );
+    };
+    let row: Option<(String, String)> = db
+        .query_row(
+            "SELECT token, state FROM requests WHERE id = ?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .unwrap_or(None);
+    let Some((token, current)) = row else {
+        return cannot(&format!("no request r{id}"), "pelta status");
+    };
+    // The run that was sent the request carries its token. The asker does not, so it cannot pass itself.
+    if std::env::var("PELTA_TOKEN").ok().as_deref() != Some(token.as_str()) {
+        return cannot(
+            &format!("r{id} was not sent to you"),
+            &format!("pelta wait r{id}   (the answer comes from the agent it was sent to)"),
+        );
+    }
+    if text.trim().is_empty() {
+        return cannot(
+            "the answer is empty",
+            &format!("pelta answer --{state} \"<what happened>\""),
+        );
+    }
+    if current != "running" || !settle(db, id, state, text) {
+        return cannot(
+            &format!("r{id} already has an answer"),
+            "nothing; you are done",
+        );
+    }
+    Outcome {
+        text: format!("r{id} recorded: {state}"),
+        code: 0,
+    }
+}
+
+pub fn resume(db: &Connection, cwd: &Path) -> Outcome {
+    let project = git::project(cwd);
+    let count = db
+        .execute(
+            "UPDATE chains SET state = 'closed' WHERE project = ?1 AND state = 'stopped'",
+            [&project],
+        )
+        .unwrap_or(0);
+    let _ = db.execute("DELETE FROM alerts WHERE project = ?1", [&project]);
+    Outcome {
+        text: format!("resumed: {count} stopped loop(s) may ask again"),
+        code: 0,
+    }
+}
+
+pub fn status(db: &Connection, cwd: &Path) -> Outcome {
+    let project = git::project(cwd);
+    let mut lines = Vec::new();
+    if let Ok(mut alerts) = db.prepare("SELECT body FROM alerts WHERE project = ?1 ORDER BY id") {
+        if let Ok(rows) = alerts.query_map([&project], |row| row.get::<_, String>(0)) {
+            for body in rows.flatten() {
+                lines.push(format!("needs a person: {body}   (then: pelta resume)"));
+            }
+        }
+    }
+    if let Ok(mut open) = db.prepare(
+        "SELECT r.id, r.state, r.round, c.agent FROM chains c JOIN requests r ON r.chain = c.id WHERE c.project = ?1 AND c.state = 'open' AND r.id = (SELECT MAX(id) FROM requests WHERE chain = c.id) ORDER BY r.id",
+    ) {
+        if let Ok(rows) = open.query_map([&project], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        }) {
+            for (id, state, round, agent) in rows.flatten() {
+                lines.push(format!("r{id} {state} ({agent}, round {round} of {MAX_ROUNDS})"));
+            }
+        }
+    }
+    if lines.is_empty() {
+        lines.push("nothing open".to_string());
+    }
+    Outcome {
+        text: lines.join("\n"),
+        code: 0,
+    }
+}

@@ -1,6 +1,6 @@
 [package]
 name = "pelta-cli"
-description = "Pelta connector: the command agent hooks call"
+description = "Pelta: agents asking each other, without a person in between"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,8 +11,12 @@ name = "pelta"
 path = "src/main.rs"
 
 [features]
-# Measurement only: `pelta hook` also opens a local SQLite file and reads one row.
-probe-sqlite = ["dep:rusqlite"]
+# Tests only: adds `pelta fake`, a stand-in for another agent, so the loop can be tested without one.
+dev-fake = []
 
 [dependencies]
-rusqlite = { version = "0.37", features = ["bundled"], optional = true }
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[dev-dependencies]
+serde_json = "1"
