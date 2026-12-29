@@ -6,21 +6,31 @@
 //! The page can change settings, so the address carries a secret made for this run. Another
 //! website cannot know it, and cannot reach the server under another name.
 
+mod repositories;
+mod work;
+
 use crate::core::store::{self, now};
 use crate::core::{agent, ask, git, init, person, run};
+use repositories::{Repositories, Repository};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 const PAGE: &str = include_str!("view.html");
-/// The page names each logo by its file, and gets the file itself in that place.
+/// The page is one file: it names each part on a line of its own, and gets the part in that place.
+const PARTS: [(&str, &str); 4] = [
+    ("\nview.css\n", include_str!("view.css")),
+    ("\nwords.js\n", include_str!("words.js")),
+    ("\nlines.js\n", include_str!("lines.js")),
+    ("\nview.js\n", include_str!("view.js")),
+];
 const LOGOS: [(&str, &str); 3] = [
     (
         "logos/claude-code.svg",
@@ -33,11 +43,10 @@ const LOGOS: [(&str, &str); 3] = [
     ),
 ];
 const WEEK: i64 = 7 * 24 * 60 * 60;
-/// Each folder costs one git call, so a store that has seen many folders stays quick to draw.
-const FOLDERS: usize = 24;
+const FOLDERS: usize = 64;
 const LOOK: Duration = Duration::from_millis(500);
-/// Commits are not in the store, so the page is redrawn this often even when the store is quiet.
-const LOOKS_PER_REDRAW: u32 = 10;
+/// Commits are not in the store, so the repositories are looked at this often too.
+const REPOSITORIES_FOR: Duration = Duration::from_secs(15);
 /// How long the server outlives its last page. Long enough for a reload, and for the browser to start.
 const AFTER_LAST_PAGE: Duration = Duration::from_secs(6);
 const BEFORE_FIRST_PAGE: Duration = Duration::from_secs(60);
@@ -102,9 +111,9 @@ pub fn open(address: &str) -> bool {
 struct Server {
     host: String,
     secret: String,
-    /// When a page was last opened before this run, so the page can start from there.
-    last_shown: Option<i64>,
     pages: AtomicUsize,
+    /// Set when the person did something here: what it changed may be outside the store.
+    acted: AtomicBool,
     /// What the page shows, and a count that goes up each time it changes.
     shown: Mutex<(u64, Arc<String>)>,
     changed: Condvar,
@@ -124,10 +133,8 @@ pub fn serve() {
     let server = Arc::new(Server {
         host: format!("127.0.0.1:{port}"),
         secret,
-        last_shown: shown_at()
-            .and_then(|at| std::fs::read_to_string(at).ok())
-            .and_then(|at| at.trim().parse().ok()),
         pages: AtomicUsize::new(0),
+        acted: AtomicBool::new(false),
         shown: Mutex::new((0, Arc::new(String::from("{}")))),
         changed: Condvar::new(),
     });
@@ -144,17 +151,14 @@ pub fn serve() {
     }
 }
 
-fn shown_at() -> Option<std::path::PathBuf> {
-    store::home().map(|home| home.join("shown"))
-}
-
 fn watch(server: &Server) {
     let Ok(db) = store::open() else {
         std::process::exit(1);
     };
     let mut seen_version = -1;
-    let mut looks = 0;
     let mut agents: Option<(Instant, Value)> = None;
+    let mut repositories = Repositories::default();
+    let mut found: Option<(Instant, Vec<Repository>)> = None;
     let mut alone_since = Instant::now();
     let mut had_a_page = false;
     loop {
@@ -174,19 +178,34 @@ fn watch(server: &Server) {
         let version: i64 = db
             .query_row("PRAGMA data_version", [], |row| row.get(0))
             .unwrap_or(0);
-        if version != seen_version || looks % LOOKS_PER_REDRAW == 0 {
+        let is_old = found
+            .as_ref()
+            .is_none_or(|(at, _)| at.elapsed() > REPOSITORIES_FOR);
+        if is_old {
+            let looked = repositories.look(&folders(&db), now());
+            found = Some((Instant::now(), looked));
+        }
+        // The agents' programs are slow to answer, so the page is drawn once before they are asked.
+        let asks_agents = seen_version != -1
+            && agents
+                .as_ref()
+                .is_none_or(|(at, _)| at.elapsed() > AGENTS_FOR);
+        if asks_agents {
+            agents = Some((Instant::now(), agents_now(&db)));
+        }
+        let acted = server.acted.swap(false, Ordering::SeqCst);
+        if version != seen_version || is_old || asks_agents || acted {
             seen_version = version;
-            if agents
+            let agents = agents.as_ref().map(|(_, agents)| agents.clone());
+            let repositories = found
                 .as_ref()
-                .is_none_or(|(at, _)| at.elapsed() > AGENTS_FOR)
-            {
-                agents = Some((Instant::now(), agents_now(&db)));
-            }
-            let agents = agents
-                .as_ref()
-                .map(|(_, agents)| agents.clone())
-                .unwrap_or_default();
-            let text = data(&db, agents, server.last_shown).to_string();
+                .map(|(_, repositories)| repositories.as_slice());
+            let text = data(
+                &db,
+                agents.unwrap_or_default(),
+                repositories.unwrap_or_default(),
+            )
+            .to_string();
             if let Ok(mut shown) = server.shown.lock() {
                 if *shown.1 != text {
                     *shown = (shown.0 + 1, Arc::new(text));
@@ -194,7 +213,6 @@ fn watch(server: &Server) {
                 }
             }
         }
-        looks += 1;
         std::thread::sleep(LOOK);
     }
 }
@@ -240,11 +258,12 @@ fn read_request(stream: &TcpStream) -> Option<Request> {
 }
 
 fn page() -> String {
-    LOGOS
-        .iter()
-        .fold(PAGE.to_string(), |page, (file, picture)| {
-            page.replace(file, &as_an_address(picture))
-        })
+    let page = PARTS.iter().fold(PAGE.to_string(), |page, (name, part)| {
+        page.replace(name, &format!("\n{part}"))
+    });
+    LOGOS.iter().fold(page, |page, (file, picture)| {
+        page.replace(file, &as_an_address(picture))
+    })
 }
 
 fn as_an_address(picture: &str) -> String {
@@ -288,6 +307,7 @@ fn answer(server: &Server, stream: TcpStream) -> std::io::Result<()> {
         ("GET", "events") => events(server, &stream),
         ("POST", action) if request.origin == format!("http://{}", server.host) => {
             let said = act(action, request.body.trim());
+            server.acted.store(true, Ordering::SeqCst);
             let (status, text) = match &said {
                 Ok(text) => ("200 OK", text),
                 Err(text) => ("409 Conflict", text),
@@ -317,9 +337,6 @@ fn events(server: &Server, mut stream: &TcpStream) -> std::io::Result<()> {
         }
     }
     server.pages.fetch_add(1, Ordering::SeqCst);
-    if let Some(at) = shown_at() {
-        let _ = std::fs::write(at, now().to_string());
-    }
     let _open = Open(&server.pages);
 
     stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n")?;
@@ -379,41 +396,38 @@ fn agents_now(db: &Connection) -> Value {
     json!(agents)
 }
 
+/// The folders agents ran in, latest first.
+fn folders(db: &Connection) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for query in [
+        "SELECT cwd FROM sessions ORDER BY seen DESC LIMIT ?1",
+        "SELECT cwd FROM requests ORDER BY id DESC LIMIT ?1",
+    ] {
+        if let Ok(mut statement) = db.prepare(query) {
+            if let Ok(rows) = statement.query_map([FOLDERS as i64], |row| row.get::<_, String>(0)) {
+                found.extend(rows.flatten().map(PathBuf::from));
+            }
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    found.retain(|folder| folder.is_dir() && seen.insert(folder.clone()));
+    found
+}
+
+/// What the store knows about a project: what its agents asked each other, and who is in it now.
 #[derive(Default)]
 struct Project {
-    folder: Option<String>,
-    lanes: Vec<(String, String)>,
     requests: Vec<Value>,
     sessions: Vec<Value>,
 }
 
-impl Project {
-    /// One line per agent and side: the same agent asking and answering are two sessions.
-    fn lane(&mut self, side: &str, agent: &str) -> usize {
-        let key = (side.to_string(), agent.to_string());
-        match self.lanes.iter().position(|lane| *lane == key) {
-            Some(at) => at,
-            None => {
-                self.lanes.push(key);
-                self.lanes.len() - 1
-            }
-        }
-    }
-
-    fn remember(&mut self, folder: &str) {
-        if self.folder.is_none() && Path::new(folder).is_dir() {
-            self.folder = Some(folder.to_string());
-        }
-    }
-}
-
-fn data(db: &Connection, agents: Value, last_shown: Option<i64>) -> Value {
+fn data(db: &Connection, agents: Value, repositories: &[Repository]) -> Value {
     let since = now() - WEEK;
     let mut projects: BTreeMap<String, Project> = BTreeMap::new();
     let harness = harnesses(db);
 
     if let Ok(mut statement) = db.prepare(
-        "SELECT c.project, c.asker, c.agent, c.state, c.why, c.id, r.id, r.round, r.state, r.body, r.answer, r.created, r.answered, r.cwd, r.note \
+        "SELECT c.project, c.asker, c.agent, c.state, c.why, c.id, r.id, r.round, r.state, r.body, r.answer, r.created, r.answered, r.note \
          FROM requests r JOIN chains c ON c.id = r.chain \
          WHERE r.created >= ?1 OR c.state = 'stopped' ORDER BY r.id",
     ) {
@@ -421,74 +435,93 @@ fn data(db: &Connection, agents: Value, last_shown: Option<i64>) -> Value {
         while let Some(Ok(Some(row))) = rows.as_mut().map(|rows| rows.next()) {
             let text = |at: usize| row.get::<_, Option<String>>(at).ok().flatten();
             let number = |at: usize| row.get::<_, Option<i64>>(at).ok().flatten();
-            let project = projects.entry(text(0).unwrap_or_default()).or_default();
-            let asker = text(1).unwrap_or_default();
-            let asker = harness.get(&asker).map(String::as_str).unwrap_or("agent");
-            let from = project.lane("asks", asker);
-            let to = project.lane("answers", &text(2).unwrap_or_default());
-            project.remember(&text(13).unwrap_or_default());
-            project.requests.push(json!({
-                "id": number(6), "round": number(7), "state": text(8), "body": text(9),
-                "answer": text(10), "note": text(14), "asked": number(11), "answered": number(12),
-                "chain": number(5), "chain_state": text(3), "why": text(4),
-                "from": from, "to": to,
-            }));
+            let asker = harness.get(&text(1).unwrap_or_default()).cloned();
+            projects
+                .entry(text(0).unwrap_or_default())
+                .or_default()
+                .requests
+                .push(json!({
+                    "id": number(6), "round": number(7), "state": text(8), "body": text(9),
+                    "answer": text(10), "note": text(13), "asked": number(11), "answered": number(12),
+                    "chain": number(5), "chain_state": text(3), "why": text(4),
+                    "asker": asker, "agent": text(2),
+                }));
         }
     }
 
     if let Ok(mut statement) = db.prepare(
         "SELECT agent, cwd, state, seen FROM sessions WHERE seen >= ?1 ORDER BY seen DESC LIMIT ?2",
     ) {
-        let mut folders: BTreeMap<String, String> = BTreeMap::new();
-        let mut rows = statement.query((since, FOLDERS as i64)).ok();
-        while let Some(Ok(Some(row))) = rows.as_mut().map(|rows| rows.next()) {
-            let (Ok(agent), Ok(cwd), Ok(state), Ok(seen)) = (
-                row.get::<_, String>(0),
-                row.get::<_, String>(1),
-                row.get::<_, String>(2),
-                row.get::<_, i64>(3),
-            ) else {
-                continue;
-            };
-            if !Path::new(&cwd).is_dir() {
-                continue;
-            }
-            let name = folders
+        let rows = statement.query_map((since, FOLDERS as i64), |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+            ))
+        });
+        let mut named: BTreeMap<String, String> = BTreeMap::new();
+        for (agent, cwd, state, seen) in rows.into_iter().flatten().flatten() {
+            let project = named
                 .entry(cwd.clone())
                 .or_insert_with(|| git::project(Path::new(&cwd)))
                 .clone();
-            let project = projects.entry(name).or_default();
-            let lane = project.lane("asks", &agent);
-            project.remember(&cwd);
-            project
+            projects
+                .entry(project)
+                .or_default()
                 .sessions
-                .push(json!({"lane": lane, "state": state, "seen": seen}));
+                .push(json!({"agent": agent, "state": state, "seen": seen}));
         }
     }
 
-    let projects: Vec<Value> = projects
-        .into_iter()
-        .take(FOLDERS)
-        .map(|(id, project)| {
-            let commits = project
-                .folder
-                .as_deref()
-                .map(|folder| commits(Path::new(folder), since))
+    let mut shown: Vec<Value> = repositories
+        .iter()
+        .map(|repository| {
+            let known = projects
+                .remove(&*repository.project.to_string_lossy())
                 .unwrap_or_default();
-            let lanes: Vec<Value> = project
-                .lanes
-                .iter()
-                .map(|(side, agent)| json!({"side": side, "agent": agent}))
-                .collect();
             json!({
-                "name": name(&id), "folder": git::folder(&id), "lanes": lanes,
-                "requests": project.requests, "sessions": project.sessions, "commits": commits,
+                "name": repository.name, "folder": repository.folder.to_string_lossy(),
+                "work": drawn(&repository.work), "requests": known.requests, "sessions": known.sessions,
             })
         })
         .collect();
+    // Outside a repository there is only what agents asked each other to show.
+    shown.extend(
+        projects
+            .into_iter()
+            .filter(|(_, project)| !project.requests.is_empty())
+            .map(|(id, project)| {
+                json!({
+                    "name": name(&id), "folder": git::folder(&id),
+                    "work": Value::Null, "requests": project.requests, "sessions": project.sessions,
+                })
+            }),
+    );
     json!({
-        "version": env!("CARGO_PKG_VERSION"), "projects": projects, "agents": agents,
-        "links": links(), "last_shown": last_shown,
+        "version": env!("CARGO_PKG_VERSION"), "projects": shown, "agents": agents, "links": links(),
+    })
+}
+
+fn drawn(work: &work::Work) -> Value {
+    let state = |state: work::State| match state {
+        work::State::Open => "open",
+        work::State::Merged => "merged",
+        work::State::Direct => "direct",
+    };
+    json!({
+        "lines": work.lines.iter().map(|line| json!({
+            "agent": line.agent, "title": line.title, "state": state(line.state),
+            "parts": line.parts, "from": line.from, "tasks": line.tasks,
+        })).collect::<Vec<_>>(),
+        "log": work.log.iter().map(|entry| json!({
+            "at": entry.at, "line": entry.line, "agent": entry.agent,
+            "title": entry.title, "state": state(entry.state),
+        })).collect::<Vec<_>>(),
+        "releases": work.releases.iter().map(|release| json!({
+            "at": release.at, "line": release.line, "name": release.name,
+        })).collect::<Vec<_>>(),
+        "hours": work.hours, "weeks": work.weeks,
     })
 }
 
@@ -509,20 +542,6 @@ fn harnesses(db: &Connection) -> BTreeMap<String, String> {
         }
     }
     found
-}
-
-fn commits(folder: &Path, since: i64) -> Vec<Value> {
-    git::log(folder, since)
-        .lines()
-        .filter_map(|line| {
-            let mut parts = line.splitn(3, '\t');
-            Some(json!({
-                "at": parts.next()?.parse::<i64>().ok()?,
-                "hash": parts.next()?,
-                "subject": parts.next()?,
-            }))
-        })
-        .collect()
 }
 
 /// People know a project by the name of its folder.

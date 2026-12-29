@@ -33,6 +33,9 @@ impl Agent for Codex {
             "CODEX_SANDBOX_NETWORK_DISABLED",
         ]
     }
+    fn signs_as(&self) -> Option<&'static str> {
+        Some("noreply@openai.com")
+    }
     fn hooks(&self) -> Option<&dyn Hooks> {
         Some(self)
     }

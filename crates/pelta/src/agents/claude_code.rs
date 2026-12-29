@@ -41,6 +41,9 @@ impl Agent for ClaudeCode {
     fn marks(&self) -> &'static [&'static str] {
         &["CLAUDECODE"]
     }
+    fn signs_as(&self) -> Option<&'static str> {
+        Some("noreply@anthropic.com")
+    }
     fn hooks(&self) -> Option<&dyn Hooks> {
         Some(self)
     }

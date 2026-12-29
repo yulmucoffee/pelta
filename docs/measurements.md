@@ -71,7 +71,7 @@ events and waits for it, so this time is added to every tool call.
 
 ## Binary size
 
-2.72 MB: `pelta` with SQLite and the screen's page built in, Linux x86_64, glibc. Release profile: `opt-level = 3`,
+3.09 MB: `pelta` with SQLite and the screen's page built in, Linux x86_64, glibc. Release profile: `opt-level = 3`,
 fat LTO, one codegen unit, `panic = "abort"`, stripped.
 
 ## The screen
@@ -84,8 +84,11 @@ fat LTO, one codegen unit, `panic = "abort"`, stripped.
 - The program behind the page ends 6 seconds after its last page closes, and after 60 seconds if no
   page ever opens. `the_screen_serves_one_page_to_this_computer_and_ends_when_it_closes` checks the
   first.
-- Not measured: how long the page takes to draw with months of history. It reads the last week, and
-  git history for at most 24 folders.
+- From running `pelta show` to the first lines, three runs each: 182 to 200 ms with 10 repositories
+  of 500 commits each, 833 to 890 ms with 40 repositories of 2000 commits each, all within the last
+  300 days. Each git call here also started a small shell script, so elsewhere it should be less.
+  `measure/screen/run.sh` repeats it. After that a repository is read again only when a branch or a
+  tag of it moved. At most 64 repositories are read.
 - Not tried: Safari, Firefox, Windows. The page was opened in Chromium on Linux.
 
 ## Claude Code

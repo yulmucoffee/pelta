@@ -18,6 +18,10 @@ pub trait Agent: Sync {
     fn marks(&self) -> &'static [&'static str] {
         &[]
     }
+    /// The email it signs commits with, as their author or beside the person's name.
+    fn signs_as(&self) -> Option<&'static str> {
+        None
+    }
     fn hooks(&self) -> Option<&dyn Hooks> {
         None
     }

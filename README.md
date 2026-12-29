@@ -46,10 +46,19 @@ Most days you look at nothing. When you want to check, tell your agent:
 
 > Show me Pelta.
 
-It runs `pelta show`, and a page opens in your browser: the one thing that waits for you at the top,
-with the button to answer it, and under it what your agents asked each other and what came back.
+It runs `pelta show`, and a page opens in your browser. At the top is the one thing that waits for
+you, with the button to answer it. Under it is a line for each goal your agents work toward.
 
-![The screen: one headline, then a line per agent with requests and answers between them](docs/screen.png)
+![The screen: one headline, then each project with its lines over the day, a request and its answers between two of them](docs/screen.png)
+
+- A line bends once, where the goal began from an earlier one. It is dotted while nothing happens
+  for more than two hours, and ends with a check when the work is merged.
+- What one agent asked another runs between their lines, with pass or fail where the answer came back.
+- You can look at today, three days, a week or a year, by project or by agent. Click a project for its log.
+
+Pelta draws the lines from git: from the commits already on this computer, in the repositories your
+agents ran in and those up to two folders below. It reads them while the page is open, changes and
+fetches nothing, and asks no model. Work that only exists elsewhere appears after your next `git fetch`.
 
 The page is served to this computer only, at an address made for that one time, and the program
 behind it ends when you close the page.
@@ -160,7 +169,7 @@ any other file of yours.
 | --- | --- |
 | Added to each agent event, when connected | 0.3 ms of Pelta's own work on top of starting a process (1.6 ms in all on Linux) |
 | Added to what the agent reads, when connected | One line at the start of a session, the same every time |
-| Size | 2.7 MB, one file |
+| Size | 3.1 MB, one file |
 | Running in the background | Nothing. The screen's page is served only while it is open. |
 | A full round trip with two Claude Code sessions | 38 to 56 seconds for fail, fix, pass |
 
