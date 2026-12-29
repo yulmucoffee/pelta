@@ -83,7 +83,7 @@ events and waits for it, so this time is added to every tool call.
 
 ## Binary size
 
-3.61 MB (3,613,048 bytes): `pelta` with SQLite and the screen's page built in, Linux x86_64, glibc.
+3.61 MB (3,613,176 bytes): `pelta` with SQLite and the screen's page built in, Linux x86_64, glibc.
 Release profile: `opt-level = 3`, fat LTO, one codegen unit, `panic = "abort"`, stripped. It was
 3.09 MB before teams: signing, sealing and the team's commands are 0.34 MB, and requests between
 teammates 0.18 MB.
