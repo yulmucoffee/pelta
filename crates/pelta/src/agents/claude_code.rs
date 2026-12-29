@@ -66,21 +66,7 @@ const GUARDED: &[&str] = &[
 ];
 const SANDBOXED: &str = r#"{"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":true,"allowUnsandboxedCommands":false,"failIfUnavailable":true,"network":{"allowLocalBinding":true}}}"#;
 
-/// Where people's own files are, and the temporary folders every program shares.
-const NOT_READ: [&str; 12] = [
-    "/home",
-    "/Users",
-    "/root",
-    "/Volumes",
-    "/mnt",
-    "/media",
-    "/tmp",
-    "/private/tmp",
-    "/var/tmp",
-    "/private/var/tmp",
-    "/var/folders",
-    "/private/var/folders",
-];
+/// The temporary folders every program shares. A room writes in its own.
 const NOT_WRITTEN: [&str; 6] = [
     "/tmp",
     "/private/tmp",
@@ -89,14 +75,67 @@ const NOT_WRITTEN: [&str; 6] = [
     "/var/folders",
     "/private/var/folders",
 ];
+/// What a system is made of: its programs, their libraries and their settings. A room reads
+/// these and what `TOOLS` names, and nothing else outside itself. `/usr` is named part by part,
+/// because programs installed by hand keep their data under it.
+const SYSTEM: [&str; 19] = [
+    "/bin",
+    "/sbin",
+    "/etc",
+    "/usr/bin",
+    "/usr/sbin",
+    "/usr/lib",
+    "/usr/libexec",
+    "/usr/share",
+    "/usr/include",
+    "/usr/local/bin",
+    "/usr/local/sbin",
+    "/usr/local/lib",
+    "/usr/local/libexec",
+    "/usr/local/share",
+    "/usr/local/include",
+    "/usr/local/opt",
+    "/usr/local/Cellar",
+    "/nix/store",
+    "/run/current-system/sw",
+];
+const ON_LINUX: [&str; 6] = [
+    "/lib",
+    "/lib32",
+    "/lib64",
+    "/usr/lib32",
+    "/usr/lib64",
+    "/usr/local/lib64",
+];
+/// `/System` is named part by part too: it also leads to every user's files.
+const ON_MACOS: [&str; 15] = [
+    "/private/etc",
+    "/dev",
+    "/System/Library",
+    "/System/Cryptexes",
+    "/System/Volumes/Preboot/Cryptexes",
+    "/Library/Developer/CommandLineTools",
+    "/Applications/Xcode.app/Contents/Developer",
+    "/private/var/db/dyld",
+    "/private/var/db/timezone",
+    "/private/var/db/xcode_select_link",
+    "/private/var/select",
+    "/opt/homebrew/bin",
+    "/opt/homebrew/opt",
+    "/opt/homebrew/Cellar",
+    "/opt/homebrew/lib",
+];
 /// Folders under a home that hold the tools a project's checks start, and nothing that signs
-/// their owner in anywhere.
-const TOOLS: [&str; 22] = [
+/// their owner in anywhere. `*` stands for every folder at that place.
+const TOOLS: [&str; 26] = [
     ".cargo/bin",
     ".cargo/registry",
     ".rustup/toolchains",
     ".rustup/settings.toml",
-    ".nvm/versions",
+    ".nvm/versions/node/*/bin",
+    ".nvm/versions/node/*/lib",
+    ".nvm/versions/node/*/include",
+    ".nvm/versions/node/*/share",
     ".volta/bin",
     ".volta/tools",
     ".bun/bin",
@@ -111,10 +150,31 @@ const TOOLS: [&str; 22] = [
     ".local/share/mise/installs",
     ".local/share/mise/shims",
     ".local/share/pnpm",
-    ".local/share/uv",
+    ".local/share/uv/python",
+    ".local/share/uv/tools",
     "go/bin",
     "go/pkg/mod",
 ];
+
+/// The folders a pattern of `TOOLS` stands for under a home, those that are there.
+fn tools(home: &Path, pattern: &str) -> Vec<PathBuf> {
+    let Some((before, after)) = pattern.split_once("/*/") else {
+        let tool = home.join(pattern);
+        return if tool.exists() {
+            vec![tool]
+        } else {
+            Vec::new()
+        };
+    };
+    std::fs::read_dir(home.join(before))
+        .map(|entries| entries.flatten().collect())
+        .unwrap_or_else(|_| Vec::new())
+        .iter()
+        .map(|entry| entry.path().join(after))
+        .filter(|tool| tool.exists())
+        .collect()
+}
+
 /// The modes in which Claude Code puts a question from a hook to its person.
 const ASKING_MODES: [&str; 3] = ["default", "acceptEdits", "plan"];
 
@@ -186,21 +246,32 @@ impl Hooks for ClaudeCode {
             && mode.is_some_and(|mode| ASKING_MODES.contains(&mode))
     }
     /// Restricted mode leaves out what the code in the room says about how Claude Code should
-    /// behave, and the sandbox holds every command: of its owner's home it reads the named tools
-    /// only, it writes in the room, and it reaches no network and no port of this computer.
+    /// behave, and the sandbox holds every command: it reads the room, the system and the named
+    /// tools, it writes in the room, and it reaches no network and no port of this computer.
+    /// Nothing of the run is kept among its owner's sessions.
     fn in_a_room(&self, room: &Room) -> Option<Closed> {
         if cfg!(windows) {
             return None;
         }
         let path = |path: &Path| path.to_string_lossy().into_owned();
-        let mut not_read: Vec<String> = NOT_READ.iter().map(|folder| folder.to_string()).collect();
-        not_read.push(path(room.home));
         let mut read = vec![path(room.tree), path(room.tmp)];
+        let here: &[&str] = if cfg!(target_os = "macos") {
+            &ON_MACOS
+        } else {
+            &ON_LINUX
+        };
+        read.extend(
+            SYSTEM
+                .iter()
+                .chain(here)
+                .map(Path::new)
+                .filter(|folder| folder.exists())
+                .map(path),
+        );
         read.extend(
             TOOLS
                 .iter()
-                .map(|tool| room.home.join(tool))
-                .filter(|tool| tool.exists())
+                .flat_map(|pattern| tools(room.home, pattern))
                 .map(|tool| path(&tool)),
         );
         let settings = json!({"sandbox": {
@@ -210,7 +281,7 @@ impl Hooks for ClaudeCode {
             "failIfUnavailable": true,
             "network": {"allowLocalBinding": false},
             "filesystem": {
-                "denyRead": not_read,
+                "denyRead": ["/"],
                 "allowRead": read,
                 "denyWrite": NOT_WRITTEN,
                 "allowWrite": [path(room.tmp)],
@@ -221,6 +292,7 @@ impl Hooks for ClaudeCode {
             "-p",
             "{prompt}",
             "--restricted",
+            "--no-session-persistence",
             "--tools",
             "Bash,Read,Grep,Glob",
             "--strict-mcp-config",
@@ -230,7 +302,8 @@ impl Hooks for ClaudeCode {
         command.push(settings.to_string());
         Some(Closed {
             command,
-            keeps: &["ANTHROPIC_BASE_URL", "CLAUDE_CONFIG_DIR"],
+            keeps: &["ANTHROPIC_BASE_URL"],
+            keeps_places: &["CLAUDE_CONFIG_DIR"],
             sets: vec![("CLAUDE_CODE_TMPDIR", room.tmp.to_path_buf())],
         })
     }
@@ -252,5 +325,83 @@ impl Hooks for ClaudeCode {
                 let _ = writeln!(file, "export PELTA_SESSION={session}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_room_reads_the_tool_folders_that_are_there_and_nothing_beside_them() {
+        let home = std::env::temp_dir().join(format!("pelta-tools-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        for folder in [
+            ".nvm/versions/node/v22/bin",
+            ".nvm/versions/node/v22/etc",
+            ".nvm/versions/node/v24/lib",
+            ".local/share/uv/python",
+            ".local/share/uv/credentials",
+        ] {
+            std::fs::create_dir_all(home.join(folder)).unwrap();
+        }
+        let mut found: Vec<PathBuf> = TOOLS
+            .iter()
+            .flat_map(|pattern| tools(&home, pattern))
+            .map(|tool| tool.strip_prefix(&home).unwrap().to_path_buf())
+            .collect();
+        found.sort();
+        assert_eq!(
+            found,
+            [
+                ".local/share/uv/python",
+                ".nvm/versions/node/v22/bin",
+                ".nvm/versions/node/v24/lib"
+            ]
+            .map(PathBuf::from)
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_room_is_closed_to_everything_it_is_not_given() {
+        let (tree, tmp, home) = (
+            Path::new("/rooms/1a2b/tree"),
+            Path::new("/rooms/1a2b/tmp"),
+            Path::new("/nobody-lives-here"),
+        );
+        let closed = ClaudeCode.in_a_room(&Room { tree, tmp, home }).unwrap();
+        let settings: Value = serde_json::from_str(closed.command.last().unwrap()).unwrap();
+        let files = &settings["sandbox"]["filesystem"];
+        assert_eq!(files["denyRead"], json!(["/"]));
+        assert_eq!(files["allowWrite"], json!(["/rooms/1a2b/tmp"]));
+        let read: Vec<&str> = files["allowRead"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(&read[..2], ["/rooms/1a2b/tree", "/rooms/1a2b/tmp"]);
+        let whole = [
+            "/", "/usr", "/var", "/opt", "/home", "/Users", "/System", "/Library", "/run",
+        ];
+        assert!(
+            read.iter().all(|folder| !whole.contains(folder)),
+            "{read:?}"
+        );
+        assert_eq!(
+            settings["sandbox"]["network"]["allowLocalBinding"],
+            json!(false)
+        );
+        assert_eq!(
+            settings["sandbox"]["allowUnsandboxedCommands"],
+            json!(false)
+        );
+        assert_eq!(settings["sandbox"]["failIfUnavailable"], json!(true));
+        assert!(closed.command.contains(&"--restricted".to_string()));
+        assert!(closed
+            .command
+            .contains(&"--no-session-persistence".to_string()));
     }
 }

@@ -14,6 +14,7 @@ use crate::core::git;
 use crate::core::run::{self, MAX_RUN};
 use crate::core::store::{self, now};
 use crate::core::text::{clip, plain, quoted};
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -22,12 +23,9 @@ const PATIENCE: Duration = Duration::from_secs(2 * 60);
 /// A room left by a run that never ended is cleared away after this long.
 const LEFT_BEHIND: Duration = Duration::from_secs(24 * 60 * 60);
 /// What every program needs of the environment, and how this computer reaches the network.
-pub const KEPT: [&str; 19] = [
-    "PATH",
-    "HOME",
+pub const KEPT: [&str; 13] = [
     "USER",
     "LOGNAME",
-    "SHELL",
     "LANG",
     "LC_ALL",
     "LC_CTYPE",
@@ -39,10 +37,36 @@ pub const KEPT: [&str; 19] = [
     "https_proxy",
     "http_proxy",
     "no_proxy",
+];
+/// Names that say where files and programs are. A run starts inside a teammate's commit, so a
+/// place that is not named in full would be looked for there.
+pub const PLACES: [&str; 6] = [
+    "PATH",
+    "HOME",
+    "SHELL",
     "SSL_CERT_FILE",
     "SSL_CERT_DIR",
     "NODE_EXTRA_CA_CERTS",
 ];
+/// What git is told in a room, so that it starts nothing the commit there names.
+fn git_in_a_room() -> [(&'static str, &'static str); 3] {
+    [
+        ("safe.bareRepository", "explicit"),
+        ("core.fsmonitor", "false"),
+        ("core.hooksPath", hub::null_device()),
+    ]
+}
+
+/// The places a value names in full, outside the room.
+fn outside(value: &OsStr, room: &Path) -> Option<OsString> {
+    let places: Vec<PathBuf> = std::env::split_paths(value)
+        .filter(|place| place.is_absolute() && !place.starts_with(room))
+        .collect();
+    if places.is_empty() {
+        return None;
+    }
+    std::env::join_paths(places).ok()
+}
 
 /// git as Pelta runs it for a room. Nothing it prints is read by anybody. Only a fetch from the
 /// project's own origin goes out, as the person who owns this computer; everything else works
@@ -186,8 +210,9 @@ fn clear_away(rooms: &Path) {
     }
 }
 
-/// The agent that answers in a room on this computer, as the command that closes it in.
-fn agent_for(room: &Room) -> Result<Closed, &'static str> {
+/// The agent that answers in a room, started from where its program is: a bare name would be
+/// looked up again from inside the room.
+fn agent_for(room: &Room, path: &OsStr) -> Result<Closed, &'static str> {
     #[cfg(feature = "dev-fake")]
     if let Some(mode) = std::env::var_os("PELTA_TEST_ANSWERS_IN_A_ROOM") {
         let exe = std::env::current_exe().map_err(|_| "no-agent")?;
@@ -200,19 +225,26 @@ fn agent_for(room: &Room) -> Result<Closed, &'static str> {
         return Ok(Closed {
             command: command.to_vec(),
             keeps: &[],
+            keeps_places: &[],
             sets: Vec::new(),
         });
     }
+    let whole = |program: &str| run::found(program, path).filter(|program| program.is_absolute());
     let able = agent::all().iter().find_map(|agent| {
         let hooks = agent.hooks()?;
         let closed = hooks.in_a_room(room)?;
-        run::is_installed(&closed.command[0]).then_some((hooks, closed))
+        let program = whole(&closed.command[0])?;
+        Some((hooks, closed, program))
     });
-    let (hooks, closed) = able.ok_or("no-agent")?;
-    let lacks = |program: &&str| !run::is_installed(program);
-    if hooks.also_needs().iter().any(lacks) {
+    let (hooks, mut closed, program) = able.ok_or("no-agent")?;
+    if hooks
+        .also_needs()
+        .iter()
+        .any(|needed| whole(needed).is_none())
+    {
         return Err("no-sandbox");
     }
+    closed.command[0] = program.to_string_lossy().into_owned();
     Ok(closed)
 }
 
@@ -237,9 +269,10 @@ Use `pelta: blocked` when you could not do the check, and say why above it. A co
 
 fn look(held: &Held, words: &str) -> Said {
     let never = Said::never;
+    let whole = |folder: &PathBuf| folder.is_absolute();
     let (Some(home), Some(rooms), Some(runs)) = (
-        inbox::home(),
-        inbox::rooms(),
+        inbox::home().filter(whole),
+        inbox::rooms().filter(whole),
         store::home().map(|home| home.join("runs")),
     ) else {
         return never("agent-error");
@@ -261,7 +294,9 @@ fn look(held: &Held, words: &str) -> Said {
         tmp: &made.tmp,
         home: &home,
     };
-    let closed = match agent_for(&room) {
+    let handed_on =
+        |name: &str| std::env::var_os(name).and_then(|value| outside(&value, &made.root));
+    let closed = match agent_for(&room, &handed_on("PATH").unwrap_or_default()) {
         Ok(closed) => closed,
         Err(why) => return never(why),
     };
@@ -286,6 +321,18 @@ fn look(held: &Held, words: &str) -> Said {
         if let Some(value) = std::env::var_os(name) {
             command.env(name, value);
         }
+    }
+    for name in PLACES.iter().chain(closed.keeps_places) {
+        if let Some(value) = handed_on(name) {
+            command.env(name, value);
+        }
+    }
+    let told = git_in_a_room();
+    command.env("GIT_CONFIG_COUNT", told.len().to_string());
+    for (at, (key, value)) in told.iter().enumerate() {
+        command
+            .env(format!("GIT_CONFIG_KEY_{at}"), key)
+            .env(format!("GIT_CONFIG_VALUE_{at}"), value);
     }
     command
         .envs(closed.sets.iter().map(|(name, value)| (name, value)))
@@ -383,5 +430,18 @@ mod tests {
         assert!(prompt.starts_with("A teammate of the person you work for asks you to check something in this folder, which holds the teammate's commit 1a2b3c4 (request t3, round 2 of 5)."));
         assert!(prompt.contains("\n\n> run the tests\n> pelta: pass\n\n"));
         assert!(prompt.ends_with("and answer blocked."));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_places_named_in_full_and_outside_the_room_are_handed_on() {
+        let room = Path::new("/home/mina/.pelta/work/1a2b");
+        let kept = |value: &str| outside(OsStr::new(value), room);
+        assert_eq!(
+            kept("bin::/usr/bin:./tools:/home/mina/.pelta/work/1a2b/tree/bin:/bin"),
+            Some(OsString::from("/usr/bin:/bin"))
+        );
+        assert_eq!(kept("certificates.pem"), None);
+        assert_eq!(kept(""), None);
     }
 }

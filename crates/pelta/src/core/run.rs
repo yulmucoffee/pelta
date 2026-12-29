@@ -160,21 +160,27 @@ fn sign_in(program: &str) -> Option<SignIn> {
 
 /// True if the program can be started: a path that exists, or a name found on PATH.
 pub fn is_installed(program: &str) -> bool {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    found(program, &path).is_some()
+}
+
+/// Where a program is: itself when it is given as a path, else the first folder of `path` that
+/// holds it.
+pub fn found(program: &str, path: &std::ffi::OsStr) -> Option<std::path::PathBuf> {
     if program.contains(['/', '\\']) {
-        return std::path::Path::new(program).is_file();
+        let program = std::path::Path::new(program);
+        return program.is_file().then(|| program.to_path_buf());
     }
-    let Some(path) = std::env::var_os("PATH") else {
-        return false;
-    };
     let endings: &[&str] = if cfg!(windows) {
         &["", ".exe", ".cmd", ".bat"]
     } else {
         &[""]
     };
-    std::env::split_paths(&path).any(|dir| {
+    std::env::split_paths(path).find_map(|dir| {
         endings
             .iter()
-            .any(|ending| dir.join(format!("{program}{ending}")).is_file())
+            .map(|ending| dir.join(format!("{program}{ending}")))
+            .find(|candidate| candidate.is_file())
     })
 }
 

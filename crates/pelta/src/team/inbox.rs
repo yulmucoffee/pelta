@@ -394,8 +394,8 @@ pub fn stake(db: &Connection, asked: &Asked) -> Option<Stake> {
     Some(
         if asked.person_is_here && fits_where_an_agent_asks(&question) {
             Stake::Ask {
+                shown: question.clone(),
                 why: question,
-                shown: asking.words,
             }
         } else {
             Stake::Refuse(format!(
@@ -405,14 +405,16 @@ pub fn stake(db: &Connection, asked: &Asked) -> Option<Stake> {
     )
 }
 
-/// What a pass for these arguments was made over, so that it holds for those words alone.
+/// What a pass for these arguments was made over: all the person read, so that it holds for
+/// that request from that teammate about that commit, and for no other.
 pub fn shown(db: &Connection, args: &[&str]) -> String {
-    match args {
-        ["approve", id] => waiting(db, id)
-            .map(|asking| asking.words)
-            .unwrap_or_default(),
-        _ => String::new(),
-    }
+    let ["approve", id] = args else {
+        return String::new();
+    };
+    waiting(db, id)
+        .ok()
+        .and_then(|asking| Some(question(&asking, asking.held.folder.as_ref()?)))
+        .unwrap_or_default()
 }
 
 /// `pelta approve <id>`. `has_read_it` when the person was shown the request as their agent
@@ -441,6 +443,14 @@ pub fn approve(db: &Connection, args: &[&str], has_read_it: bool) -> Outcome {
             &format!("pelta approve {id}, once the project is here"),
         );
     };
+    let (commit, round) = (asking.held.commit.clone(), asking.held.round);
+    let Ok(read): Result<(String, String), _> = db.query_row(
+        "SELECT item, member FROM received WHERE n = ?1 AND commit_id = ?2 AND round = ?3",
+        (n, &commit, round),
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    ) else {
+        return cannot(&format!("{id} no longer waits"), "pelta status");
+    };
     if !has_read_it {
         eprint!("{}\nRun it? [y/N] ", question(&asking, folder));
         let _ = std::io::stderr().flush();
@@ -452,9 +462,10 @@ pub fn approve(db: &Connection, args: &[&str], has_read_it: bool) -> Outcome {
             ));
         }
     }
+    // The yes is for what was on the screen. The list may have changed while it was read.
     let approved = db.execute(
-        "UPDATE received SET state = 'queued' WHERE n = ?1 AND state = 'waiting'",
-        [n],
+        "UPDATE received SET state = 'queued' WHERE n = ?1 AND state = 'waiting' AND item = ?2 AND member = ?3 AND commit_id = ?4 AND round = ?5",
+        (n, &read.0, &read.1, &commit, round),
     );
     if approved.unwrap_or(0) != 1 {
         return cannot(&format!("{id} no longer waits"), "pelta status");

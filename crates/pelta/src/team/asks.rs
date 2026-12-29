@@ -216,7 +216,8 @@ fn send(
     sync::changed_here(db);
     let waits = match sync::once(db) {
         Ok(()) if opened.round == 1 => format!("It is at the team's repository. Nothing runs before {name} says yes on their computer, so this can take a while."),
-        Ok(()) => format!("It is at the team's repository. {name} said yes to this loop, so their computer runs it when it next looks there."),
+        Ok(()) if opened.body == body => format!("It is at the team's repository. {name} said yes to this loop, so their computer runs it when it next looks there."),
+        Ok(()) => format!("It is at the team's repository, with the words of this loop's first request, which are what {name} said yes to. Their computer runs it when it next looks there."),
         Err(error) => format!("It is not at the team's repository yet ({error}). It goes there when the repository answers."),
     };
     let sent = Outcome {
