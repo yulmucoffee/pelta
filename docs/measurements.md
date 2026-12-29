@@ -74,6 +74,10 @@ events and waits for it, so this time is added to every tool call.
   15 ms); the other two gave 1.27 to 1.32, 1.33 to 1.35 and 1.68 to 1.70 ms. The hook looks for what
   a teammate's request has to tell this computer's person in the same question to the store that
   looks for an answer.
+- After inviting through GitHub was added, 1,000 runs each, three times in turn with the build
+  before, on a machine slower that hour for both: 1.40 to 1.49, 1.50 to 1.55 and 1.83 to 1.89 ms,
+  against 1.38 to 1.53, 1.47 to 1.57 and 1.88 to 2.00 ms. A hook never starts `gh`: only `invite`
+  and `join` do, when a person runs them.
 - Linux 6.18 x86_64, 4 virtual cores (Intel Xeon 2.30 GHz), release build, 2026-12-29.
 - Pelta's own work is the difference from the first row: up to 0.35 ms.
 - The `check` workflow prints the same three rows for Linux, macOS and Windows runners on every pull
@@ -83,10 +87,10 @@ events and waits for it, so this time is added to every tool call.
 
 ## Binary size
 
-3.61 MB (3,613,176 bytes): `pelta` with SQLite and the screen's page built in, Linux x86_64, glibc.
+3.64 MB (3,640,312 bytes): `pelta` with SQLite and the screen's page built in, Linux x86_64, glibc.
 Release profile: `opt-level = 3`, fat LTO, one codegen unit, `panic = "abort"`, stripped. It was
-3.09 MB before teams: signing, sealing and the team's commands are 0.34 MB, and requests between
-teammates 0.18 MB.
+3.09 MB before teams: signing, sealing and the team's commands are 0.34 MB, requests between
+teammates 0.18 MB, and inviting through GitHub 0.03 MB.
 
 ## A team's repository
 

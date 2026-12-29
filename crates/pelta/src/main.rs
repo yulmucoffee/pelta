@@ -27,7 +27,8 @@ for people:
   pelta init                       connect your agents (run once)
   pelta runner [set <agent> <command...> | reset <agent>]   which command starts each agent
   pelta resume [<id>]              let a stopped loop ask again
-  pelta invite <name>              a line that lets one teammate in; the first one makes the team
+  pelta invite <name> --github <their GitHub name>   a line that lets one teammate in, and lets them into the team's private repository; the first one makes both
+  pelta invite <name>              the same, when you let them into the repository yourself
   pelta join <code> --hub <repository address>   join the team that sent you that line
   pelta remove <name>              take a teammate out of the team
   pelta leave                      take this computer out of its team

@@ -107,6 +107,33 @@ impl Address {
         mark
     }
 
+    /// The same repository by ssh when this says https, and by https when this says ssh, on the
+    /// hosts known to answer both: two people in a team do not always sign in to it the same way.
+    pub fn the_other_way(&self) -> Option<Address> {
+        if !ALSO_HTTPS.contains(&self.host.as_str()) {
+            return None;
+        }
+        Address::read(&match self.way {
+            Way::Https => format!("git@{}:{}", self.host, self.path),
+            _ => format!("https://{}/{}", self.host, self.path),
+        })
+    }
+
+    /// Its owner and name there, when it is a repository on this host.
+    pub fn on(&self, host: &str) -> Option<(&str, &str)> {
+        let path = match self.way {
+            #[cfg(feature = "dev-fake")]
+            Way::Folder => {
+                let stands_in = std::env::var("PELTA_TEST_GITHUB").ok()?;
+                self.path.strip_prefix(&stands_in)?.trim_start_matches('/')
+            }
+            _ if self.host == host => &self.path,
+            _ => return None,
+        };
+        let (owner, name) = path.strip_suffix(".git").unwrap_or(path).split_once('/')?;
+        (!name.contains('/')).then_some((owner, name))
+    }
+
     /// Where anyone at all would read this repository, if anyone can.
     fn for_anyone(&self) -> Option<String> {
         match self.way {
@@ -498,7 +525,7 @@ fn is_an_object(name: &str) -> bool {
 }
 
 /// Reads a pipe to its end beside the wait, so a child with much to say is never left blocked.
-fn gather<R: Read + Send + 'static>(
+pub(super) fn gather<R: Read + Send + 'static>(
     pipe: Option<R>,
     limit: usize,
 ) -> std::thread::JoinHandle<Vec<u8>> {

@@ -86,23 +86,30 @@ a loop of its own.
 Your agent can also ask a teammate's agent, on their computer, to check a commit you pushed. You say
 yes once, your teammate says yes once, and the answer comes back to your agent like any other.
 
-Once for a team:
+Once per teammate, however many projects you share. Tell your agent who, and their name on GitHub:
 
-1. Make an empty private repository that every teammate can read and write, on GitHub or wherever
-   your code lives. Pelta keeps the team's records there. Your code never goes into it.
-2. One of you makes the team and the first invite:
+> Invite Mina to my Pelta team. Her GitHub name is mina-dev.
 
-   ```console
-   $ pelta invite mina --hub git@github.com:acme/pelta-team.git --me yuna
-   pelta join 5f1c…e2 --hub git@github.com:acme/pelta-team.git
-   Send mina that line. It lets one person in, once, within 24 hours. They need to read and write git@github.com:acme/pelta-team.git too.
-   Whoever can read that repository sees how many are in the team and when they are active, never names or words.
-   next: pelta status
-   ```
+```console
+$ pelta invite mina --github mina-dev
+pelta join 5f1c…e2 --hub https://github.com/yuna/pelta-team.git
+Send mina that line. It lets one person in, once, within 24 hours.
+GitHub has asked mina-dev into yuna/pelta-team, the private repository that keeps this team's records. Their `pelta join` says yes to that when they have `gh`; without it they say yes on GitHub first.
+Whoever can read that repository sees how many are in the team and when they are active, never names or words.
+next: pelta status
+```
 
-3. Mina runs the line they were sent. Both computers show the same check word: Mina's at once, yours
-   in `pelta status` when your Pelta has let them in, which it does on its own while you work.
-   Compare the two words once, out loud or in a chat.
+You are asked once, and the question says what a yes does. The first invite makes a small private
+repository in your GitHub account for the team's records; your code never goes into it. This works
+through `gh`, GitHub's own program, signed in on your computer.
+
+Mina gives the line to their agent, or runs it. Both computers show the same check word: Mina's at
+once, yours in `pelta status` when your Pelta has let them in, which it does on its own while you
+work. Compare the two words once, out loud or in a chat.
+
+Without `gh`, or with a repository that is not on GitHub: make an empty private repository that
+every teammate can read and write, and name it in the first invite with
+`pelta invite mina --hub <repository address> --me yuna`. Later invites are `pelta invite <name>`.
 
 After that, tell your agent what you would tell it about any other agent:
 
@@ -174,7 +181,7 @@ And six when you work with teammates:
 
 | Command | What it does |
 | --- | --- |
-| `pelta invite <name>` | A line that lets one teammate in. The first one makes the team: add `--hub <repository address> --me <your name>`. |
+| `pelta invite <name> --github <their GitHub name>` | A line that lets one teammate in, and lets them into the team's private repository. The first one makes the team and that repository. |
 | `pelta join <code> --hub <repository address>` | Joins the team that sent you that line. |
 | `pelta approve <id>` | Shows you what a teammate asks and lets it run here, in its room. |
 | `pelta decline <id>` | Says no to it. |

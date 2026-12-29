@@ -5,6 +5,7 @@
 //! What one person writes to another is sealed again, for those two alone.
 
 pub mod asks;
+pub mod github;
 pub mod hub;
 pub mod inbox;
 pub mod invite;

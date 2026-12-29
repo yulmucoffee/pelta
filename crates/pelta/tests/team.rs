@@ -628,7 +628,7 @@ fn team_mistakes_say_what_to_run_next() {
     };
     assert_eq!(
         err("yuna", &["invite", "mina"]),
-        "error: the first invite makes the team: it needs the team's private repository and your own name\nnext: pelta invite <name> --hub <repository address> --me <your name>"
+        "error: the first invite makes the team: it needs a private repository for the team's records\nnext: pelta invite <name> --github <their GitHub name>, or with a private repository you made: pelta invite <name> --hub <repository address> --me <your name>"
     );
     assert_eq!(
         err("yuna", &["invite", "mina", "--hub", "ext::sh -c id", "--me", "yuna"]),

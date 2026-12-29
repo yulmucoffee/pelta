@@ -192,6 +192,10 @@ fn at_stake(args: &[&str]) -> String {
             format!("This puts `{name}` back on the command Pelta gives it.")
         }
         ["resume", ..] => "This lets a stopped loop ask again.".to_string(),
+        ["invite", name, "--github", account, ..] | ["invite", name, _, _, "--github", account] => format!(
+            "This makes a line that lets one person into your team as `{name}`, and lets the GitHub account `{account}` read and write the private repository that keeps your team's records. If you have no team yet, that repository is first made in your own GitHub account, as `pelta-team`. Their agents can then send yours requests, and each one waits for your yes."
+        ),
+        ["join", _, "--hub", hub] if hub.to_ascii_lowercase().contains("github.com") => "This asks to join the team that sent you this line, and accepts GitHub's invitation to that team's repository if one waits for you. Its members' agents can then send yours requests, and each one waits for your yes.".to_string(),
         ["invite", name, ..] => format!(
             "This makes a line that lets one person into your team as `{name}`. Their agents can then send yours requests, and each one waits for your yes."
         ),

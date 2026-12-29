@@ -1,5 +1,6 @@
 //! The four commands a person has for their team, and the lines `pelta status` gives about it.
 
+use super::github::{self, GitHub, Repository, Trouble};
 use super::hub::{Address, Hub};
 use super::invite::{self, Invite};
 use super::keys::{team_of, unhex, Public};
@@ -16,7 +17,10 @@ use rusqlite::Connection;
 const DAY: i64 = 24 * 60 * 60;
 const INVITE: &str = "pelta invite <name>";
 const FIRST_INVITE: &str = "pelta invite <name> --hub <repository address> --me <your name>";
+const WITH_GITHUB: &str = "pelta invite <name> --github <their GitHub name>";
+const FIRST_WITH_GITHUB: &str = "pelta invite <name> --github <their GitHub name> --me <your name>";
 const JOIN: &str = "pelta join <code> --hub <repository address>";
+const AGAIN: &str = "run the same command again";
 
 fn done(text: String) -> Outcome {
     Outcome { text, code: 0 }
@@ -31,36 +35,58 @@ fn cannot(what: &str, next: &str) -> Outcome {
 
 /// `pelta invite <name>`: a line for one person to join with. The first one makes the team.
 pub fn invite(db: &Connection, args: &[&str]) -> Outcome {
-    let (name, founding) = match args {
-        [name] => (*name, None),
+    let (name, hub, account, me) = match args {
+        [name] => (*name, None, None, None),
         [name, "--hub", hub, "--me", me] | [name, "--me", me, "--hub", hub] => {
-            (*name, Some((*hub, *me)))
+            (*name, Some(*hub), None, Some(*me))
+        }
+        [name, "--github", account] => (*name, None, Some(*account), None),
+        [name, "--github", account, "--me", me] | [name, "--me", me, "--github", account] => {
+            (*name, None, Some(*account), Some(*me))
         }
         _ => return cannot("an invite is for one name", INVITE),
     };
-    let team = match (local::team(db), founding) {
-        (Some(team), _) if !team.mine => {
-            return cannot(
-                "only the team's owner invites",
-                "ask them to run `pelta invite <name>`",
-            )
-        }
-        (Some(team), _) => team,
-        (None, None) => {
-            return cannot(
-                "the first invite makes the team: it needs the team's private repository and your own name",
-                FIRST_INVITE,
-            )
-        }
-        (None, Some((hub, me))) => {
-            let both = [me, name].map(|name| free_name(db, None, name));
+    let team = local::team(db);
+    if team.as_ref().is_some_and(|team| !team.mine) {
+        return cannot(
+            "only the team's owner invites",
+            "ask them to run `pelta invite <name>`",
+        );
+    }
+    let github = match account.map(on_github) {
+        Some(Err(outcome)) => return outcome,
+        Some(Ok(github)) => Some(github),
+        None => None,
+    };
+    let team = match team {
+        Some(team) => team,
+        None => {
+            let (me, shape) = match (&github, hub, me) {
+                (Some(on), _, me) => (
+                    me.map_or_else(|| on.me.to_ascii_lowercase(), str::to_string),
+                    FIRST_WITH_GITHUB,
+                ),
+                (None, Some(_), Some(me)) => (me.to_string(), FIRST_INVITE),
+                (None, ..) => {
+                    return cannot(
+                        "the first invite makes the team: it needs a private repository for the team's records",
+                        &format!("{WITH_GITHUB}, or with a private repository you made: {FIRST_INVITE}"),
+                    )
+                }
+            };
+            let both = [me.as_str(), name].map(|name| free_name(db, None, name));
             if let [Err(taken), _] | [_, Err(taken)] = both {
-                return cannot(&taken, FIRST_INVITE);
+                return cannot(&taken, shape);
             }
             if me == name {
-                return cannot("you and the one you invite need two names", FIRST_INVITE);
+                return cannot("you and the one you invite need two names", shape);
             }
-            match found(db, hub, me) {
+            let hub = match github.as_ref().map(a_repository_of_mine) {
+                Some(Ok(repository)) => repository.address(),
+                Some(Err(outcome)) => return outcome,
+                None => hub.unwrap_or_default().to_string(),
+            };
+            match found(db, &hub, &me) {
                 Ok(team) => team,
                 Err(outcome) => return outcome,
             }
@@ -87,9 +113,14 @@ pub fn invite(db: &Connection, args: &[&str]) -> Outcome {
             "pelta status",
         );
     };
+    let access = match github.map(|on| share(&on.github, &address, on.account)) {
+        Some(Err(outcome)) => return outcome,
+        Some(Ok(shared)) => format!("\n{shared}"),
+        None => format!(" They need to read and write {address} too."),
+    };
     let invite = match team.invite(db, name, address.mark(), roster.version, DAY) {
         Ok(invite) => invite,
-        Err(error) => return cannot(&error, "run the same command again"),
+        Err(error) => return cannot(&error, AGAIN),
     };
     sync::changed_here(db);
     if let Err(error) = sync::once(db) {
@@ -102,11 +133,111 @@ pub fn invite(db: &Connection, args: &[&str]) -> Outcome {
     }
     done(format!(
         "pelta join {} --hub {address}\n\
-         Send {name} that line. It lets one person in, once, within 24 hours. They need to read and write {address} too.\n\
+         Send {name} that line. It lets one person in, once, within 24 hours.{access}\n\
          Whoever can read that repository sees how many are in the team and when they are active, never names or words.\n\
          next: pelta status",
         invite.code()
     ))
+}
+
+/// GitHub as this person's `gh` reaches it, and the account they want to let in.
+struct OnGitHub<'a> {
+    github: GitHub,
+    me: String,
+    account: &'a str,
+}
+
+fn on_github(account: &str) -> Result<OnGitHub<'_>, Outcome> {
+    if !github::is_an_account(account) {
+        return Err(cannot(
+            &format!("`{account}` cannot be a name on GitHub"),
+            WITH_GITHUB,
+        ));
+    }
+    let github = GitHub::here().ok_or_else(|| {
+        cannot(
+            "`--github` works through `gh`, GitHub's own program, and it is not installed here",
+            &format!("install it and run `gh auth login`; or make a private repository yourself, then: {FIRST_INVITE}"),
+        )
+    })?;
+    let me = github
+        .me()
+        .map_err(|trouble| no_word_from_github(&trouble))?;
+    if me.eq_ignore_ascii_case(account) {
+        return Err(cannot(
+            &format!("`{account}` is the account `gh` is signed in to here: your own"),
+            WITH_GITHUB,
+        ));
+    }
+    match github.knows(account) {
+        Ok(true) => Ok(OnGitHub {
+            github,
+            me,
+            account,
+        }),
+        Ok(false) => Err(cannot(
+            &format!("GitHub has no person called `{account}`"),
+            "check their GitHub name, then run the same command again",
+        )),
+        Err(trouble) => Err(no_word_from_github(&trouble)),
+    }
+}
+
+fn no_word_from_github(trouble: &Trouble) -> Outcome {
+    match trouble {
+        Trouble::NotSignedIn => cannot(
+            "`gh` is not signed in to GitHub on this computer",
+            "run `gh auth login` in a terminal, then run the same command again",
+        ),
+        Trouble::Refused => cannot(
+            "GitHub said no to this account",
+            "run `gh auth status` in a terminal to see which account `gh` uses, then run the same command again",
+        ),
+        Trouble::NoAnswer => cannot("GitHub gave no answer", AGAIN),
+    }
+}
+
+/// The private repository a first invite keeps the team in, made if it is not there yet.
+fn a_repository_of_mine(on: &OnGitHub) -> Result<Repository, Outcome> {
+    let repository = Repository {
+        owner: on.me.clone(),
+        name: github::REPOSITORY.to_string(),
+    };
+    match on.github.keeps_private(&repository) {
+        Ok(true) => Ok(repository),
+        Ok(false) => Err(cannot(
+            &format!("anyone can read your repository {repository}, and a team's repository shows who is in it and when they are active"),
+            "make it private on GitHub, then run the same command again",
+        )),
+        Err(Trouble::Refused) => Err(cannot(
+            &format!("GitHub did not let `gh` make the private repository {repository}"),
+            &format!("make an empty private repository yourself, then: {FIRST_INVITE}"),
+        )),
+        Err(trouble) => Err(no_word_from_github(&trouble)),
+    }
+}
+
+/// Lets the account into the team's repository. Returns what the owner is told about it.
+fn share(github: &GitHub, address: &Address, account: &str) -> Result<String, Outcome> {
+    let Some(repository) = Repository::of(address) else {
+        return Err(cannot(
+            "this team's repository is not on GitHub",
+            &format!("let them read and write {address} yourself, then: {INVITE}"),
+        ));
+    };
+    match github.shares(&repository, account) {
+        Ok(true) => Ok(format!(
+            "GitHub has asked {account} into {repository}, the private repository that keeps this team's records. Their `pelta join` says yes to that when they have `gh`; without it they say yes on GitHub first."
+        )),
+        Ok(false) => Ok(format!(
+            "{account} can already read and write {repository}, the private repository that keeps this team's records."
+        )),
+        Err(Trouble::Refused) => Err(cannot(
+            &format!("GitHub did not let {account} into {repository}"),
+            &format!("let them into that repository yourself, as its owner or an admin, then: {INVITE}"),
+        )),
+        Err(trouble) => Err(no_word_from_github(&trouble)),
+    }
 }
 
 /// A name nothing else here goes by: no agent, no teammate, and written as names are.
@@ -142,12 +273,13 @@ fn found(db: &Connection, hub: &str, me: &str) -> Result<Team, Outcome> {
     let keys = local::keys(&context).map_err(|error| cannot(&error, again))?;
     let mine = keys.public();
     let id = team_of(&mine.sign);
-    reachable_and_private(
+    let (_, hub) = either_way(
         &id,
         hub,
         "check the address, and that git on this computer is signed in to it",
     )?;
-    let team = local::start(db, &context, &id, hub, None).map_err(|error| cannot(&error, again))?;
+    let team =
+        local::start(db, &context, &id, &hub, None).map_err(|error| cannot(&error, again))?;
     let made = team
         .key_of(db, &keys, 1)
         .ok_or_else(|| "the team's key could not be made".to_string())
@@ -165,6 +297,22 @@ fn found(db: &Connection, hub: &str, me: &str) -> Result<Team, Outcome> {
             team.forget(db);
             Err(cannot(&error, again))
         }
+    }
+}
+
+/// The same, trying the repository's other address when the one given does not answer: people
+/// sign git in to a host by https or by ssh, and a line they were sent names only one.
+fn either_way(id: &[u8; 16], hub: &str, to_reach_it: &str) -> Result<(Hub, String), Outcome> {
+    let refused = match reachable_and_private(id, hub, to_reach_it) {
+        Ok(place) => return Ok((place, hub.to_string())),
+        Err(refused) => refused,
+    };
+    let other = Address::read(hub)
+        .and_then(|address| address.the_other_way())
+        .map(|other| other.to_string());
+    match other.map(|other| (reachable_and_private(id, &other, to_reach_it), other)) {
+        Some((Ok(place), other)) => Ok((place, other)),
+        _ => Err(refused),
     }
 }
 
@@ -234,14 +382,19 @@ pub fn join(db: &Connection, args: &[&str]) -> Outcome {
     if i64::from(invite.until) < now() {
         return cannot("this invite has ended", "ask for a new one");
     }
-    let place = match reachable_and_private(
+    let accepted = Address::read(hub)
+        .as_ref()
+        .and_then(Repository::of)
+        .filter(|repository| GitHub::here().is_some_and(|github| github.accepts(repository)));
+    let (place, reached) = match either_way(
         &invite.team,
         hub,
         "accept the invitation to that repository",
     ) {
-        Ok(place) => place,
+        Ok(reached) => reached,
         Err(outcome) => return outcome,
     };
+    let hub = reached.as_str();
     let found = place.places(&[]).and_then(|places| {
         place.fetch(&places)?;
         Ok(places.iter().find_map(|its| {
@@ -290,10 +443,13 @@ pub fn join(db: &Connection, args: &[&str]) -> Outcome {
             "check that you may write to that repository; Pelta tries again on its own",
         );
     }
+    let accepted = accepted.map_or_else(String::new, |repository| {
+        format!("GitHub's invitation to {repository} is accepted for you.\n")
+    });
     done(format!(
         "asked to join. Check word: {word}\n\
          The team's owner is shown the same word when their Pelta lets you in. That happens on its own, while they work.\n\
-         next: pelta status"
+         {accepted}next: pelta status"
     ))
 }
 
