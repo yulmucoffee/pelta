@@ -29,7 +29,7 @@ fn main() {
     let size = std::fs::metadata(&pelta).map(|m| m.len()).unwrap_or(0);
     println!(
         "binary {:.2} MB, {runs} runs each",
-        size as f64 / 1_048_576.0
+        size as f64 / 1_000_000.0
     );
     let hook = ["hook", "claude-code", "PostToolUse"];
     measure(

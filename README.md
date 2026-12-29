@@ -6,7 +6,7 @@ You fix with one agent and test with another. Today you copy the test output fro
 into the other, wait, and do it again. With Pelta the fixing agent asks, the other one runs the tests,
 and the answer comes back by itself, round after round, until the tests pass.
 
-Pelta is one 3.4 MB program. No account, no server, nothing running in the background while you work alone.
+Pelta is one 3.6 MB program. No account, no server, nothing running in the background while you work alone.
 
 ## Try it
 
@@ -169,7 +169,7 @@ any other file of yours.
 | --- | --- |
 | Added to each agent event, when connected | 0.3 ms of Pelta's own work on top of starting a process (1.6 ms in all on Linux) |
 | Added to what the agent reads, when connected | One line at the start of a session, the same every time |
-| Size | 3.4 MB, one file |
+| Size | 3.6 MB, one file |
 | Running in the background | Nothing. The screen's page is served only while it is open. In a team, Pelta looks at the team's repository every 30 seconds while you work and stops ten minutes after you do. |
 | A full round trip with two Claude Code sessions | 38 to 56 seconds for fail, fix, pass |
 
