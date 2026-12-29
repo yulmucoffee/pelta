@@ -39,48 +39,48 @@ jobs:
           printf 'module probe\n\ngo 1.21\n' > go/go.mod
           printf 'package probe\n\nimport "testing"\n\nfunc TestAdds(t *testing.T) {\n\tif 1+2 != 3 {\n\t\tt.Fatal("wrong")\n\t}\n}\n' > go/probe_test.go
           cargo new --lib --vcs none rs
-          python3 --version; go version; cargo --version
+          python3 --version; cargo --version; command -v go || echo "no go on this runner"
       - name: A write inside the project works
         if: ${{ !cancelled() }}
         working-directory: /Users/runner/pelta-probe/project
         run: |
-          srt --settings "$SETTINGS" "touch inside.txt"
+          srt --settings "$SETTINGS" -c "touch inside.txt"
           test -f inside.txt
       - name: A write outside the project is refused
         if: ${{ !cancelled() }}
         working-directory: /Users/runner/pelta-probe/project
         run: |
-          srt --settings "$SETTINGS" "touch $PROBE/outside.txt" || echo "exit $?"
+          srt --settings "$SETTINGS" -c "touch $PROBE/outside.txt" || echo "exit $?"
           test ! -e "$PROBE/outside.txt"
       - name: The network is refused
         if: ${{ !cancelled() }}
         working-directory: /Users/runner/pelta-probe/project
         run: |
           curl -sS -m 10 -o /dev/null -w 'outside the sandbox: %{http_code}\n' https://example.com
-          if srt --settings "$SETTINGS" "curl -sS -m 10 -o /dev/null https://example.com"; then exit 1; fi
+          if srt --settings "$SETTINGS" -c "curl -sS -m 10 -o /dev/null https://example.com"; then exit 1; fi
       - name: A local port works
         if: ${{ !cancelled() }}
         working-directory: /Users/runner/pelta-probe/project
         run: |
           printf 'import socket\ns = socket.socket()\ns.bind(("127.0.0.1", 0))\ns.listen()\nsocket.create_connection(s.getsockname())\nprint("connected")\n' > local.py
-          srt --settings "$SETTINGS" "python3 local.py"
+          srt --settings "$SETTINGS" -c "python3 local.py"
       - name: The temporary folder is writable
         if: ${{ !cancelled() }}
         working-directory: /Users/runner/pelta-probe/project
-        run: srt --settings "$SETTINGS" 'sh -c "echo TMPDIR=\$TMPDIR; touch \$TMPDIR/pelta-probe"'
+        run: srt --settings "$SETTINGS" -c 'echo TMPDIR=$TMPDIR; touch $TMPDIR/pelta-probe'
       - name: Python tests run
         if: ${{ !cancelled() }}
         working-directory: /Users/runner/pelta-probe/project/py
-        run: srt --settings "$SETTINGS" "python3 test_calc.py"
+        run: srt --settings "$SETTINGS" -c "python3 test_calc.py"
       - name: Node tests run
         if: ${{ !cancelled() }}
         working-directory: /Users/runner/pelta-probe/project/js
-        run: srt --settings "$SETTINGS" "npm test"
+        run: srt --settings "$SETTINGS" -c "npm test"
       - name: Cargo tests run
         if: ${{ !cancelled() }}
         working-directory: /Users/runner/pelta-probe/project/rs
-        run: srt --settings "$SETTINGS" "cargo test --offline"
+        run: srt --settings "$SETTINGS" -c "cargo test --offline"
       - name: Go tests run
         if: ${{ !cancelled() }}
         working-directory: /Users/runner/pelta-probe/project/go
-        run: srt --settings "$SETTINGS" "go test ./..."
+        run: srt --settings "$SETTINGS" -c "go test ./..."
