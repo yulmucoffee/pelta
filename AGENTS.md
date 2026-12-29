@@ -24,3 +24,7 @@ cargo test --workspace --all-features
 ```
 
 Numbers in the README and `docs/measurements.md` come from runs anyone can repeat. When a change moves one, rerun it and update the number in the same PR.
+
+## Releasing
+
+A release is built when `main` carries a version that has no release yet. Change `version` in `Cargo.toml` in a pull request of its own.
