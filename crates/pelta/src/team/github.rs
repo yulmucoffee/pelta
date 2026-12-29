@@ -34,6 +34,7 @@ pub enum Kept {
     Made,
     WasThere,
     ForAnyoneToRead,
+    GivenAway,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -114,9 +115,7 @@ impl GitHub {
     pub fn keeps(&self, repository: &Repository) -> Result<Kept, Trouble> {
         match self.ask("GET", &format!("repos/{repository}"), &[])? {
             // A repository given away answers under its old name, as its new owner's.
-            (200, body) if !is(&body["full_name"], &repository.to_string()) => {
-                Err(Trouble::Refused)
-            }
+            (200, body) if !is(&body["full_name"], &repository.to_string()) => Ok(Kept::GivenAway),
             (200, body) if body["private"] == true => Ok(Kept::WasThere),
             (200, _) => Ok(Kept::ForAnyoneToRead),
             (404, _) => {

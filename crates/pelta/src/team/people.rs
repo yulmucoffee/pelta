@@ -243,6 +243,10 @@ fn a_repository_of_mine(on: &OnGitHub) -> Result<(Repository, Kept), Outcome> {
             &format!("anyone can read your repository {repository}, and a team's repository shows who is in it and when they are active"),
             "make it private on GitHub, then run the same command again",
         )),
+        Ok(Kept::GivenAway) => Err(cannot(
+            &format!("{repository} is a repository you gave to another account, and GitHub still answers for it under your name"),
+            &format!("make an empty private repository yourself, then: {FIRST_INVITE}"),
+        )),
         Err(Trouble::Refused) => Err(cannot(
             &format!("GitHub did not let `gh` make the private repository {repository}"),
             &format!("make an empty private repository yourself, then: {FIRST_INVITE}"),
