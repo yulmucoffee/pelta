@@ -339,10 +339,10 @@ fn fake(mode: &str, rest: &[&str]) -> Outcome {
                 .map(|entry| entry.file_name().to_string_lossy().into_owned())
                 .collect();
             files.sort();
-            let usual = room::KEPT;
+            let is_usual = |name: &str| room::KEPT.contains(&name) || room::PLACES.contains(&name);
             let mut beyond: Vec<String> = std::env::vars_os()
                 .map(|(name, _)| name.to_string_lossy().into_owned())
-                .filter(|name| !usual.contains(&name.as_str()))
+                .filter(|name| !is_usual(name))
                 .collect();
             beyond.sort();
             let tmp = std::env::var_os("TMPDIR").map(std::path::PathBuf::from);
@@ -355,9 +355,13 @@ fn fake(mode: &str, rest: &[&str]) -> Outcome {
                 .flat_map(|prompt| prompt.lines())
                 .filter(|line| line.starts_with("> "))
                 .collect();
+            let every_place_is_whole = room::PLACES
+                .iter()
+                .filter_map(std::env::var_os)
+                .all(|places| std::env::split_paths(&places).all(|place| place.is_absolute()));
             reply(
                 &format!(
-                    "files: {}\nbeyond the usual environment: {}\na tmp of its own: {has_a_tmp_of_its_own}\nasked: {}",
+                    "files: {}\nbeyond the usual environment: {}\na tmp of its own: {has_a_tmp_of_its_own}\nevery place named in full: {every_place_is_whole}\nasked: {}",
                     files.join(" "),
                     beyond.join(" "),
                     asked.join(" | ")

@@ -90,6 +90,8 @@ pub struct Closed {
     pub command: Vec<String>,
     /// Names handed on as they are, because the agent cannot start without them.
     pub keeps: &'static [&'static str],
+    /// The same for names that say where files are: handed on only when they say it in full.
+    pub keeps_places: &'static [&'static str],
     pub sets: Vec<(&'static str, PathBuf)>,
 }
 
