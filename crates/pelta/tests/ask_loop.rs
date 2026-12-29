@@ -347,6 +347,23 @@ fn init_connects_claude_code_and_can_be_undone() {
 }
 
 #[test]
+fn init_leaves_nothing_behind_where_claude_code_is_not_installed() {
+    let world = World::new();
+    let missing = world.root.join("no-claude");
+    let ran = world.pelta_as(
+        &["init"],
+        &[("CLAUDE_CONFIG_DIR", missing.to_str().unwrap())],
+        "",
+    );
+    assert_eq!(ran.code, 0);
+    assert!(ran
+        .out
+        .starts_with("Claude Code: not found on this computer"));
+    assert!(ran.out.contains("\nclaude: claude -p {prompt}\n"));
+    assert!(!missing.exists());
+}
+
+#[test]
 fn the_session_that_ran_the_command_is_the_asker() {
     let world = World::new();
     world.agent("slow");

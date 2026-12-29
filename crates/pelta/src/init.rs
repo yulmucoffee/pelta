@@ -19,9 +19,19 @@ const CLAUDE_WHEN_ASKED: &[&str] = &["claude", "-p", "{prompt}", "--allowedTools
 pub fn init(db: &Connection, file: Option<&str>, remove: bool) -> Result<String, String> {
     let path = match file {
         Some(file) => PathBuf::from(file),
-        None => claude_config_dir()
-            .ok_or("cannot find your home folder\nnext: pelta init --file <settings.json>")?
-            .join("settings.json"),
+        None => {
+            let dir = claude_config_dir()
+                .ok_or("cannot find your home folder\nnext: pelta init --file <settings.json>")?;
+            // Without its folder Claude Code is not on this computer, and Pelta does not leave one behind.
+            if !dir.is_dir() {
+                return Ok(format!(
+                    "Claude Code: not found on this computer ({} is missing), so nothing was changed\n{}",
+                    dir.display(),
+                    what_to_try(db)
+                ));
+            }
+            dir.join("settings.json")
+        }
     };
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut settings = read(&path)?;
@@ -48,11 +58,15 @@ pub fn init(db: &Connection, file: Option<&str>, remove: bool) -> Result<String,
         run::set(db, "claude", &argv)?;
         lines.push("claude: when another agent asks it, it may run commands on its own, but not edit files".to_string());
     }
-    lines.push(format!("agents you can ask:\n{}", run::list(db)));
-    lines.push(
-        "try: tell your agent to have another agent run the tests with `pelta ask`".to_string(),
-    );
+    lines.push(what_to_try(db));
     Ok(lines.join("\n"))
+}
+
+fn what_to_try(db: &Connection) -> String {
+    format!(
+        "agents you can ask:\n{}\ntry: tell your agent to have another agent run the tests with `pelta ask`",
+        run::list(db)
+    )
 }
 
 /// An app that starts Claude Code for you may give it its own config folder.
