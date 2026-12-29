@@ -4,8 +4,11 @@ set -eu
 
 cd "$(dirname "$0")"
 logos="$PWD/crates/pelta/src/screen/logos/LICENSE"
-crates="$(cargo tree --locked -p pelta-cli -e normal --prefix none ${1:+--target "$1"} |
-  grep -v -e '^pelta-cli ' -e '(proc-macro)' | cut -d' ' -f1,2 | sort -u)"
+tree() { cargo tree --locked -p pelta-cli -e normal --prefix none ${target:+--target "$target"} "$@"; }
+target="${1:-}"
+# A macro runs while building and is not in pelta, and neither is anything only a macro uses.
+macros="$(tree | grep '(proc-macro)' | cut -d' ' -f1 | sort -u | sed 's/^/--prune /')"
+crates="$(tree $macros | grep -v '^pelta-cli ' | cut -d' ' -f1,2 | sort -u)"
 cd "${CARGO_HOME:-$HOME/.cargo}/registry/src"
 
 echo "pelta is built with the crates and files below. Each is used under the licence that follows its name."

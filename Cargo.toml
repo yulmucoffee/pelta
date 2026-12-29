@@ -15,3 +15,10 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Tests check thousands of signatures, which unoptimised arithmetic makes slow.
+[profile.dev.package.curve25519-dalek]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3

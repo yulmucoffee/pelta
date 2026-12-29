@@ -2,11 +2,14 @@
 yanked = "deny"
 
 [licenses]
-allow = ["Apache-2.0", "MIT", "Unicode-3.0", "Zlib"]
+allow = ["Apache-2.0", "BSD-3-Clause", "MIT", "Unicode-3.0", "Zlib"]
 confidence-threshold = 0.9
 
 [bans]
 multiple-versions = "deny"
+skip = [
+  { crate = "syn@2", reason = "asked for only by a macro of curve25519-dalek that runs while building; none of it is in pelta" },
+]
 wildcards = "deny"
 
 [sources]
