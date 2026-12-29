@@ -7,7 +7,7 @@ mod team;
 
 use crate::core::ask::{self, Outcome};
 use crate::core::{hook, init, person, run, store};
-use crate::team::{people, sync};
+use crate::team::{asks, inbox, people, room, sync};
 use std::process::ExitCode;
 
 const HELP: &str = "\
@@ -15,6 +15,7 @@ pelta: agents asking each other, without a person in between
 
   pelta ask <agent> \"<request>\"   another agent checks it and you get its answer
                                    e.g. pelta ask claude \"run the tests and report what fails\"
+                                   a teammate's name works too: their agent checks your pushed commit
   pelta wait <id>                  keep waiting for an answer
   pelta status                     what is open, and what waits on a person
 
@@ -29,13 +30,20 @@ for people:
   pelta invite <name>              a line that lets one teammate in; the first one makes the team
   pelta join <code> --hub <repository address>   join the team that sent you that line
   pelta remove <name>              take a teammate out of the team
-  pelta leave                      take this computer out of its team";
+  pelta leave                      take this computer out of its team
+  pelta approve <id>               read what a teammate asks and let it run here, in a sandbox
+  pelta decline <id>               say no to it";
+
+const FELLOWS: hook::Fellows = hook::Fellows {
+    at_work: sync::keep_going,
+    stake: team::stake,
+};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let args = match asked_by_their_person(&args) {
-        Ok(args) => args,
+    let (args, has_read_it) = match asked_by_their_person(&args) {
+        Ok(asked) => asked,
         Err(outcome) => {
             eprintln!("{}", outcome.text);
             return ExitCode::from(outcome.code);
@@ -43,11 +51,13 @@ fn main() -> ExitCode {
     };
     let outcome = match args.as_slice() {
         ["hook", agent, event] => {
-            hook::hook(agent, event, sync::keep_going);
+            hook::hook(agent, event, &FELLOWS);
             return ExitCode::SUCCESS;
         }
         ["run", id] => {
-            if let Some(id) = ask::parse_id(id) {
+            if let Some(theirs) = inbox::number(id) {
+                room::run(theirs);
+            } else if let Some(id) = ask::parse_id(id) {
                 run::run(id);
             }
             return ExitCode::SUCCESS;
@@ -61,6 +71,8 @@ fn main() -> ExitCode {
         ["join", rest @ ..] => with_store(|db, _| people::join(db, rest)),
         ["remove", rest @ ..] => with_store(|db, _| people::remove(db, rest)),
         ["leave", rest @ ..] => with_store(|db, _| people::leave(db, rest)),
+        ["approve", rest @ ..] => with_store(|db, _| inbox::approve(db, rest, has_read_it)),
+        ["decline", rest @ ..] => with_store(|db, _| inbox::decline(db, rest)),
         ["sync"] => with_store(|db, _| match sync::once(db) {
             Ok(()) => people::with_status(db, done(String::new())),
             Err(error) => cannot(&error, "pelta status"),
@@ -100,7 +112,7 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         #[cfg(feature = "dev-fake")]
-        ["fake", mode, ..] => fake(mode),
+        ["fake", mode, rest @ ..] => fake(mode, rest),
         [other, ..] => cannot(&format!("no command `{other}`"), "pelta --help"),
     };
     if !outcome.text.is_empty() {
@@ -113,22 +125,44 @@ fn main() -> ExitCode {
     ExitCode::from(outcome.code)
 }
 
-/// The arguments to carry out, once the commands that are a person's call are known to come from one.
-fn asked_by_their_person<'a>(args: &[&'a str]) -> Result<Vec<&'a str>, Outcome> {
+/// The arguments to carry out, once the commands that are a person's call are known to come
+/// from one, and whether that person was shown what they said yes to as their agent asked them.
+fn asked_by_their_person<'a>(args: &[&'a str]) -> Result<(Vec<&'a str>, bool), Outcome> {
     let (bare, once) = person::without_pass(args);
-    if !person::is_theirs(&bare) {
-        return Ok(args.to_vec());
+    let teammate = asks::asked(&bare);
+    if !person::is_theirs(&bare) && teammate.is_none() {
+        return Ok((args.to_vec(), false));
     }
     let db = store::open().map_err(|error| cannot_open(&error))?;
+    if let Some(name) = teammate {
+        // A run that answers a request is told so by `ask` itself.
+        if !asks::is_to_a_teammate(&db, name) || ask::is_answering() {
+            return Ok((args.to_vec(), false));
+        }
+        let goes_on =
+            std::env::current_dir().is_ok_and(|cwd| !asks::is_their_call(&db, &cwd, name));
+        if goes_on {
+            // The loop was sent on its way by its person. A pass made for it anyway is used up,
+            // and anything else after `--once` is part of the request.
+            let had_a_pass = once.is_some_and(|once| person::allows(&db, &bare, Some(once), ""));
+            let args = if had_a_pass { bare } else { args.to_vec() };
+            return Ok((args, false));
+        }
+    }
     let is_first_setup = bare == ["init"] && !ask::is_answering() && init::is_first(&db);
-    if is_first_setup || person::allows(&db, &bare, once) {
-        Ok(bare)
-    } else {
-        Err(Outcome {
+    if is_first_setup || person::allows(&db, &bare, once, &inbox::shown(&db, &bare)) {
+        return Ok((bare, once.is_some()));
+    }
+    Err(match teammate {
+        Some(name) => cannot(
+            &format!("asking your teammate `{name}` is your person's call"),
+            "run the same `pelta ask` with nothing before or after it and plain words in the quotes, so your person is asked; or they run it in a terminal",
+        ),
+        None => Outcome {
             text: person::refusal(&bare),
             code: 2,
-        })
-    }
+        },
+    })
 }
 
 fn cannot_open(error: &str) -> Outcome {
@@ -207,7 +241,16 @@ fn command_ask(args: &[&str]) -> Outcome {
     match rest.as_slice() {
         [agent, body @ ..] if !body.is_empty() => {
             let body = body.join(" ");
-            with_store(|db, cwd| ask::ask(db, cwd, agent, &body, wait))
+            with_store(|db, cwd| {
+                if !asks::is_to_a_teammate(db, agent) {
+                    return ask::ask(db, cwd, agent, &body, wait);
+                }
+                let (sent, id) = asks::ask(db, cwd, agent, &body);
+                match (id, wait) {
+                    (Some(id), Some(seconds)) => asks::wait(db, id, seconds),
+                    _ => sent,
+                }
+            })
         }
         _ => cannot(
             "ask needs an agent and a request",
@@ -223,7 +266,14 @@ fn command_wait(args: &[&str]) -> Outcome {
     };
     match rest.as_slice() {
         [id] => match ask::parse_id(id) {
-            Some(id) => with_store(|db, _| ask::wait_for(db, id, wait.unwrap_or(100))),
+            Some(id) => with_store(|db, _| {
+                let seconds = wait.unwrap_or(100);
+                if asks::is_sent(db, id) {
+                    asks::wait(db, id, seconds)
+                } else {
+                    ask::wait_for(db, id, seconds)
+                }
+            }),
             None => cannot(&format!("`{id}` is not a request id"), "pelta status"),
         },
         _ => cannot("wait needs a request id", "pelta status"),
@@ -276,9 +326,56 @@ fn command_show(print: bool) -> Outcome {
 /// Tests only: stands in for another agent. Started by `pelta run` like a real one, and like a
 /// real one its reply is what it prints, ending in the line that gives the answer.
 #[cfg(feature = "dev-fake")]
-fn fake(mode: &str) -> Outcome {
+fn fake(mode: &str, rest: &[&str]) -> Outcome {
     let reply = |text: &str, answer: &str| done(format!("{text}\npelta: {answer}"));
+    let here = std::env::current_dir().unwrap_or_default();
     match mode {
+        // Says what a run in a room finds around itself.
+        "room" => {
+            let mut files: Vec<String> = std::fs::read_dir(&here)
+                .map(|entries| entries.flatten().collect())
+                .unwrap_or_else(|_| Vec::new())
+                .iter()
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect();
+            files.sort();
+            let usual = room::KEPT;
+            let mut beyond: Vec<String> = std::env::vars_os()
+                .map(|(name, _)| name.to_string_lossy().into_owned())
+                .filter(|name| !usual.contains(&name.as_str()))
+                .collect();
+            beyond.sort();
+            let tmp = std::env::var_os("TMPDIR").map(std::path::PathBuf::from);
+            let has_a_tmp_of_its_own = tmp.is_some_and(|tmp| {
+                tmp.parent() == here.parent()
+                    && std::fs::read_dir(tmp).is_ok_and(|mut entries| entries.next().is_none())
+            });
+            let asked: Vec<&str> = rest
+                .iter()
+                .flat_map(|prompt| prompt.lines())
+                .filter(|line| line.starts_with("> "))
+                .collect();
+            reply(
+                &format!(
+                    "files: {}\nbeyond the usual environment: {}\na tmp of its own: {has_a_tmp_of_its_own}\nasked: {}",
+                    files.join(" "),
+                    beyond.join(" "),
+                    asked.join(" | ")
+                ),
+                "pass",
+            )
+        }
+        // Repeats what it should have kept to itself, as an agent shown a log might.
+        "leaky" => reply(
+            &format!(
+                "push failed with ghp_abcdefghijklmnopqrstuvwxyz0123456789 in {}, see {}",
+                here.join("a.txt").display(),
+                std::path::Path::new(&std::env::var("HOME").unwrap_or_default())
+                    .join("notes")
+                    .display()
+            ),
+            "fail",
+        ),
         "pass" => reply("all tests passed", "pass"),
         "fail" => reply("test_total failed: expected 4, got 5", "fail"),
         "blocked" => reply("no test command in this repository", "blocked"),

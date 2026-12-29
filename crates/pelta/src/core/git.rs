@@ -131,6 +131,56 @@ pub fn origin(cwd: &Path) -> Option<String> {
         .filter(|out| !out.is_empty())
 }
 
+/// The commit a folder is at, if every file in it is as that commit has it and some branch at
+/// `origin` holds the commit: only then does somebody else's copy show the same code.
+pub fn shared_commit(cwd: &Path) -> Result<String, &'static str> {
+    let commit = text(cwd, &["rev-parse", "--verify", "HEAD^{commit}"])
+        .map(|out| out.trim().to_string())
+        .filter(|commit| !commit.is_empty())
+        .ok_or("this folder has no commit yet")?;
+    let changed = git(cwd, &["status", "--porcelain"]).ok_or("git could not read this folder")?;
+    if !changed.is_empty() {
+        return Err("this folder has changes that are not committed");
+    }
+    let held_by = git(
+        cwd,
+        &[
+            "for-each-ref",
+            "--count=1",
+            "--contains",
+            &commit,
+            "refs/remotes/origin",
+        ],
+    )
+    .unwrap_or_default();
+    if held_by.is_empty() {
+        return Err("this folder's commit is not pushed");
+    }
+    Ok(commit)
+}
+
+/// The top folder of the repository a folder is in.
+pub fn top(cwd: &Path) -> Option<String> {
+    text(cwd, &["rev-parse", "--show-toplevel"])
+        .map(|out| out.trim().to_string())
+        .filter(|out| !out.is_empty())
+}
+
+/// Where the repository a folder is in keeps its objects.
+pub fn objects(cwd: &Path) -> Option<String> {
+    text(
+        cwd,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "objects",
+        ],
+    )
+    .map(|out| out.trim().to_string())
+    .filter(|out| !out.is_empty())
+}
+
 /// Changes whenever a commit is made or a file in the working tree changes. `None` outside git.
 pub fn fingerprint(cwd: &Path) -> Option<String> {
     git(cwd, &["rev-parse", "--git-dir"])?;

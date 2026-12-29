@@ -71,6 +71,36 @@ pub trait Hooks: Sync {
     fn say(&self, event: &str, input: &Value, reply: Reply) -> Value;
     /// Lets the commands this session runs later know which session they belong to, where the agent has a way.
     fn remember(&self, _session: &str) {}
+    /// True when a person sits at this session and is shown a question put to them. `input` is
+    /// what the agent sent for the event.
+    fn has_a_person(&self, _input: &Value) -> bool {
+        false
+    }
+    /// How it answers a request about code that is not trusted here: closed in a room, of whose
+    /// owner's files it reads nothing but the tools it names, and reaching no network. `None`
+    /// where it cannot be closed in.
+    fn in_a_room(&self, _room: &Room) -> Option<Closed> {
+        None
+    }
+}
+
+/// An agent's command for a run in a room, and all of the environment the run is given besides
+/// the few names every program needs.
+pub struct Closed {
+    pub command: Vec<String>,
+    /// Names handed on as they are, because the agent cannot start without them.
+    pub keeps: &'static [&'static str],
+    pub sets: Vec<(&'static str, PathBuf)>,
+}
+
+/// A place made for one run and gone after it.
+pub struct Room<'a> {
+    /// The code to work on. The run may read and write it.
+    pub tree: &'a Path,
+    /// The only folder for temporary files.
+    pub tmp: &'a Path,
+    /// The owner's home folder, of which the run sees nothing but the tools it names.
+    pub home: &'a Path,
 }
 
 pub struct Event<'a> {

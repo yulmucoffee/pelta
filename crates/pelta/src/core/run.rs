@@ -10,7 +10,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 /// A run that has not finished by then is stopped, so nothing is left running forever.
-const MAX_RUN: Duration = Duration::from_secs(30 * 60);
+pub const MAX_RUN: Duration = Duration::from_secs(30 * 60);
 
 const SIGN_IN_CHECK: Duration = Duration::from_secs(5);
 /// What agents printed while answering is kept this long, for a person who wants to see why.
@@ -369,11 +369,11 @@ fn store(db: &Connection, agent: &str, argv: &[String], chosen: bool) -> Result<
 }
 
 /// Starts `pelta run <id>` on its own, so it outlives the command that asked.
-pub fn start(id: i64) -> Result<(), String> {
+pub fn start(id: &str) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut command = Command::new(exe);
     command
-        .args(["run", &id.to_string()])
+        .args(["run", id])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -416,7 +416,7 @@ pub fn on_its_own(command: &mut Command) {
     }
 }
 
-fn filled(argv: &[String], prompt: &str) -> Vec<String> {
+pub fn filled(argv: &[String], prompt: &str) -> Vec<String> {
     argv.iter()
         .map(|part| part.replace("{prompt}", prompt))
         .collect()
@@ -439,7 +439,7 @@ Use `pelta: blocked` when you could not do the check, and say why above it. A co
 }
 
 /// An agent's reply as (state, what it said), if its last line gives the answer.
-fn verdict(reply: &str) -> Option<(&'static str, &str)> {
+pub fn verdict(reply: &str) -> Option<(&'static str, &str)> {
     let reply = reply.trim_end();
     let (said, last) = reply.rsplit_once('\n').unwrap_or(("", reply));
     let last = last.trim().trim_matches(['`', '*', '.']).to_lowercase();
@@ -450,13 +450,13 @@ fn verdict(reply: &str) -> Option<(&'static str, &str)> {
 }
 
 /// A new file only its owner can read, for what an agent prints.
-fn output_file(path: &std::path::Path) -> Option<std::fs::File> {
+pub fn output_file(path: &std::path::Path) -> Option<std::fs::File> {
     let file = std::fs::File::create(path).ok()?;
     store::only_mine(path, false);
     Some(file)
 }
 
-fn read(path: &std::path::Path) -> String {
+pub fn read(path: &std::path::Path) -> String {
     std::fs::read(path)
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
         .unwrap_or_default()

@@ -424,6 +424,9 @@ impl Team {
         for table in ["members", "rosters", "invites"] {
             let _ = db.execute(&format!("DELETE FROM {table} WHERE team = ?1"), [&id]);
         }
+        for table in ["sent", "received", "notices"] {
+            let _ = db.execute(&format!("DELETE FROM {table}"), []);
+        }
         let _ = db.execute("DELETE FROM teams WHERE id = ?1", [&id]);
     }
 }

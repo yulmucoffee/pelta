@@ -1,8 +1,8 @@
 //! Claude Code.
 
 use super::json_hooks::{self, Person};
-use crate::core::agent::{Agent, Event, Hooks, Reply, SignIn};
-use serde_json::Value;
+use crate::core::agent::{Agent, Closed, Event, Hooks, Reply, Room, SignIn};
+use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
 pub struct ClaudeCode;
@@ -66,6 +66,58 @@ const GUARDED: &[&str] = &[
 ];
 const SANDBOXED: &str = r#"{"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":true,"allowUnsandboxedCommands":false,"failIfUnavailable":true,"network":{"allowLocalBinding":true}}}"#;
 
+/// Where people's own files are, and the temporary folders every program shares.
+const NOT_READ: [&str; 12] = [
+    "/home",
+    "/Users",
+    "/root",
+    "/Volumes",
+    "/mnt",
+    "/media",
+    "/tmp",
+    "/private/tmp",
+    "/var/tmp",
+    "/private/var/tmp",
+    "/var/folders",
+    "/private/var/folders",
+];
+const NOT_WRITTEN: [&str; 6] = [
+    "/tmp",
+    "/private/tmp",
+    "/var/tmp",
+    "/private/var/tmp",
+    "/var/folders",
+    "/private/var/folders",
+];
+/// Folders under a home that hold the tools a project's checks start, and nothing that signs
+/// their owner in anywhere.
+const TOOLS: [&str; 22] = [
+    ".cargo/bin",
+    ".cargo/registry",
+    ".rustup/toolchains",
+    ".rustup/settings.toml",
+    ".nvm/versions",
+    ".volta/bin",
+    ".volta/tools",
+    ".bun/bin",
+    ".bun/install",
+    ".deno/bin",
+    ".pyenv/versions",
+    ".pyenv/shims",
+    ".rbenv/versions",
+    ".rbenv/shims",
+    ".asdf/installs",
+    ".asdf/shims",
+    ".local/share/mise/installs",
+    ".local/share/mise/shims",
+    ".local/share/pnpm",
+    ".local/share/uv",
+    "go/bin",
+    "go/pkg/mod",
+];
+/// The modes in which Claude Code puts a question from a hook to its person.
+const ASKING_MODES: [&str; 3] = ["default", "acceptEdits", "plan"];
+
 impl Hooks for ClaudeCode {
     fn id(&self) -> &'static str {
         ID
@@ -124,6 +176,63 @@ impl Hooks for ClaudeCode {
     /// Claude Code asks the person itself, whatever its permission mode.
     fn say(&self, event: &str, input: &Value, reply: Reply) -> Value {
         json_hooks::say(event, input, reply, Person::Asked)
+    }
+    /// Claude Code says how it was started. Only a session in a terminal has somebody to show a
+    /// question to, and the question is shown in a few lines: elsewhere its words would go to
+    /// the agent instead.
+    fn has_a_person(&self, input: &Value) -> bool {
+        let mode = input.get("permission_mode").and_then(Value::as_str);
+        std::env::var_os("CLAUDE_CODE_ENTRYPOINT").is_some_and(|started| started == "cli")
+            && mode.is_some_and(|mode| ASKING_MODES.contains(&mode))
+    }
+    /// Restricted mode leaves out what the code in the room says about how Claude Code should
+    /// behave, and the sandbox holds every command: of its owner's home it reads the named tools
+    /// only, it writes in the room, and it reaches no network and no port of this computer.
+    fn in_a_room(&self, room: &Room) -> Option<Closed> {
+        if cfg!(windows) {
+            return None;
+        }
+        let path = |path: &Path| path.to_string_lossy().into_owned();
+        let mut not_read: Vec<String> = NOT_READ.iter().map(|folder| folder.to_string()).collect();
+        not_read.push(path(room.home));
+        let mut read = vec![path(room.tree), path(room.tmp)];
+        read.extend(
+            TOOLS
+                .iter()
+                .map(|tool| room.home.join(tool))
+                .filter(|tool| tool.exists())
+                .map(|tool| path(&tool)),
+        );
+        let settings = json!({"sandbox": {
+            "enabled": true,
+            "autoAllowBashIfSandboxed": true,
+            "allowUnsandboxedCommands": false,
+            "failIfUnavailable": true,
+            "network": {"allowLocalBinding": false},
+            "filesystem": {
+                "denyRead": not_read,
+                "allowRead": read,
+                "denyWrite": NOT_WRITTEN,
+                "allowWrite": [path(room.tmp)],
+            },
+        }});
+        let command = [
+            "claude",
+            "-p",
+            "{prompt}",
+            "--restricted",
+            "--tools",
+            "Bash,Read,Grep,Glob",
+            "--strict-mcp-config",
+            "--settings",
+        ];
+        let mut command: Vec<String> = command.iter().map(|part| part.to_string()).collect();
+        command.push(settings.to_string());
+        Some(Closed {
+            command,
+            keeps: &["ANTHROPIC_BASE_URL", "CLAUDE_CONFIG_DIR"],
+            sets: vec![("CLAUDE_CODE_TMPDIR", room.tmp.to_path_buf())],
+        })
     }
     /// Claude Code reads this file before each command it runs.
     fn remember(&self, session: &str) {

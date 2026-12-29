@@ -24,8 +24,33 @@ const NOT_A_COMMAND: &str = "`pelta hook` is what your own program runs. It is n
 /// Hook input is small JSON. Anything larger is not ours to read.
 const STDIN_LIMIT: u64 = 1 << 20;
 
-/// `at_work` is called with the store when a person's session starts or ends a turn here.
-pub fn hook(id: &str, event: &str, at_work: fn(&Connection)) {
+/// What working with other people adds to the hooks of a computer that does.
+pub struct Fellows {
+    /// Called with the store when a person's session starts or ends a turn here.
+    pub at_work: fn(&Connection),
+    /// Says when a command is the person's call for a reason its words alone do not show.
+    pub stake: fn(&Connection, &Asked) -> Option<Stake>,
+}
+
+/// A Pelta command an agent is about to run.
+pub struct Asked<'a> {
+    /// What follows `pelta`.
+    pub args: &'a [&'a str],
+    pub session: &'a str,
+    pub cwd: &'a str,
+    /// True when the agent has a person there who is shown what they are asked.
+    pub person_is_here: bool,
+}
+
+pub enum Stake {
+    /// The person is asked. `why` is what they read; `shown` is the part of it the command acts
+    /// on, so that a yes holds only for what was read.
+    Ask { why: String, shown: String },
+    /// Nobody can be asked from here. The words say what to do instead.
+    Refuse(String),
+}
+
+pub fn hook(id: &str, event: &str, fellows: &Fellows) {
     let Some(hooks) = agent::hooked(id) else {
         return;
     };
@@ -45,6 +70,7 @@ pub fn hook(id: &str, event: &str, at_work: fn(&Connection)) {
     };
     let say = |reply: Reply| println!("{}", hooks.say(event, &input, reply));
     let (asked, why);
+    let at_work = fellows.at_work;
 
     match at.moment {
         Moment::Started { fresh } => {
@@ -83,18 +109,35 @@ pub fn hook(id: &str, event: &str, at_work: fn(&Connection)) {
                 Some(argv) => {
                     let args: Vec<&str> = argv[1..].iter().map(String::as_str).collect();
                     let (args, _) = person::without_pass(&args);
-                    if person::is_theirs(&args) {
-                        say(match pass_for(&args) {
+                    let stake = store::open_existing()
+                        .filter(|_| !is_answering())
+                        .and_then(|db| {
+                            let asked = Asked {
+                                args: &args,
+                                session: at.session,
+                                cwd: at.cwd,
+                                person_is_here: hooks.has_a_person(&input),
+                            };
+                            (fellows.stake)(&db, &asked)
+                        });
+                    if person::is_theirs(&args) || stake.is_some() {
+                        let (words, shown) = match stake {
+                            Some(Stake::Refuse(words)) => (words, None),
+                            Some(Stake::Ask { why, shown }) => (why, Some(shown)),
+                            None => (at_stake(&args), Some(String::new())),
+                        };
+                        why = words;
+                        say(match shown.map(|shown| pass_for(&args, &shown)) {
                             _ if is_answering() => Reply::Refuse(NOT_FROM_HERE),
-                            Some(once) => {
+                            None => Reply::Refuse(&why),
+                            Some(Some(once)) => {
                                 asked = person::with_pass(command, &once);
-                                why = at_stake(&args);
                                 Reply::PersonDecides {
                                     command: &asked,
                                     why: &why,
                                 }
                             }
-                            None => Reply::Refuse(IN_A_TERMINAL),
+                            Some(None) => Reply::Refuse(IN_A_TERMINAL),
                         });
                     }
                 }
@@ -116,7 +159,7 @@ pub fn hook(id: &str, event: &str, at_work: fn(&Connection)) {
             let Some(db) = store::open_existing() else {
                 return;
             };
-            if let Some(text) = undelivered(&db, at.session) {
+            if let Some(text) = news(&db, at.session) {
                 say(Reply::Tell(&text));
             }
         }
@@ -125,7 +168,7 @@ pub fn hook(id: &str, event: &str, at_work: fn(&Connection)) {
                 return;
             };
             // An answer that arrived while the agent was busy: hand it over instead of letting the turn end.
-            match undelivered(&db, at.session) {
+            match news(&db, at.session) {
                 Some(text) => say(Reply::KeepGoing(&text)),
                 None => seen(&db, at.session, hooks, at.cwd, "done"),
             }
@@ -163,11 +206,11 @@ fn at_stake(args: &[&str]) -> String {
 }
 
 /// A pass for a person's command, unless this run answers a request: it has no person to ask.
-fn pass_for(args: &[&str]) -> Option<String> {
+fn pass_for(args: &[&str], shown: &str) -> Option<String> {
     if is_answering() {
         return None;
     }
-    person::pass(&store::open_existing()?, args)
+    person::pass(&store::open_existing()?, args, shown)
 }
 
 fn seen(db: &Connection, session: &str, hooks: &dyn Hooks, cwd: &str, state: &str) {
@@ -177,21 +220,45 @@ fn seen(db: &Connection, session: &str, hooks: &dyn Hooks, cwd: &str, state: &st
     );
 }
 
-fn undelivered(db: &Connection, session: &str) -> Option<String> {
-    let ids: Vec<i64> = {
+/// What waits to be handed over as this session goes on: the answers to what it asked, and
+/// what Pelta has to tell this computer's person, which whichever session hears first passes on.
+/// One question to the store, since it is asked at every step an agent takes.
+fn news(db: &Connection, session: &str) -> Option<String> {
+    let waiting: Vec<(i64, Option<String>)> = {
         let mut statement = db
             .prepare_cached(
-                "SELECT r.id FROM chains c JOIN requests r ON r.chain = c.id WHERE c.asker = ?1 AND r.delivered = 0 AND r.state != 'running' ORDER BY r.id",
+                "SELECT r.id, NULL, 0 FROM chains c JOIN requests r ON r.chain = c.id WHERE c.asker = ?1 AND r.delivered = 0 AND r.state != 'running' UNION ALL SELECT id, body, 1 FROM notices ORDER BY 3, 1",
             )
             .ok()?;
-        let rows = statement.query_map([session], |row| row.get(0)).ok()?;
+        let rows = statement
+            .query_map([session], |row| Ok((row.get(0)?, row.get(1)?)))
+            .ok()?;
         rows.flatten().collect()
     };
-    if ids.is_empty() {
-        return None;
+    let mut said = Vec::new();
+    let answers: Vec<String> = waiting
+        .iter()
+        .filter(|(_, notice)| notice.is_none())
+        .map(|(id, _)| report(db, *id, true).text)
+        .collect();
+    if !answers.is_empty() {
+        said.push(format!(
+            "Pelta: an answer arrived.\n{}",
+            answers.join("\n\n")
+        ));
     }
-    let texts: Vec<String> = ids.iter().map(|id| report(db, *id, true).text).collect();
-    Some(format!("Pelta: an answer arrived.\n{}", texts.join("\n\n")))
+    // A run that answers a request has nobody to pass a notice on to.
+    let notices = waiting
+        .into_iter()
+        .filter_map(|(id, notice)| Some((id, notice?)))
+        .filter(|_| !is_answering());
+    for (id, notice) in notices {
+        // Two sessions can hear at once. Whichever takes a notice away is the one that tells.
+        if db.execute("DELETE FROM notices WHERE id = ?1", [id]) == Ok(1) {
+            said.push(notice);
+        }
+    }
+    (!said.is_empty()).then(|| said.join("\n\n"))
 }
 
 /// True if `pelta` is a command word in this shell line, not part of another word or a path to something else.

@@ -9,7 +9,8 @@ use super::keys::{hex, Key, Keys, Public};
 use super::local::{self, Said, Team};
 use super::record;
 use super::roster::{self, Last, Roster, Seen, Standing, MEMBERS};
-use super::state::{self, Id, State};
+use super::state::{self, Id, Item, State, ITEMS};
+use super::{asks, inbox};
 use crate::core::run::on_its_own;
 use crate::core::store::{self, now};
 use rusqlite::Connection;
@@ -25,6 +26,8 @@ const IDLE: i64 = 10 * 60;
 const LONGEST_TURN: i64 = 2 * 60 * 60;
 /// A loop or a pass that has not been heard from for this long is taken to be gone.
 const GONE: i64 = 150;
+/// How much of what teammates are told fits in one state, in sealed bytes. The newest goes first.
+const SEALED: usize = 96 * 1024;
 
 pub const OPEN_TO_ANYONE: &str =
     "its repository can now be read by anyone, so nothing is sent or taken (make it private, then: pelta sync)";
@@ -46,7 +49,20 @@ pub fn once(db: &Connection) -> Result<(), String> {
         "UPDATE teams SET busy = 0, unreachable = ?1, reached = CASE WHEN ?1 IS NULL THEN ?2 ELSE reached END",
         (said, now()),
     );
+    look_after(db, &team);
     passed
+}
+
+/// What time alone changes, whether or not the repository showed anything new.
+fn look_after(db: &Connection, team: &Team) {
+    let (Ok(keys), Some((roster, _, _))) = (team.keys(), team.roster(db)) else {
+        return;
+    };
+    asks::give_up(db, Some(&roster));
+    if inbox::tidy(db, team, &keys, &roster) {
+        changed_here(db);
+    }
+    inbox::start_queued(db);
 }
 
 /// Passes for as long as somebody is working here, then ends. Only one runs at a time.
@@ -220,7 +236,13 @@ fn pass(db: &Connection, team: &Team) -> Result<(), String> {
     }
 
     if is_in {
-        trouble = trouble.or(hear(db, team, &keys, &roster, &seen, of("state")));
+        let (said, asked) = hear(db, team, &keys, &roster, &seen, of("state"));
+        trouble = trouble.or(said);
+        // Only now does every member have the name the owner gave them.
+        for (from, items) in &asked {
+            asks::hear(db, team, &keys, &roster, from, items);
+            inbox::hear(db, team, &keys, &roster, from, items);
+        }
     }
     team.set_trouble(db, trouble.as_deref());
 
@@ -416,7 +438,8 @@ pub fn next_roster(
     Ok(version)
 }
 
-/// Takes up what the other members say. `Some` is something the person has to know.
+/// Takes up what the other members say: something the person has to know, if there is any, and
+/// what each of them holds out to a teammate.
 fn hear<'a>(
     db: &Connection,
     team: &Team,
@@ -424,7 +447,7 @@ fn hear<'a>(
     roster: &Roster,
     seen: &Seen,
     states: impl Iterator<Item = (&'a Key, &'a [u8])>,
-) -> Option<String> {
+) -> (Option<String>, Vec<(Key, Vec<Item>)>) {
     let me = keys.public().sign;
     let known = team.members(db);
     let called = |sign: &Key| {
@@ -435,6 +458,7 @@ fn hear<'a>(
             .unwrap_or_else(|| "a teammate".to_string())
     };
     let mut trouble = None;
+    let mut asked = Vec::new();
     for (place, record) in states.filter(|(place, _)| **place != me) {
         let read = state::read(
             roster,
@@ -472,6 +496,7 @@ fn hear<'a>(
                     Standing::Split => trouble = Some(SPLIT.to_string()),
                     Standing::Same | Standing::Ahead => {}
                 }
+                asked.push((*place, read.state.items));
             }
             Err(state::Bad::TwoAtOneSerial) => {
                 trouble = Some(format!(
@@ -488,7 +513,7 @@ fn hear<'a>(
             _ => {}
         }
     }
-    trouble
+    (trouble, asked)
 }
 
 fn what_i_say(db: &Connection, team: &Team, me: &Public, roster: &Roster, seen: Seen) -> State {
@@ -501,10 +526,21 @@ fn what_i_say(db: &Connection, team: &Team, me: &Public, roster: &Roster, seen: 
     } else {
         Vec::new()
     };
+    let mut items = asks::items(db);
+    items.extend(inbox::items(db));
+    items.retain(|item| roster.has(&item.to));
+    items.sort_by_key(|item| std::cmp::Reverse(item.at));
+    let mut room = SEALED;
+    items.truncate(ITEMS);
+    items.retain(|item| {
+        let fits = item.sealed.len() <= room;
+        room = room.saturating_sub(item.sealed.len());
+        fits
+    });
     State {
         roster: seen,
         names,
-        items: Vec::new(),
+        items,
     }
 }
 

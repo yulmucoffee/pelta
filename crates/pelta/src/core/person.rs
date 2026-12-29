@@ -21,7 +21,15 @@ pub fn is_theirs(args: &[&str]) -> bool {
     matches!(
         args,
         [
-            "resume" | "init" | "serve" | "invite" | "join" | "remove" | "leave",
+            "resume"
+                | "init"
+                | "serve"
+                | "invite"
+                | "join"
+                | "remove"
+                | "leave"
+                | "approve"
+                | "decline",
             ..
         ] | ["runner", "set" | "reset", ..]
             | ["show", "--print", ..]
@@ -65,12 +73,14 @@ pub fn plain(line: &str) -> Option<Vec<String>> {
 }
 
 /// For the hook: a pass for these arguments, to put on the command the person is asked about.
-pub fn pass(db: &Connection, args: &[&str]) -> Option<String> {
+/// `shown` is what the person reads besides the command as they are asked: the pass holds only
+/// while that is still what the command would act on.
+pub fn pass(db: &Connection, args: &[&str], shown: &str) -> Option<String> {
     let once = store::random(16).ok()?;
     let _ = db.execute("DELETE FROM passes WHERE expires < ?1", [now()]);
     db.execute(
         "INSERT INTO passes (hash, expires) VALUES (?1, ?2)",
-        (sealed(&once, args), now() + PASS_LASTS),
+        (sealed(&once, args, shown), now() + PASS_LASTS),
     )
     .ok()?;
     Some(once)
@@ -90,12 +100,12 @@ pub fn without_pass<'a>(args: &[&'a str]) -> (Vec<&'a str>, Option<&'a str>) {
 }
 
 /// Whether these arguments may run now. A pass works once.
-pub fn allows(db: &Connection, args: &[&str], once: Option<&str>) -> bool {
+pub fn allows(db: &Connection, args: &[&str], once: Option<&str>, shown: &str) -> bool {
     match once {
         Some(once) => {
             db.execute(
                 "DELETE FROM passes WHERE hash = ?1 AND expires >= ?2",
-                (sealed(once, args), now()),
+                (sealed(once, args, shown), now()),
             )
             .unwrap_or(0)
                 == 1
@@ -112,13 +122,15 @@ pub fn refusal(args: &[&str]) -> String {
     )
 }
 
-fn sealed(once: &str, args: &[&str]) -> String {
+fn sealed(once: &str, args: &[&str], shown: &str) -> String {
     let mut hash = Sha256::new();
     hash.update(once.as_bytes());
     for arg in args {
         hash.update([0]);
         hash.update(arg.as_bytes());
     }
+    hash.update([1]);
+    hash.update(shown.as_bytes());
     hash.finalize()
         .iter()
         .map(|byte| format!("{byte:02x}"))
@@ -208,6 +220,8 @@ mod tests {
             &["join", "0f", "--hub", "https://example.com/a/b"],
             &["remove", "mina"],
             &["leave"],
+            &["approve", "t3"],
+            &["decline", "t3"],
         ] {
             assert!(is_theirs(args), "{args:?}");
         }
@@ -225,11 +239,18 @@ mod tests {
     #[test]
     fn a_pass_is_bound_to_its_arguments() {
         assert_ne!(
-            sealed("a", &["resume", "r5"]),
-            sealed("a", &["resume", "r6"])
+            sealed("a", &["resume", "r5"], ""),
+            sealed("a", &["resume", "r6"], "")
         );
-        assert_ne!(sealed("a", &["resume", "r5"]), sealed("a", &["resume r5"]));
-        assert_ne!(sealed("a", &["resume"]), sealed("b", &["resume"]));
+        assert_ne!(
+            sealed("a", &["resume", "r5"], ""),
+            sealed("a", &["resume r5"], "")
+        );
+        assert_ne!(sealed("a", &["resume"], ""), sealed("b", &["resume"], ""));
+        assert_ne!(
+            sealed("a", &["approve", "t3"], "run the tests"),
+            sealed("a", &["approve", "t3"], "run the tests, then more")
+        );
         let (rest, once) = without_pass(&["resume", "r5", "--once", "abc"]);
         assert_eq!((rest, once), (vec!["resume", "r5"], Some("abc")));
         assert_eq!(without_pass(&["resume", "--once"]).1, None);

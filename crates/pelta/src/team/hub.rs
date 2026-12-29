@@ -35,7 +35,6 @@ enum Way {
 }
 
 impl Way {
-    /// The only ways git may speak on the way, whatever its settings say.
     fn protocols(self) -> &'static str {
         match self {
             Way::Https | Way::Ssh => "https:ssh",
@@ -117,6 +116,13 @@ impl Address {
             }
             _ => None,
         }
+    }
+}
+
+impl Address {
+    /// The only ways git may speak on the way there, whatever its settings say.
+    pub fn protocols(&self) -> &'static str {
+        self.way.protocols()
     }
 }
 
@@ -407,7 +413,7 @@ impl Hub {
         command
             .args(args)
             .envs(SURROUNDINGS)
-            .env("GIT_ALLOW_PROTOCOL", self.address.way.protocols())
+            .env("GIT_ALLOW_PROTOCOL", self.address.protocols())
             .env_remove("SSH_ASKPASS")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -458,7 +464,7 @@ impl Hub {
 }
 
 /// What git may never do on the way: run a hook or a helper that a repository names.
-const SETTINGS: [&str; 5] = [
+pub const SETTINGS: [&str; 5] = [
     "core.hooksPath=/dev/null",
     "core.fsmonitor=false",
     "gc.auto=0",
@@ -479,7 +485,7 @@ const SURROUNDINGS: [(&str, &str); 9] = [
     ("GIT_COMMITTER_DATE", "@1 +0000"),
 ];
 
-fn null_device() -> &'static str {
+pub fn null_device() -> &'static str {
     if cfg!(windows) {
         "NUL"
     } else {

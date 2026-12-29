@@ -58,7 +58,7 @@ const REQUEST_LIMIT: u64 = 16 * 1024;
 /// is given it, as any page's address is. `serve` is a person's call, and the pass lets this one start.
 pub fn start(db: &Connection) -> Result<String, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let once = person::pass(db, &["serve"]).ok_or("the screen did not start")?;
+    let once = person::pass(db, &["serve"], "").ok_or("the screen did not start")?;
     let mut command = Command::new(exe);
     command
         .args(["serve", person::PASS_FLAG, &once])

@@ -6,6 +6,7 @@ use super::keys::{team_of, unhex, Public};
 use super::local::{self, Team};
 use super::roster::{self, Last, MEMBERS};
 use super::sync;
+use super::{asks, inbox};
 use crate::core::ask::Outcome;
 use crate::core::run;
 use crate::core::store::{self, now};
@@ -394,6 +395,7 @@ pub fn leave(db: &Connection, args: &[&str]) -> Outcome {
     if let Ok(hub) = hub {
         hub.forget();
     }
+    asks::give_up(db, None);
     team.forget(db);
     // Leaving never waits on the repository: whoever lost their way into it could not leave at all.
     let untold = match told {
@@ -476,6 +478,7 @@ fn status(db: &Connection) -> Vec<String> {
             lines.push(format!("invited: {name} ({hours} h left)"));
         }
     }
+    lines.extend(inbox::status(db, &team));
     if let Some((ago, said)) = sync::out_of_reach(db).filter(|(ago, _)| *ago > 5 * 60) {
         lines.push(format!(
             "team: its repository was last reached {} min ago ({said})",

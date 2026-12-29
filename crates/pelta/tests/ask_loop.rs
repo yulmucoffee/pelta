@@ -1014,7 +1014,7 @@ fn a_store_from_an_earlier_version_is_brought_up_to_date_by_whoever_meets_it() {
     let store = world.root.join("home").join("pelta.db");
     let db = rusqlite::Connection::open(&store).unwrap();
     db.execute_batch(
-        "ALTER TABLE requests DROP COLUMN note; ALTER TABLE runners DROP COLUMN chosen; DROP TABLE passes; DROP TABLE teams; DROP TABLE rosters; DROP TABLE members; DROP TABLE invites; PRAGMA user_version = 1;",
+        "ALTER TABLE requests DROP COLUMN note; ALTER TABLE runners DROP COLUMN chosen; DROP TABLE passes; DROP TABLE teams; DROP TABLE rosters; DROP TABLE members; DROP TABLE invites; DROP TABLE sent; DROP TABLE received; DROP TABLE notices; PRAGMA user_version = 1;",
     )
     .unwrap();
     drop(db);

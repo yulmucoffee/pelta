@@ -21,8 +21,8 @@ pub const MAX_ROUNDS: i64 = 5;
 const MAX_UNAVAILABLE: usize = 3;
 /// A last limit for a project whose agents keep finding new ways to ask.
 const MAX_AN_HOUR: i64 = 30;
-const REQUEST_CHARS: usize = 2_000;
-const ANSWER_CHARS: usize = 4_000;
+pub const REQUEST_CHARS: usize = 2_000;
+pub const ANSWER_CHARS: usize = 4_000;
 /// Agents run commands with a time limit of about two minutes, so the default wait stays under it.
 const DEFAULT_WAIT: u64 = 100;
 
@@ -42,7 +42,7 @@ fn cannot(what: &str, next: &str) -> Outcome {
 /// Who is asking. A hook records the session; without hooks, the project stands in for it.
 /// A session name is believed only if a hook recorded that session: any other name would start a
 /// loop of its own, with its own five rounds.
-fn asker(db: &Connection, cwd: &Path, project: &str) -> String {
+pub fn asker(db: &Connection, cwd: &Path, project: &str) -> String {
     let recorded = |session: &String| {
         db.query_row(
             "SELECT 1 FROM sessions WHERE id = ?1",
@@ -86,26 +86,35 @@ pub fn parse_id(text: &str) -> Option<i64> {
     text.trim_start_matches('r').parse().ok()
 }
 
-pub fn ask(db: &mut Connection, cwd: &Path, agent: &str, body: &str, wait: Option<u64>) -> Outcome {
+/// The request as it is kept, or why it cannot be asked at all.
+pub fn words<'a>(body: &'a str, agent: &str) -> Result<&'a str, Outcome> {
     let body = body.trim();
     if body.is_empty() {
-        return cannot(
+        return Err(cannot(
             "the request is empty",
             &format!("pelta ask {agent} \"<what to check>\""),
-        );
+        ));
     }
     if body.chars().count() > REQUEST_CHARS {
-        return cannot(
+        return Err(cannot(
             &format!("the request is longer than {REQUEST_CHARS} characters"),
             "say what to check in a few lines; the other agent reads the repository itself",
-        );
+        ));
     }
     if is_answering() {
-        return cannot(
+        return Err(cannot(
             "an agent answering a request cannot ask another one",
             "say what you would need, and end your reply with the line `pelta: blocked`",
-        );
+        ));
     }
+    Ok(body)
+}
+
+pub fn ask(db: &mut Connection, cwd: &Path, agent: &str, body: &str, wait: Option<u64>) -> Outcome {
+    let body = match words(body, agent) {
+        Ok(body) => body,
+        Err(outcome) => return outcome,
+    };
     let Some(argv) = run::argv(db, agent) else {
         return cannot(
             &format!("no agent named `{agent}`"),
@@ -129,125 +138,19 @@ pub fn ask(db: &mut Connection, cwd: &Path, agent: &str, body: &str, wait: Optio
         );
     }
     let project = git::project(cwd);
-    let asker = asker(db, cwd, &project);
-    let fingerprint = git::fingerprint(cwd);
-
-    let id = {
-        let Ok(tx) = db.transaction_with_behavior(TransactionBehavior::Immediate) else {
-            return cannot("the store is busy", "run the same command again");
-        };
-        // A stop holds for everyone who asks this agent in this project, under whatever name.
-        let stopped: Option<Option<String>> = tx
-            .query_row(
-                "SELECT why FROM chains WHERE project = ?1 AND agent = ?2 AND state = 'stopped' ORDER BY id DESC LIMIT 1",
-                (&project, agent),
-                |row| row.get(0),
-            )
-            .optional()
-            .unwrap_or(None);
-        if let Some(why) = stopped {
-            return Outcome {
-                text: format!(
-                    "stopped: {}. Your person has been told.\nnext: wait for your person; do not ask again",
-                    why.as_deref().unwrap_or("this loop was stopped")
-                ),
-                code: 1,
-            };
-        }
-        let asked_this_hour: i64 = tx
-            .query_row(
-                "SELECT COUNT(*) FROM requests r JOIN chains c ON c.id = r.chain WHERE c.project = ?1 AND r.created > ?2",
-                (&project, now() - 3600),
-                |row| row.get(0),
-            )
-            .unwrap_or(0);
-        if asked_this_hour >= MAX_AN_HOUR {
-            return Outcome {
-                text: format!(
-                    "not sent: this project already asked {MAX_AN_HOUR} times in the last hour\nnext: wait for your person; do not ask again"
-                ),
-                code: 1,
-            };
-        }
-        let last: Option<(i64, String)> = tx
-            .query_row(
-                "SELECT id, state FROM chains WHERE project = ?1 AND asker = ?2 AND agent = ?3 ORDER BY id DESC LIMIT 1",
-                (&project, &asker, agent),
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()
-            .unwrap_or(None);
-        let mut chain = None;
-        if let Some((chain_id, state)) = &last {
-            if state == "open" {
-                chain = Some(*chain_id);
-                let previous: Option<(i64, String, Option<String>)> = tx
-                    .query_row(
-                        "SELECT id, state, fingerprint FROM requests WHERE chain = ?1 ORDER BY id DESC LIMIT 1",
-                        [chain_id],
-                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-                    )
-                    .optional()
-                    .unwrap_or(None);
-                if let Some((previous_id, previous_state, previous_fingerprint)) = previous {
-                    if previous_state == "running" {
-                        return Outcome {
-                            text: format!(
-                                "r{previous_id} is still running\nnext: pelta wait r{previous_id}"
-                            ),
-                            code: 3,
-                        };
-                    }
-                    if previous_state == "fail"
-                        && fingerprint.is_some()
-                        && fingerprint == previous_fingerprint
-                    {
-                        return Outcome {
-                            text: format!(
-                                "not sent: nothing changed since r{previous_id} failed\nnext: change the code, then ask again"
-                            ),
-                            code: 1,
-                        };
-                    }
-                }
-            }
-        }
-        let chain = match chain {
-            Some(chain) => chain,
-            None => {
-                if tx
-                    .execute(
-                        "INSERT INTO chains (project, asker, agent, state) VALUES (?1, ?2, ?3, 'open')",
-                        (&project, &asker, agent),
-                    )
-                    .is_err()
-                {
-                    return cannot("the store refused the request", "run the same command again");
-                }
-                tx.last_insert_rowid()
-            }
-        };
-        let round: i64 = tx
-            .query_row("SELECT rounds FROM chains WHERE id = ?1", [chain], |row| {
-                row.get(0)
-            })
-            .unwrap_or(0)
-            + 1;
-        let inserted = tx.execute(
-            "INSERT INTO requests (chain, round, cwd, body, fingerprint, token, state, created) VALUES (?1, ?2, ?3, ?4, ?5, '', 'running', ?6)",
-            (chain, round, cwd.to_string_lossy().as_ref(), plain(body), &fingerprint, now()),
-        );
-        let id = tx.last_insert_rowid();
-        if inserted.is_err() || tx.commit().is_err() {
-            return cannot(
-                "the store refused the request",
-                "run the same command again",
-            );
-        }
-        id
+    let asking = Asking {
+        asker: asker(db, cwd, &project),
+        project,
+        agent,
+        fingerprint: git::fingerprint(cwd),
+        keeps_first_words: false,
+    };
+    let id = match open(db, cwd, &asking, body) {
+        Ok(opened) => opened.id,
+        Err(outcome) => return outcome,
     };
 
-    if let Err(error) = run::start(id) {
+    if let Err(error) = run::start(&id.to_string()) {
         settle(
             db,
             id,
@@ -257,6 +160,173 @@ pub fn ask(db: &mut Connection, cwd: &Path, agent: &str, body: &str, wait: Optio
         );
     }
     wait_for(db, id, wait.unwrap_or(DEFAULT_WAIT))
+}
+
+/// Who asks whom, and about what state of the code.
+pub struct Asking<'a> {
+    pub project: String,
+    pub asker: String,
+    pub agent: &'a str,
+    /// The same for the same code. A request that failed is not asked again while this stands.
+    pub fingerprint: Option<String>,
+    /// Every round of one loop carries the words of its first request.
+    pub keeps_first_words: bool,
+}
+
+pub struct Opened {
+    pub id: i64,
+    pub round: i64,
+    pub chain: i64,
+    pub body: String,
+}
+
+/// Records the next request of the loop between an asker and an agent as running, if the rules
+/// that stop a loop allow one.
+pub fn open(
+    db: &mut Connection,
+    cwd: &Path,
+    asking: &Asking,
+    body: &str,
+) -> Result<Opened, Outcome> {
+    let Asking {
+        project,
+        asker,
+        agent,
+        fingerprint,
+        keeps_first_words,
+    } = asking;
+    let Ok(tx) = db.transaction_with_behavior(TransactionBehavior::Immediate) else {
+        return Err(cannot("the store is busy", "run the same command again"));
+    };
+    // A stop holds for everyone who asks this agent in this project, under whatever name.
+    let stopped: Option<Option<String>> = tx
+            .query_row(
+                "SELECT why FROM chains WHERE project = ?1 AND agent = ?2 AND state = 'stopped' ORDER BY id DESC LIMIT 1",
+                (project, agent),
+                |row| row.get(0),
+            )
+            .optional()
+            .unwrap_or(None);
+    if let Some(why) = stopped {
+        return Err(Outcome {
+                text: format!(
+                    "stopped: {}. Your person has been told.\nnext: wait for your person; do not ask again",
+                    why.as_deref().unwrap_or("this loop was stopped")
+                ),
+                code: 1,
+            });
+    }
+    let asked_this_hour: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM requests r JOIN chains c ON c.id = r.chain WHERE c.project = ?1 AND r.created > ?2",
+                (project, now() - 3600),
+                |row| row.get(0),
+            )
+            .unwrap_or(0);
+    if asked_this_hour >= MAX_AN_HOUR {
+        return Err(Outcome {
+                text: format!(
+                    "not sent: this project already asked {MAX_AN_HOUR} times in the last hour\nnext: wait for your person; do not ask again"
+                ),
+                code: 1,
+            });
+    }
+    let last: Option<(i64, String)> = tx
+            .query_row(
+                "SELECT id, state FROM chains WHERE project = ?1 AND asker = ?2 AND agent = ?3 ORDER BY id DESC LIMIT 1",
+                (project, asker, agent),
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .unwrap_or(None);
+    let mut chain = None;
+    if let Some((chain_id, state)) = &last {
+        if state == "open" {
+            chain = Some(*chain_id);
+            let previous: Option<(i64, String, Option<String>)> = tx
+                    .query_row(
+                        "SELECT id, state, fingerprint FROM requests WHERE chain = ?1 ORDER BY id DESC LIMIT 1",
+                        [chain_id],
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    )
+                    .optional()
+                    .unwrap_or(None);
+            if let Some((previous_id, previous_state, previous_fingerprint)) = previous {
+                if previous_state == "running" {
+                    return Err(Outcome {
+                        text: format!(
+                            "r{previous_id} is still running\nnext: pelta wait r{previous_id}"
+                        ),
+                        code: 3,
+                    });
+                }
+                if previous_state == "fail"
+                    && fingerprint.is_some()
+                    && *fingerprint == previous_fingerprint
+                {
+                    return Err(Outcome {
+                            text: format!(
+                                "not sent: nothing changed since r{previous_id} failed\nnext: change the code, then ask again"
+                            ),
+                            code: 1,
+                        });
+                }
+            }
+        }
+    }
+    let chain = match chain {
+        Some(chain) => chain,
+        None => {
+            if tx
+                .execute(
+                    "INSERT INTO chains (project, asker, agent, state) VALUES (?1, ?2, ?3, 'open')",
+                    (project, asker, agent),
+                )
+                .is_err()
+            {
+                return Err(cannot(
+                    "the store refused the request",
+                    "run the same command again",
+                ));
+            }
+            tx.last_insert_rowid()
+        }
+    };
+    let round: i64 = tx
+        .query_row("SELECT rounds FROM chains WHERE id = ?1", [chain], |row| {
+            row.get(0)
+        })
+        .unwrap_or(0)
+        + 1;
+    let first: Option<String> = tx
+        .query_row(
+            "SELECT body FROM requests WHERE chain = ?1 ORDER BY id LIMIT 1",
+            [chain],
+            |row| row.get(0),
+        )
+        .optional()
+        .unwrap_or(None);
+    let body = match first {
+        Some(first) if *keeps_first_words => first,
+        _ => plain(body),
+    };
+    let inserted = tx.execute(
+            "INSERT INTO requests (chain, round, cwd, body, fingerprint, token, state, created) VALUES (?1, ?2, ?3, ?4, ?5, '', 'running', ?6)",
+            (chain, round, cwd.to_string_lossy().as_ref(), &body, fingerprint, now()),
+        );
+    let id = tx.last_insert_rowid();
+    if inserted.is_err() || tx.commit().is_err() {
+        return Err(cannot(
+            "the store refused the request",
+            "run the same command again",
+        ));
+    }
+    Ok(Opened {
+        id,
+        round,
+        chain,
+        body,
+    })
 }
 
 pub fn wait_for(db: &Connection, id: i64, seconds: u64) -> Outcome {
