@@ -433,13 +433,45 @@ fn an_agent_answering_a_request_cannot_start_another() {
     world.agent("pass");
     let ran = world.pelta_as(
         &["ask", "tester", "run the tests"],
-        &[("PELTA_SESSION", "run:r1")],
+        &[("PELTA_REQUEST", "r1")],
         "",
     );
     assert_eq!(ran.code, 2);
     assert!(ran
         .err
         .starts_with("error: an agent answering a request cannot ask another one"));
+}
+
+#[test]
+fn an_answering_run_is_never_taken_for_the_asker() {
+    let world = World::new();
+    world.agent("pass");
+    world.pelta(&["status"]);
+    let env_file = world.root.join("env");
+    let answering = [
+        ("PELTA_REQUEST", "r1"),
+        ("CLAUDE_ENV_FILE", env_file.to_str().unwrap()),
+    ];
+    world.pelta_as(
+        &["hook", "claude-code", "SessionStart"],
+        &answering,
+        &hook_input(&world, "session-9", ""),
+    );
+    world.pelta_as(
+        &["hook", "claude-code", "PreToolUse"],
+        &answering,
+        &hook_input(&world, "session-9", "pelta answer --pass 'ok'"),
+    );
+    assert!(!env_file.exists());
+    assert!(world.ask().out.starts_with("r1 pass"));
+    world.pelta(&["ask", "tester", "run the tests", "--wait", "0"]);
+    world.until_nothing_open();
+    let stop = world.pelta_as(
+        &["hook", "claude-code", "Stop"],
+        &[],
+        &hook_input(&world, "session-9", ""),
+    );
+    assert_eq!(stop.out, "");
 }
 
 #[test]

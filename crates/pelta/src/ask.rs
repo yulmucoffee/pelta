@@ -57,6 +57,12 @@ pub fn same_folder_name(folder: &str) -> String {
         .unwrap_or_else(|_| folder.to_string())
 }
 
+/// True inside a run that Pelta started to answer a request. Such a run is never an asker:
+/// if it could ask, one request could set off an endless line of others.
+pub fn is_answering() -> bool {
+    std::env::var_os("PELTA_REQUEST").is_some_and(|request| !request.is_empty())
+}
+
 pub fn parse_id(text: &str) -> Option<i64> {
     text.trim_start_matches('r').parse().ok()
 }
@@ -81,6 +87,12 @@ pub fn ask(db: &mut Connection, cwd: &Path, agent: &str, body: &str, wait: Optio
             "say what to check in a few lines; the other agent reads the repository itself",
         );
     }
+    if is_answering() {
+        return cannot(
+            "an agent answering a request cannot ask another one",
+            "pelta answer --blocked \"<what you would need>\"",
+        );
+    }
     if run::argv(db, agent).is_none() {
         return cannot(
             &format!("no agent named `{agent}`"),
@@ -89,12 +101,6 @@ pub fn ask(db: &mut Connection, cwd: &Path, agent: &str, body: &str, wait: Optio
     }
     let project = git::project(cwd);
     let asker = asker(db, cwd);
-    if asker.starts_with("run:") {
-        return cannot(
-            "an agent answering a request cannot ask another one",
-            "pelta answer --blocked \"<what you would need>\"",
-        );
-    }
     let fingerprint = git::fingerprint(cwd);
 
     let id = {

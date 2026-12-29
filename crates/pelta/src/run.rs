@@ -153,7 +153,7 @@ pub fn run(id: i64) {
         .stdin(Stdio::null())
         .env("PELTA_REQUEST", format!("r{id}"))
         .env("PELTA_TOKEN", &token)
-        .env("PELTA_SESSION", format!("run:r{id}"));
+        .env_remove("PELTA_SESSION");
     // The agent reports with `pelta answer`, so this binary has to be on its PATH.
     if let Some(dir) = std::env::current_exe()
         .ok()

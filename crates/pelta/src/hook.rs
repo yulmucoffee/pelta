@@ -1,7 +1,7 @@
 //! What runs on an agent's events. It must be fast and must never fail the agent's turn:
 //! on any problem it prints nothing and the agent carries on.
 
-use crate::ask::{report, same_folder_name};
+use crate::ask::{is_answering, report, same_folder_name};
 use crate::store::{self, now};
 use rusqlite::Connection;
 use serde_json::{json, Value};
@@ -30,7 +30,7 @@ pub fn hook(agent: &str, event: &str) {
     match event {
         "SessionStart" => {
             // Lets `pelta ask` know which session is asking. Claude Code reads this file before each command.
-            if let Some(path) = std::env::var_os("CLAUDE_ENV_FILE") {
+            if let Some(path) = std::env::var_os("CLAUDE_ENV_FILE").filter(|_| !is_answering()) {
                 if session
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
@@ -64,6 +64,10 @@ pub fn hook(agent: &str, event: &str) {
                     "permissionDecision": "ask",
                     "permissionDecisionReason": "This Pelta command changes what your agents may do on their own. It is your call."
                 }}));
+            }
+            // An answering run works in the asker's folder. Its mark would make the asker's next request look like a stranger's.
+            if is_answering() {
+                return;
             }
             if let Some(db) = store::open_existing() {
                 let _ = db.execute(
