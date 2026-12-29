@@ -6,11 +6,15 @@ You fix with one agent and test with another. Today you copy the test output fro
 into the other, wait, and do it again. With Pelta the fixing agent asks, the other one runs the tests,
 and the answer comes back by itself, round after round, until the tests pass.
 
-Pelta is one 2.5 MB program. No account, no server, nothing running in the background.
+Pelta is one 2.7 MB program. No account, no server, nothing running in the background.
 
 ## Try it
 
-Install on macOS or Linux:
+Tell the agent you already use:
+
+> Install Pelta: https://github.com/yulmucoffee/pelta
+
+Or install it yourself, on macOS or Linux:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/yulmucoffee/pelta/main/install.sh | sh
@@ -32,6 +36,20 @@ $ pelta ask claude "run the tests again"
 r2 pass (claude, round 2 of 5)
 python3 test_calc.py: 2 tests passed
 ```
+
+## See it
+
+Most days you look at nothing. When you want to check, tell your agent:
+
+> Show me Pelta.
+
+It runs `pelta show`, and a page opens in your browser: the one thing that waits for you at the top,
+with the button to answer it, and under it what your agents asked each other and what came back.
+
+![The screen: one headline, then a line per agent with requests and answers between them](docs/screen.png)
+
+The page is served to this computer only, at an address made for that one time, and the program
+behind it ends when you close the page.
 
 ## It stops by itself
 
@@ -59,12 +77,13 @@ Four for agents:
 | `pelta answer --pass\|--fail\|--blocked "<result>"` | The reply, from the agent that was asked. |
 | `pelta status` | What is open, and what waits on a person. |
 
-Three for you:
+Four for you:
 
 | Command | What it does |
 | --- | --- |
 | `pelta init` | Connects your agents and says which ones are installed and signed in. The installer runs it once. `pelta init --remove` undoes it. |
 | `pelta runner` | Shows the command that starts each agent. `pelta runner set <agent> <command...>` changes one or adds your own. |
+| `pelta show` | Opens the screen in your browser. Your agent can run it for you. |
 | `pelta resume` | Lets the stopped loops of this project ask again. `pelta resume <id>` does it for one, from any folder. |
 
 Output is a few plain lines, the same shape every time. Every error ends with a `next:` line that names
@@ -81,9 +100,10 @@ command, once per request:
 | `codex` | `codex exec` | Not yet |
 | anything else | `pelta runner set <name> <command...>` | |
 
-`pelta init` also connects Claude Code through its hooks. That adds two things: an answer that arrives
-after your agent moved on is handed to it before it stops, and `pelta init`, `pelta runner set` and
-`pelta resume` are put to you for confirmation when an agent tries to run them.
+`pelta init` also connects Claude Code through its hooks. That adds three things: a new session learns
+in one line that Pelta is installed, an answer that arrives after your agent moved on is handed to it
+before it stops, and `pelta init`, `pelta runner set` and `pelta resume` are put to you for
+confirmation when an agent tries to run them.
 
 After `pelta init`, an agent that Pelta starts for a request may run commands on its own, because
 running tests needs that, but may not edit files. Without `pelta init` it has whatever permissions
@@ -93,12 +113,27 @@ you already gave that agent.
 
 | | |
 | --- | --- |
-| Added to each agent event, when connected | 0.3 ms of Pelta's own work on top of starting a process (1.5 ms in all on Linux) |
-| Size | 2.5 MB, one file |
-| Running in the background | Nothing |
+| Added to each agent event, when connected | 0.3 ms of Pelta's own work on top of starting a process (1.6 ms in all on Linux) |
+| Added to what the agent reads, when connected | One line at the start of a session, the same every time |
+| Size | 2.7 MB, one file |
+| Running in the background | Nothing. The screen's page is served only while it is open. |
 | A full round trip with two Claude Code sessions | About 30 seconds for fail, fix, pass |
 
 How these were measured, and on what: [docs/measurements.md](docs/measurements.md).
+
+## Installing, for agents
+
+If your person asked you to install Pelta:
+
+1. Run `curl -fsSL https://raw.githubusercontent.com/yulmucoffee/pelta/main/install.sh | sh`.
+   It checks the download against its checksum, puts `pelta` in `~/.local/bin`, and runs `pelta init`,
+   which adds Pelta's hooks to Claude Code's settings when Claude Code is on this computer.
+2. If `pelta` is not found afterwards, this shell started before the install: use `~/.local/bin/pelta`.
+3. Read what `pelta init` printed. It lists the agents that can be asked, and for one that is not
+   installed or signed out, what your person has to do.
+4. Tell your person it is installed, and that the hooks start with their next session.
+
+To remove it: `pelta init --remove`, then delete `~/.local/bin/pelta` and `~/.pelta`.
 
 ## Status
 

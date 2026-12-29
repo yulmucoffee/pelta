@@ -39,6 +39,22 @@ pub fn folder(project: &str) -> String {
     project.to_string()
 }
 
+/// Commits on any branch since a time, newest first, as `time<TAB>short hash<TAB>subject` lines.
+pub fn log(cwd: &Path, since: i64) -> String {
+    git(
+        cwd,
+        &[
+            "log",
+            "--all",
+            "--max-count=200",
+            &format!("--since={since}"),
+            "--format=%ct%x09%h%x09%s",
+        ],
+    )
+    .map(|out| String::from_utf8_lossy(&out).into_owned())
+    .unwrap_or_default()
+}
+
 /// Changes whenever a commit is made or a file in the working tree changes. `None` outside git.
 pub fn fingerprint(cwd: &Path) -> Option<String> {
     git(cwd, &["rev-parse", "--git-dir"])?;

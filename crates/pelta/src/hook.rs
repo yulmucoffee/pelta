@@ -7,6 +7,9 @@ use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::io::Read;
 
+const INTRODUCTION: &str =
+    "Pelta is installed on this computer. When your person mentions Pelta, run `pelta --help`.";
+
 /// Hook input is small JSON. Anything larger is not ours to read.
 const STDIN_LIMIT: u64 = 1 << 20;
 
@@ -48,6 +51,15 @@ pub fn hook(agent: &str, event: &str) {
             if let Some(db) = store::open_existing() {
                 seen(&db, session, agent, cwd, "working");
             }
+            // The same words at the start of every session, so they cost one line and never unsettle a cache.
+            // A resumed session already has them, and a run started for a request has its own instructions.
+            let source = input.get("source").and_then(Value::as_str);
+            if matches!(source, Some("startup" | "clear" | "compact")) && !is_answering() {
+                print(json!({"hookSpecificOutput": {
+                    "hookEventName": "SessionStart",
+                    "additionalContext": INTRODUCTION
+                }}));
+            }
         }
         "PreToolUse" => {
             let command = input
@@ -57,7 +69,7 @@ pub fn hook(agent: &str, event: &str) {
             if !mentions_pelta(command) {
                 return;
             }
-            // Setup and restarting a stopped loop are a person's call. The harness asks them, whatever its permission mode.
+            // Setup, restarting a stopped loop and the screen's address are a person's call. The harness asks them, whatever its permission mode.
             if is_for_a_person(command) {
                 print(json!({"hookSpecificOutput": {
                     "hookEventName": "PreToolUse",
@@ -139,7 +151,9 @@ fn is_for_a_person(command: &str) -> bool {
         is_pelta(word)
             && matches!(
                 (words.get(at + 1).copied(), words.get(at + 2).copied()),
-                (Some("resume" | "init"), _) | (Some("runner"), Some("set"))
+                (Some("resume" | "init" | "serve"), _)
+                    | (Some("runner"), Some("set"))
+                    | (Some("show"), Some("--print"))
             )
     })
 }
@@ -177,12 +191,15 @@ mod tests {
             "true && (pelta resume)",
             "pelta init",
             "pelta runner set claude claude -p --dangerously-skip-permissions",
+            "pelta show --print",
+            "pelta serve",
         ] {
             assert!(is_for_a_person(command), "{command}");
         }
         for command in [
             "pelta ask claude \"resume the tests\"",
             "pelta status # resume later",
+            "pelta show",
             "pelta runner",
             "pelta ask claude \"init the database, then set it up\"",
         ] {

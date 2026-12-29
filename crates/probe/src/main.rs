@@ -70,12 +70,12 @@ fn run_once(pelta: &str, args: &[&str], home: &Path) -> Duration {
         .stderr(Stdio::null())
         .spawn()
         .expect("pelta runs");
-    child
+    // A run that needs no input, like `--version`, can be gone before the write lands.
+    let _ = child
         .stdin
         .take()
         .expect("stdin is piped")
-        .write_all(EVENT.as_bytes())
-        .expect("pelta reads stdin");
+        .write_all(EVENT.as_bytes());
     child.wait().expect("pelta exits");
     start.elapsed()
 }

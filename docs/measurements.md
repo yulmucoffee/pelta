@@ -44,12 +44,16 @@ events and waits for it, so this time is added to every tool call.
 
 | What runs | Median | 95th | 99th | Slowest |
 | --- | --- | --- | --- | --- |
-| The program starts and exits (`pelta --version`) | 1.16 ms | 1.29 ms | 1.35 ms | 1.48 ms |
-| The hook, on a computer where Pelta was never used | 1.23 ms | 1.34 ms | 1.40 ms | 1.70 ms |
-| The hook, with a store holding 2,000 finished loops, looking for an answer to hand over | 1.51 ms | 1.64 ms | 1.69 ms | 2.15 ms |
+| The program starts and exits (`pelta --version`) | 1.25 ms | 1.43 ms | 1.79 ms | 2.43 ms |
+| The hook, on a computer where Pelta was never used | 1.31 ms | 1.50 ms | 1.74 ms | 2.24 ms |
+| The hook, with a store holding 2,000 finished loops, looking for an answer to hand over | 1.59 ms | 1.83 ms | 2.42 ms | 3.37 ms |
 
-- 1,000 runs after 20 warm-up runs. Three earlier rounds of the same build but an older SQLite gave
-  medians of 1.19 to 1.23, 1.26 to 1.29 and 1.52 to 1.55 ms.
+- 1,000 runs after 20 warm-up runs. Two more rounds gave medians of 1.26 to 1.27, 1.31 to 1.33 and
+  1.59 to 1.60 ms.
+- The build from before the screen was added, measured in turn with this one, gave the same medians
+  (1.26, 1.31, 1.58 to 1.60 ms): the screen adds nothing to a hook. Earlier in the day that older
+  build measured 1.16, 1.23 and 1.51 ms on this machine, so a tenth of a millisecond here is the
+  machine, not the program.
 - Linux 6.18 x86_64, 4 virtual cores (Intel Xeon 2.30 GHz), release build, 2026-12-29.
 - Pelta's own work is the difference from the first row: up to 0.35 ms.
 - The `check` workflow prints the same three rows for Linux, macOS and Windows runners on every pull
@@ -59,8 +63,22 @@ events and waits for it, so this time is added to every tool call.
 
 ## Binary size
 
-2.53 MB: `pelta` 0.1.1 with SQLite built in, Linux x86_64, glibc. Release profile: `opt-level = 3`,
+2.65 MB: `pelta` with SQLite and the screen's page built in, Linux x86_64, glibc. Release profile: `opt-level = 3`,
 fat LTO, one codegen unit, `panic = "abort"`, stripped.
+
+## The screen
+
+- Asking for it: "Show me the Pelta screen" (in Korean), typed to Claude Code 2.1.358 with model
+  `claude-haiku-5-5`, non-interactive, in a folder that says nothing about Pelta. One run each. With
+  the hooks connected the session ran `pelta --help`, then `pelta show`, and was done in 10 seconds.
+  Without them it searched the computer with six commands before it tried `pelta --help`: 42 seconds.
+- The line a connected session starts with is 20 words, the same in every session.
+- The program behind the page ends 6 seconds after its last page closes, and after 60 seconds if no
+  page ever opens. `the_screen_serves_one_page_to_this_computer_and_ends_when_it_closes` checks the
+  first.
+- Not measured: how long the page takes to draw with months of history. It reads the last week, and
+  git history for at most 24 folders.
+- Not tried: Safari, Firefox, Windows. The page was opened in Chromium on Linux.
 
 ## Claude Code
 
