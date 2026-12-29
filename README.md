@@ -17,7 +17,7 @@ Tell the agent you already use:
 Or install it yourself, on macOS or Linux:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/yulmucoffee/pelta/main/install.sh | sh
+curl -fsSL https://github.com/yulmucoffee/pelta/releases/latest/download/install.sh | sh
 ```
 
 Then, in your project, tell your agent:
@@ -179,7 +179,7 @@ How these were measured, and on what: [docs/measurements.md](docs/measurements.m
 
 If your person asked you to install Pelta:
 
-1. Run `curl -fsSL https://raw.githubusercontent.com/yulmucoffee/pelta/main/install.sh | sh`.
+1. Run `curl -fsSL https://github.com/yulmucoffee/pelta/releases/latest/download/install.sh | sh`.
    It checks the download against its checksum, puts `pelta` in `~/.local/bin`, and runs `pelta init`,
    which adds Pelta's hooks to Claude Code's settings when Claude Code is on this computer.
    Where Pelta was already installed it only replaces the program and leaves the rest as it is.
