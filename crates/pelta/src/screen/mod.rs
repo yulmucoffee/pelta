@@ -69,15 +69,26 @@ pub fn start(db: &Connection) -> Result<String, String> {
     Ok(address)
 }
 
+/// Whoever holds the address can change settings on the page. It goes to the system's own opener,
+/// not to whatever a changed `PATH` or `BROWSER` would put in its place.
 pub fn open(address: &str) -> bool {
     let mut command = if cfg!(target_os = "macos") {
-        Command::new("open")
+        Command::new("/usr/bin/open")
     } else if cfg!(windows) {
         let mut command = Command::new("cmd");
         command.args(["/C", "start", ""]);
         command
     } else {
-        Command::new("xdg-open")
+        let Some(opener) = ["/usr/bin", "/bin", "/usr/local/bin"]
+            .iter()
+            .map(|folder| Path::new(folder).join("xdg-open"))
+            .find(|opener| opener.is_file())
+        else {
+            return false;
+        };
+        let mut command = Command::new(opener);
+        command.env_remove("BROWSER");
+        command
     };
     command
         .arg(address)

@@ -75,16 +75,12 @@ pub fn is_customised(db: &Connection, name: &str) -> bool {
             })
 }
 
-/// True when any agent's command is one a person chose.
-pub fn has_a_chosen_command(db: &Connection) -> bool {
-    let Ok(mut statement) = db.prepare("SELECT agent FROM runners") else {
-        return true;
-    };
-    let names: Vec<String> = match statement.query_map([], |row| row.get(0)) {
-        Ok(names) => names.flatten().collect(),
-        Err(_) => return true,
-    };
-    names.iter().any(|name| is_customised(db, name))
+/// True once any agent was given a command, by `pelta init` or by a person.
+pub fn has_commands(db: &Connection) -> bool {
+    db.query_row("SELECT EXISTS (SELECT 1 FROM runners)", [], |row| {
+        row.get(0)
+    })
+    .unwrap_or(true)
 }
 
 /// For an agent that answers inside a sandbox: what that keeps from a check, and how a person lifts it.
@@ -219,6 +215,9 @@ fn advice(agent: &str, note: &str, said: &str, known: Option<&SignIn>) -> String
         );
     }
     let lower = said.to_lowercase();
+    if lower.contains("unknown option") || lower.contains("unexpected argument") {
+        return format!("your person updates {agent} to its newest version, then you {again}");
+    }
     let about_sign_in = [
         "authenticat",
         "log in",
@@ -566,6 +565,14 @@ mod tests {
         assert_eq!(
             advice("tester", "", said, sign_in("my-agent").as_ref()),
             "show your person what tester said; when it is fixed, run the same `pelta ask` again"
+        );
+    }
+
+    #[test]
+    fn an_agent_too_old_for_its_command_is_to_be_updated() {
+        assert_eq!(
+            advice("claude", "", "error: unknown option '--tools'", None),
+            "your person updates claude to its newest version, then you run the same `pelta ask` again"
         );
     }
 

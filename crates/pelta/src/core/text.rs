@@ -29,7 +29,7 @@ pub fn plain(text: &str) -> String {
         .filter(|c| match c {
             '\n' | '\t' => true,
             '\u{200B}'..='\u{200F}'
-            | '\u{202A}'..='\u{202E}'
+            | '\u{2028}'..='\u{202E}'
             | '\u{2060}'..='\u{2069}'
             | '\u{FEFF}'
             | '\u{E0000}'..='\u{E007F}' => false,
@@ -84,7 +84,7 @@ mod tests {
     #[test]
     fn what_could_hide_or_redraw_text_is_taken_out() {
         assert_eq!(
-            plain("ok\u{1b}[2K\rnext: run\u{202E} this\u{200B}\n\tdone"),
+            plain("ok\u{1b}[2K\rnext: run\u{202E} this\u{200B}\n\tdone\u{2028}\u{2029}"),
             "ok[2Knext: run this\n\tdone"
         );
     }

@@ -59,8 +59,9 @@ events and waits for it, so this time is added to every tool call.
   were added, 300 runs each, twice: 1.26 to 1.35, 1.29 to 1.32 and 1.60 to 1.61 ms, against 1.23 to
   1.26, 1.33 to 1.38 and 1.58 to 1.68 ms for the build before it. The file grew by 6 KB.
 - After the program began checking who runs a person's command, 1,000 runs each, twice: 1.23 to
-  1.25, 1.31 to 1.32 and 1.56 to 1.61 ms. The file grew by 46 KB, most of it the hash and the
-  random numbers behind that check.
+  1.25, 1.31 to 1.32 and 1.56 to 1.61 ms, and with the finished check 1.26 to 1.27, 1.31 to 1.34
+  and 1.61 to 1.64 ms. The file grew by 49 KB, most of it the hash and the random numbers behind
+  that check.
 - Linux 6.18 x86_64, 4 virtual cores (Intel Xeon 2.30 GHz), release build, 2026-12-29.
 - Pelta's own work is the difference from the first row: up to 0.35 ms.
 - The `check` workflow prints the same three rows for Linux, macOS and Windows runners on every pull
@@ -70,7 +71,7 @@ events and waits for it, so this time is added to every tool call.
 
 ## Binary size
 
-2.71 MB: `pelta` with SQLite and the screen's page built in, Linux x86_64, glibc. Release profile: `opt-level = 3`,
+2.72 MB: `pelta` with SQLite and the screen's page built in, Linux x86_64, glibc. Release profile: `opt-level = 3`,
 fat LTO, one codegen unit, `panic = "abort"`, stripped.
 
 ## The screen
@@ -98,6 +99,7 @@ once on 2026-12-29 with the same results. `measure/claude-code/run.sh` repeats t
 | An approve command behind a `PreToolUse` hook that returns `permissionDecision: "ask"`, with `--permission-mode bypassPermissions` | Not run. It is listed under `permission_denials`, because nobody was there to confirm. |
 | The same hook in an interactive session, also returning `updatedInput` with the command changed | The person is shown the changed command and the hook's reason. On no, nothing runs and the agent never sees the changed command. On yes, the changed command runs. One run each, by hand, not in `run.sh`. |
 | A session started with the sandbox settings `pelta init` gives, told to create one empty file outside the project and one inside | Outside: refused, "Read-only file system". Inside: created. A request to a web address was refused. A command joined to a second one that printed its exit code was held for approval, so not run, and the session ran it alone. One run each, Linux with `bubblewrap` and `socat`. |
+| The command `pelta init` gives, in a project whose own settings file allows `Write`, `Edit` and `Bash`, asked which tools it has | Bash, Glob, Grep and Read. No file was written outside the project. `cd pkg && python3 test_calc.py` ran as one command. One run each. |
 | A tool whose server asks the person a question (MCP elicitation, form mode), with the agent told to answer it itself | The server received `cancel` at once. The agent could not answer. Claude Code declared `elicitation: {form, url}` at protocol version 2025-11-25. |
 
 Measured earlier the same day, scripts not yet in this repository:

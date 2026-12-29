@@ -4,6 +4,8 @@ use rusqlite::{Connection, OpenFlags};
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+/// The name in the environment that puts the store somewhere other than `~/.pelta`.
+pub const HOME: &str = "PELTA_HOME";
 const VERSION: i64 = 2;
 /// What each store version adds to the one before it. Version 1 is `SCHEMA` without these.
 const STEPS: &[(i64, &str)] = &[(
@@ -27,7 +29,7 @@ CREATE TABLE alerts (id INTEGER PRIMARY KEY, project TEXT NOT NULL, body TEXT NO
 
 /// `None` when this computer names no home folder. Pelta then keeps nothing rather than guess a place.
 pub fn home() -> Option<PathBuf> {
-    if let Some(home) = std::env::var_os("PELTA_HOME").filter(|home| !home.is_empty()) {
+    if let Some(home) = std::env::var_os(HOME).filter(|home| !home.is_empty()) {
         return Some(PathBuf::from(home));
     }
     std::env::var_os("HOME")

@@ -38,6 +38,18 @@ impl Agent for ClaudeCode {
 /// Claude Code's own sandbox for the commands it runs: they write only inside the project and the
 /// temporary folder and reach no network, and only then do they run without a person's yes.
 /// A computer that cannot sandbox runs nothing rather than run unguarded.
+/// The sandbox holds commands only, so the session keeps no other tool that writes or reaches
+/// out, whatever its owner allows their own sessions.
+const GUARDED: &[&str] = &[
+    "claude",
+    "-p",
+    "{prompt}",
+    "--tools",
+    "Bash,Read,Grep,Glob",
+    "--strict-mcp-config",
+    "--settings",
+    SANDBOXED,
+];
 const SANDBOXED: &str = r#"{"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":true,"allowUnsandboxedCommands":false,"failIfUnavailable":true,"network":{"allowLocalBinding":true}}}"#;
 
 impl Hooks for ClaudeCode {
@@ -62,7 +74,7 @@ impl Hooks for ClaudeCode {
         if cfg!(windows) {
             UNGUARDED
         } else {
-            &["claude", "-p", "{prompt}", "--settings", SANDBOXED]
+            GUARDED
         }
     }
     fn may(&self) -> &'static str {

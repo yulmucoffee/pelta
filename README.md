@@ -124,11 +124,12 @@ running tests needs that. Each is held to its own program's sandbox:
 
 | Agent | What its commands may do | Where |
 | --- | --- | --- |
-| Claude Code | Write inside the project and the temporary folder, nowhere else, and reach no network. If the sandbox cannot start, nothing runs. | macOS, and Linux with `bubblewrap` and `socat` installed |
+| Claude Code | Write inside the project and the temporary folder, nowhere else, and reach no network. The session has its shell and the tools that read files, no others, whatever you allow your own sessions. If the sandbox cannot start, nothing runs. | macOS, and Linux with `bubblewrap` and `socat` installed |
 | Claude Code | Anything you could: Claude Code has no sandbox there. `pelta init` says so. | Windows |
 | Codex | Write inside the project, nowhere else. | Everywhere |
 
-A sandbox narrows what a command can touch. It does not make an agent trustworthy. A check that
+A sandbox narrows what a command can touch. It does not make an agent trustworthy, and it does not
+keep a command from reading your other files. A check that
 needs the network, or writes outside the project, comes back as `blocked` with the command that was
 refused and a line from Pelta on how to lift the sandbox:
 
@@ -142,6 +143,10 @@ an agent has whatever permissions you already gave it.
 
 What Pelta keeps (requests, answers, and what answering agents printed, for two weeks) is in
 `~/.pelta`, readable by your account only.
+
+These rules stop accidents and the obvious next try. They are not a wall between you and your own
+agents: an agent you let run any command under your account can reach Pelta's files as it can reach
+any other file of yours.
 
 ## What it costs
 

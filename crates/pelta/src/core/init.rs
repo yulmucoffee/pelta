@@ -92,14 +92,14 @@ fn what_to_try(db: &Connection) -> String {
     lines.join("\n")
 }
 
-/// True while Pelta is not set up on this computer: no agent connected, no command a person chose.
-/// Then there is nothing for `pelta init` to change behind a person's back.
+/// True while Pelta was never set up on this computer: no agent connected and none ever given a
+/// command. Then there is nothing for `pelta init` to change behind a person's back.
 pub fn is_first(db: &Connection) -> bool {
     let connected = agent::all()
         .iter()
         .filter_map(|agent| agent.hooks())
         .any(|hooks| link(hooks) == "connected");
-    !connected && !run::has_a_chosen_command(db)
+    !connected && !run::has_commands(db)
 }
 
 /// Whether this agent is on this computer, and whether Pelta's hooks are in its file.

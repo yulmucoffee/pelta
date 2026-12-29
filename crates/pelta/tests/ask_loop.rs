@@ -12,7 +12,7 @@ const NO_TERMINAL: [(&str, &str); 1] = [("PELTA_TEST_AT_A_TERMINAL", "")];
 const CLAUDE_WHEN_CONNECTED: &str = if cfg!(windows) {
     "claude -p {prompt} --allowedTools Bash"
 } else {
-    r#"claude -p {prompt} --settings {"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":true,"allowUnsandboxedCommands":false,"failIfUnavailable":true,"network":{"allowLocalBinding":true}}}"#
+    r#"claude -p {prompt} --tools Bash,Read,Grep,Glob --strict-mcp-config --settings {"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":true,"allowUnsandboxedCommands":false,"failIfUnavailable":true,"network":{"allowLocalBinding":true}}}"#
 };
 
 struct Ran {
@@ -580,7 +580,24 @@ fn a_persons_command_inside_other_commands_is_refused_not_put_to_them() {
             .out,
         refused("`pelta hook` is what your own program runs. It is not a command.")
     );
-    for harmless in ["pelta status", "cargo test", "echo resume", "pelta runner"] {
+    for command in [
+        "PELTA_HOME=/tmp/other pelta ask claude 'run the tests'",
+        "export PELTA_HOME=/tmp/other; pelta status",
+        "env PELTA_HOME=/tmp/other pelta init",
+    ] {
+        assert_eq!(
+            world.before("claude-code", command).out,
+            refused("Where Pelta keeps its records is your person's call. Run this without `PELTA_HOME`, or ask them to run it in a terminal."),
+            "{command}"
+        );
+    }
+    for harmless in [
+        "pelta status",
+        "cargo test",
+        "echo resume",
+        "pelta runner",
+        "echo $PELTA_HOME",
+    ] {
         assert_eq!(world.before("claude-code", harmless).out, "", "{harmless}");
     }
 }
@@ -629,6 +646,11 @@ fn the_first_setup_needs_no_person_and_every_later_one_does() {
     assert!(again
         .err
         .starts_with("error: `pelta init` is your person's call"));
+
+    let their_person = [("CLAUDE_CONFIG_DIR", claude.to_str().unwrap())];
+    let removed = world.pelta_as(&["init", "--remove"], &their_person, "");
+    assert_eq!(removed.code, 0, "{}", removed.err);
+    assert_eq!(world.pelta_as(&["init"], &from_an_agent, "").code, 2);
 }
 
 #[test]

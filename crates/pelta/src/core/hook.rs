@@ -17,6 +17,7 @@ const NOT_FROM_HERE: &str =
     "This Pelta command is your person's call, and a run that answers a request cannot make it.";
 const IN_A_TERMINAL: &str =
     "This Pelta command is your person's call. Ask them to run it in a terminal.";
+const ELSEWHERE: &str = "Where Pelta keeps its records is your person's call. Run this without `PELTA_HOME`, or ask them to run it in a terminal.";
 const NOT_A_COMMAND: &str = "`pelta hook` is what your own program runs. It is not a command.";
 
 /// Hook input is small JSON. Anything larger is not ours to read.
@@ -65,6 +66,11 @@ pub fn hook(id: &str, event: &str) {
             // The program checks that itself. Here the person is asked, where the agent can ask.
             if runs_a_hook(command) {
                 say(Reply::Refuse(NOT_A_COMMAND));
+                return;
+            }
+            // Records kept somewhere else know nothing of a loop that was stopped here.
+            if command.contains(store::HOME) {
+                say(Reply::Refuse(ELSEWHERE));
                 return;
             }
             let direct = person::plain(command).filter(|argv| is_pelta(&argv[0]));
