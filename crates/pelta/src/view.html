@@ -13,22 +13,22 @@ button:hover{background:var(--fill)}
 :focus-visible{outline:2px solid var(--ink);outline-offset:-2px}
 code{font:13px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .cut{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.wrap{max-width:1760px;margin:0 auto;padding:48px 32px 64px 48px}
-header{display:flex;align-items:flex-start;gap:16px;min-height:112px}
+.wrap{max-width:1760px;margin:0 auto;padding:48px 48px 64px}
+header{display:flex;align-items:flex-start;gap:16px;margin-bottom:40px}
 header>div{flex:1;min-width:0;display:grid;gap:8px;justify-items:start}
 h1{margin:0;font-size:28px;line-height:40px;font-weight:600;letter-spacing:-.02em;text-wrap:pretty}
 h1 span{color:var(--dim);font-weight:500;margin-right:10px}
 .sub{margin:0;font-size:15px;line-height:24px;color:var(--dim);max-width:100%}
 .act{height:36px;padding:0 12px;box-shadow:inset 0 0 0 1px var(--line);font-weight:600}
-.tabs{display:flex;gap:4px;justify-content:flex-end}
+.tabs{display:flex;gap:4px;justify-content:flex-end;margin-right:-8px}
 .tabs .tabs{margin-right:12px}
 .tabs button{height:32px;padding:0 8px;color:var(--dim);white-space:nowrap}
 .tabs [aria-pressed=true]{color:var(--ink);font-weight:600}
 .axis{position:relative;height:32px;margin-left:var(--left);color:var(--dim);font-size:13px;font-variant-numeric:tabular-nums}
 .axis span{position:absolute;top:6px;white-space:nowrap;transform:translateX(-50%)}
-.axis .now{color:var(--ink);font-weight:600}
-.axis .now::after{content:"";position:absolute;left:50%;top:32px;height:var(--tall,0);border-left:1px solid var(--line)}
+.axis .now{right:0;transform:none;color:var(--ink);font-weight:600}
 section{margin-top:40px}
+section:first-child{margin-top:24px}
 section>button{display:block;height:var(--row);padding:0 8px;margin-left:-8px;font-weight:600}
 .rows{position:relative}
 .r{display:flex;align-items:center;gap:8px;height:var(--row);width:calc(var(--left) - 24px)}
@@ -36,22 +36,22 @@ section>button{display:block;height:var(--row);padding:0 8px;margin-left:-8px;fo
 .r .a{flex:none;width:104px;color:var(--dim)}
 .r .d{flex:1;min-width:0}
 svg.l{position:absolute;left:var(--left);top:0;width:calc(100% - var(--left));height:100%;overflow:visible;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.log{margin-top:16px;margin-left:var(--left);display:grid}
+.log{margin-top:48px;margin-left:var(--left);display:grid}
+.log h2,.set h2{margin:0 0 8px;font-size:14px;line-height:20px;font-weight:600}
 .e{display:grid;grid-template-columns:72px 232px minmax(0,1fr);column-gap:16px;padding:10px 0;align-items:start}
 .e .t{color:var(--dim);font-size:13px;font-variant-numeric:tabular-nums}
 .e .w{color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .e .x{white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 .e .x.all{display:block}
 .pass{color:var(--green)}.fail{color:var(--red)}.blocked,.unavailable{color:var(--amber)}
-.set{margin-top:64px;margin-left:var(--left);max-width:640px;display:grid;gap:4px}
-.set h2{margin:0 0 8px;font-size:14px;line-height:20px;font-weight:600}
+.set{max-width:640px;display:grid;gap:4px}
 .s{display:grid;grid-template-columns:120px minmax(0,1fr) auto;column-gap:16px;align-items:center;min-height:40px}
 .s .k{color:var(--dim)}
 .s button{height:32px;padding:0 12px;box-shadow:inset 0 0 0 1px var(--line)}
 .gone{position:fixed;inset:auto 0 0 0;padding:12px 48px;background:var(--ground);color:var(--dim)}
 [hidden]{display:none!important}
 @media (max-width:900px){:root{--left:11rem}.r .d{display:none}.e{grid-template-columns:64px minmax(0,1fr)}.e .w{grid-column:2}.e .x{grid-column:2}}
-@media (max-width:560px){.wrap{padding:24px 16px 48px}:root{--left:7.5rem}.r .a{width:auto}header{flex-direction:column;min-height:0}.tabs{margin-left:-8px}.log,.set{margin-left:0}}
+@media (max-width:560px){.wrap{padding:24px 16px 48px}:root{--left:7.5rem}.r .a{width:auto}header{flex-direction:column}nav.tabs{margin:0 0 0 -8px}.log{margin-left:0}}
 </style>
 </head>
 <body>
@@ -72,7 +72,7 @@ const T = KO ? {
   sentence: '실패하는 테스트를 고쳐줘. 테스트는 직접 돌리지 말고 `pelta ask claude`로 다른 에이전트에게 시키고, 통과할 때까지 계속해.',
   blocked: (a) => `${a}가 확인하지 못했어요`, unavailable: (a) => `${a}가 시작하지 못했어요`, rounds: (a) => `${a}와 다섯 번 해도 통과하지 못했어요`,
   resume: '다시 묻게 하기', copy: '복사', copied: '복사됨', ranges: ['10분', '1시간', '오늘', '1주'], now: '지금', agent: '에이전트', commits: '커밋',
-  state: { pass: '통과', fail: '실패', blocked: '막힘', unavailable: '시작 못 함', running: '확인하는 중' },
+  state: { pass: '통과', fail: '실패', blocked: '확인 못 함', unavailable: '시작 못 함', running: '확인하는 중' }, log: '로그',
   waiting: '답을 기다리는 중', turn: '고칠 차례', stopped: '멈춤', working: '작업 중', idle: '쉬는 중',
   agents: '에이전트', ready: '준비됨', 'not installed': '설치 안 됨', hooks: 'Claude Code 연결', on: '연결됨', off: '연결 안 됨', connect: '연결', disconnect: '끊기',
   gone: '화면이 끝났어요. 터미널에서 pelta show를 다시 실행하세요.', settings: '설정',
@@ -81,7 +81,7 @@ const T = KO ? {
   sentence: "Fix the failing tests. Don't run them yourself: have another agent run them with `pelta ask claude`, and keep going until they pass.",
   blocked: (a) => `${a} could not do the check`, unavailable: (a) => `${a} could not start`, rounds: (a) => `Five rounds with ${a} without a pass`,
   resume: 'Let it ask again', copy: 'Copy', copied: 'Copied', ranges: ['10 min', '1 hour', 'Today', '1 week'], now: 'Now', agent: 'Agent', commits: 'Commits',
-  state: { pass: 'Pass', fail: 'Fail', blocked: 'Blocked', unavailable: 'Did not start', running: 'Checking' },
+  state: { pass: 'Pass', fail: 'Fail', blocked: 'Could not check', unavailable: 'Could not start', running: 'Checking' }, log: 'Log',
   waiting: 'Waiting for the answer', turn: 'Its turn to fix', stopped: 'Stopped', working: 'Working', idle: 'Idle',
   agents: 'Agents', ready: 'Ready', 'not installed': 'Not installed', hooks: 'Claude Code hooks', on: 'Connected', off: 'Not connected', connect: 'Connect', disconnect: 'Disconnect',
   gone: 'This screen has ended. Run pelta show again in your terminal.', settings: 'Settings',
@@ -152,8 +152,9 @@ function render() {
   if (!D) return;
   const now = Date.now() / 1000;
   if (range === null) {
-    const quiet = now - latest(D);
-    range = Math.max(0, SPANS.findIndex((span) => quiet < span * 0.8));
+    const back = now - (D.last_shown || latest(D));
+    const fits = SPANS.findIndex((span) => back < span * 0.8);
+    range = fits < 0 ? SPANS.length - 1 : fits;
   }
   const span = SPANS[range], from = now - span;
 
@@ -163,6 +164,7 @@ function render() {
   $('act').hidden = !top.act;
   if (top.act) { $('act').textContent = top.act[0]; $('act').onclick = () => top.act[1]($('act')); }
   $('ranges').replaceChildren(...T.ranges.map((name, i) => h('button', { 'aria-pressed': String(i === range), onclick: () => { range = i; render(); } }, name)));
+  $('ranges').hidden = settings;
   $('gear').textContent = T.settings; $('gear').setAttribute('aria-pressed', String(settings));
   $('gear').onclick = () => { settings = !settings; render(); };
 
@@ -171,14 +173,14 @@ function render() {
   const step = [60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400].find((size) => width / (span / size) >= 88) || 86400;
   const ticks = [];
   const offset = new Date().getTimezoneOffset() * 60;
-  for (let t = Math.ceil((from - offset) / step) * step + offset; t < now - span / 12; t += step) ticks.push(h('span', { style: `left:${x(t)}px` }, clock(t, span)));
-  ticks.push(h('span', { class: 'now', style: `left:${width}px` }, `${T.now} ${clock(now, 0)}`));
+  for (let t = Math.ceil((from - offset) / step) * step + offset; x(t) < width - 120; t += step) ticks.push(h('span', { style: `left:${x(t)}px` }, clock(t, span)));
+  ticks.push(h('span', { class: 'now' }, `${T.now} ${clock(now, 0)}`));
   $('axis').replaceChildren(...ticks);
-  $('axis').hidden = !D.projects.length;
+  $('axis').hidden = settings || !D.projects.length;
 
   const shown = D.projects.map((p) => project(p, from, now, span, x, width)).filter(Boolean);
   $('projects').replaceChildren(...shown);
-  $('axis').style.setProperty('--tall', `${$('projects').offsetHeight}px`);
+  $('projects').hidden = settings;
   $('set').hidden = !settings;
   if (settings) $('set').replaceChildren(...panel());
 }
@@ -217,7 +219,7 @@ function project(p, from, now, span, x, width) {
       }
       doing.set(r.to, r.answered ? [T.state[r.state], r.state, line1(r.answer)] : [r.body]);
       if (r.chain_state === 'stopped') halted.add(r.from);
-      doing.set(r.from, [r.chain_state === 'stopped' ? T.stopped : !r.answered ? T.waiting : r.state === 'pass' ? T.state.pass : T.turn]);
+      doing.set(r.from, [r.chain_state === 'stopped' ? T.stopped : !r.answered ? T.waiting : r.state === 'pass' ? '' : T.turn]);
     });
   }
   const busy = new Map();
@@ -240,9 +242,10 @@ function project(p, from, now, span, x, width) {
   if (commits.length) {
     const cy = at.size * 32 + 16;
     for (const c of commits) { const tick = s('circle', { cx: x(c.at), cy, r: 3, fill: 'var(--rest)' }); tick.append(s('title', {})); tick.firstChild.textContent = c.subject; svg.append(tick); }
-    rows.push(h('div', { class: 'r' }, h('i', { class: 'dot', style: 'background:var(--rest)' }), h('span', { class: 'a cut' }, T.commits), h('span', { class: 'd cut' }, commits[0].subject)));
+    rows.push(h('div', { class: 'r' }, h('i', { class: 'dot' }), h('span', { class: 'a cut' }, T.commits), h('span', { class: 'd cut' }, commits[0].subject)));
   }
 
+  path(`M${width} 0V${rows.length * 32}`, 'var(--line)', { 'stroke-width': 1 });
   const isOpen = open.has(p.folder) || D.projects.length === 1;
   const toggle = () => { open.has(p.folder) ? open.delete(p.folder) : open.add(p.folder); render(); };
   return h('section', {}, h('button', { 'aria-expanded': String(isOpen), onclick: toggle }, p.name),
@@ -251,6 +254,7 @@ function project(p, from, now, span, x, width) {
 
 function mark(state, cx, cy) {
   const g = s('g', { transform: `translate(${cx} ${cy})`, stroke: TONE[state], 'stroke-width': 1.5 });
+  g.append(s('circle', { r: 10, fill: 'var(--paper)', stroke: 'none' }));
   g.append(state === 'blocked' || state === 'unavailable' ? s('path', { d: 'M0 -7L7.5 6H-7.5Z', fill: 'var(--paper)' }) : s('circle', { r: 7, fill: 'var(--paper)' }));
   g.append(s('path', { d: state === 'pass' ? 'M-3 0l2 2 4-4' : 'M0 -3V1M0 3.5v.01' }));
   return g;
@@ -265,7 +269,7 @@ function log(p, requests, commits, span) {
   }
   for (const c of commits) entries.push([c.at, c.hash, T.commits, null, c.subject]);
   entries.sort((a, b) => b[0] - a[0]);
-  return h('div', { class: 'log' }, ...entries.map(([t, id, who, state, text]) => {
+  return h('div', { class: 'log' }, h('h2', {}, T.log), ...entries.map(([t, id, who, state, text]) => {
     const key = `${p.folder} ${id}`;
     const body = h('span', { class: whole.has(key) ? 'x all' : 'x', onclick: () => { whole.has(key) ? whole.delete(key) : whole.add(key); body.classList.toggle('all'); } },
       state ? h('b', { class: state }, `${T.state[state]} `) : '', text || '');
@@ -277,7 +281,7 @@ function panel() {
   const rows = [h('h2', {}, T.agents)];
   for (const a of D.agents || []) {
     const status = !a.trouble ? T.ready : T[a.trouble] || a.trouble;
-    rows.push(h('div', { class: 's' }, h('span', { class: 'k' }, a.name), h('span', { class: 'cut' }, status, ' ', h('code', { class: 'k' }, a.command))));
+    rows.push(h('div', { class: 's' }, h('span', { class: 'k' }, known(a.name)[0]), h('span', { class: 'cut' }, status, a.command && ' ', a.command && h('code', { class: 'k' }, a.command))));
   }
   const state = D.claude_code;
   if (state !== 'not installed') {

@@ -78,6 +78,16 @@ fn what_to_try(db: &Connection) -> String {
     lines.join("\n")
 }
 
+/// True for the command Pelta itself gives an agent, with or without `pelta init`.
+pub fn is_standard(agent: &str, command: &str) -> bool {
+    let when_asked = (agent == "claude").then(|| CLAUDE_WHEN_ASKED.join(" "));
+    let built_in = run::built_in(agent).map(|argv| argv.join(" "));
+    [when_asked, built_in]
+        .iter()
+        .flatten()
+        .any(|standard| standard == command)
+}
+
 /// Whether Claude Code is on this computer, and whether Pelta's hooks are in its settings.
 pub fn claude_code() -> &'static str {
     let Some(dir) = claude_config_dir().filter(|dir| dir.is_dir()) else {

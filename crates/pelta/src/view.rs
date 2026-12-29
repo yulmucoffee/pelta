@@ -77,6 +77,8 @@ pub fn open(address: &str) -> bool {
 struct Server {
     host: String,
     secret: String,
+    /// When a page was last opened before this run, so the page can start from there.
+    last_shown: Option<i64>,
     pages: AtomicUsize,
     /// What the page shows, and a count that goes up each time it changes.
     shown: Mutex<(u64, Arc<String>)>,
@@ -94,6 +96,9 @@ pub fn serve() {
     let server = Arc::new(Server {
         host: format!("127.0.0.1:{port}"),
         secret: secret(),
+        last_shown: std::fs::read_to_string(shown_at())
+            .ok()
+            .and_then(|at| at.trim().parse().ok()),
         pages: AtomicUsize::new(0),
         shown: Mutex::new((0, Arc::new(String::from("{}")))),
         changed: Condvar::new(),
@@ -109,6 +114,10 @@ pub fn serve() {
             let _ = answer(&server, stream);
         });
     }
+}
+
+fn shown_at() -> std::path::PathBuf {
+    store::home().join("shown")
 }
 
 /// The standard library has no random numbers of its own, but it seeds its hash maps from the
@@ -163,7 +172,7 @@ fn watch(server: &Server) {
                 .as_ref()
                 .map(|(_, agents)| agents.clone())
                 .unwrap_or_default();
-            let text = data(&db, agents).to_string();
+            let text = data(&db, agents, server.last_shown).to_string();
             if let Ok(mut shown) = server.shown.lock() {
                 if *shown.1 != text {
                     *shown = (shown.0 + 1, Arc::new(text));
@@ -274,6 +283,7 @@ fn events(server: &Server, mut stream: &TcpStream) -> std::io::Result<()> {
         }
     }
     server.pages.fetch_add(1, Ordering::SeqCst);
+    let _ = std::fs::write(shown_at(), now().to_string());
     let _open = Open(&server.pages);
 
     stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n")?;
@@ -325,9 +335,10 @@ fn act(action: &str, body: &str) -> Result<String, String> {
 fn agents_now(db: &Connection) -> Value {
     let agents: Vec<Value> = run::agents(db, true)
         .iter()
-        .map(
-            |agent| json!({"name": agent.name, "command": agent.command, "trouble": agent.trouble}),
-        )
+        .map(|agent| {
+            let changed = !init::is_standard(&agent.name, &agent.command);
+            json!({"name": agent.name, "command": changed.then_some(&agent.command), "trouble": agent.trouble})
+        })
         .collect();
     json!(agents)
 }
@@ -360,7 +371,7 @@ impl Project {
     }
 }
 
-fn data(db: &Connection, agents: Value) -> Value {
+fn data(db: &Connection, agents: Value, last_shown: Option<i64>) -> Value {
     let since = now() - WEEK;
     let mut projects: BTreeMap<String, Project> = BTreeMap::new();
     let harness = harnesses(db);
@@ -441,7 +452,7 @@ fn data(db: &Connection, agents: Value) -> Value {
         .collect();
     json!({
         "version": env!("CARGO_PKG_VERSION"), "projects": projects, "agents": agents,
-        "claude_code": init::claude_code(),
+        "claude_code": init::claude_code(), "last_shown": last_shown,
     })
 }
 
