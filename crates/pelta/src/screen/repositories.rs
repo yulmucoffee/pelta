@@ -228,7 +228,10 @@ mod tests {
         let two = root.join("team/two/.git").canonicalize().unwrap();
         std::fs::write(
             root.join("wip/.git"),
-            format!("gitdir: {}/worktrees/wip\n", two.display()),
+            format!(
+                "gitdir: {}\n",
+                root.join("team/two/.git/worktrees/wip").display()
+            ),
         )
         .unwrap();
         let found = search(&root);
