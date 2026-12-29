@@ -6,15 +6,19 @@ use std::process::{Command, Stdio};
 
 fn git(cwd: &Path, args: &[&str]) -> Option<Vec<u8>> {
     // A repository's settings can name a program for git to start. Reading one never needs that,
-    // nor anything git would have to fetch first.
+    // nor anything git would have to fetch first, nor a write to the index, which runs a hook.
     let output = Command::new("git")
         .args([
             "-c",
             "core.fsmonitor=false",
             "-c",
             "log.showSignature=false",
+            "-c",
+            "core.hooksPath=/dev/null",
         ])
         .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_ALLOW_PROTOCOL", "none")
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .args(args)
         .current_dir(cwd)
         .stdin(Stdio::null())
@@ -67,6 +71,9 @@ pub fn refs(cwd: &Path) -> Option<String> {
     )
 }
 
+/// Enough for a busy year, and a bound on what a huge repository can cost.
+const MOST: &str = "--max-count=20000";
+
 /// The commits of every branch since a time, one a line: `id<TAB>parents<TAB>tree<TAB>written
 /// <TAB>committed<TAB>name<TAB>email<TAB>who it was written with<TAB>subject`.
 pub fn commits(cwd: &Path, since: i64) -> Option<String> {
@@ -76,7 +83,7 @@ pub fn commits(cwd: &Path, since: i64) -> Option<String> {
             "log",
             "--branches",
             "--remotes",
-            "--max-count=20000",
+            MOST,
             &format!("--since={since}"),
             "--format=%H%x09%P%x09%T%x09%at%x09%ct%x09%an%x09%ae%x09%(trailers:key=Co-Authored-By,valueonly,separator=%x2C)%x09%s",
         ],
@@ -92,6 +99,7 @@ pub fn merges(cwd: &Path, since: i64) -> Option<String> {
             "--branches",
             "--remotes",
             "--merges",
+            MOST,
             &format!("--since={since}"),
             "--format=%x01%H%n%b",
         ],
@@ -106,6 +114,7 @@ pub fn changes(cwd: &Path, since: i64) -> Option<String> {
             "log",
             "--branches",
             "--remotes",
+            MOST,
             &format!("--since={since}"),
             "--raw",
             "--no-abbrev",
@@ -157,4 +166,45 @@ pub fn fingerprint(cwd: &Path) -> Option<String> {
         }
     }
     Some(hash.hex())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn looking_at_a_repository_runs_none_of_its_hooks() {
+        let root = std::env::temp_dir().join(format!("hooks-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let run = |args: &[&str]| {
+            let done = Command::new("git")
+                .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
+                .args(args)
+                .current_dir(&root)
+                .output()
+                .unwrap();
+            assert!(done.status.success(), "{done:?}");
+        };
+        run(&["init", "-q"]);
+        fs::write(root.join("a.txt"), "one").unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-qm", "First"]);
+
+        let hook = root.join(".git/hooks/post-index-change");
+        fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        fs::write(&hook, "#!/bin/sh\ntouch ran\n").unwrap();
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        let before = fingerprint(&root).unwrap();
+        fs::File::open(root.join("a.txt"))
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH)
+            .unwrap();
+
+        assert_eq!(fingerprint(&root).unwrap(), before);
+        let ran = root.join("ran").exists();
+        fs::remove_dir_all(&root).unwrap();
+        assert!(!ran);
+    }
 }
