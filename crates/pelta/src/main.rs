@@ -1,15 +1,11 @@
 //! `pelta`: lets one coding agent ask another and get the answer back, without a person carrying it.
 
-mod ask;
-mod git;
-mod hook;
-mod init;
-mod run;
-mod store;
-mod text;
-mod view;
+mod agents;
+mod core;
+mod screen;
 
-use ask::Outcome;
+use crate::core::ask::{self, Outcome};
+use crate::core::{hook, init, run, store};
 use std::process::ExitCode;
 
 const HELP: &str = "\
@@ -68,7 +64,7 @@ fn main() -> ExitCode {
         ["show"] => command_show(false),
         ["show", "--print"] => command_show(true),
         ["serve"] => {
-            view::serve();
+            screen::serve();
             return ExitCode::SUCCESS;
         }
         #[cfg(feature = "dev-fake")]
@@ -192,6 +188,7 @@ fn command_answer(args: &[&str]) -> Outcome {
 }
 
 fn command_init(args: &[&str]) -> Outcome {
+    let mut only = None;
     let mut file = None;
     let mut remove = false;
     let mut iter = args.iter();
@@ -199,10 +196,17 @@ fn command_init(args: &[&str]) -> Outcome {
         match *arg {
             "--remove" => remove = true,
             "--file" => file = iter.next().copied(),
+            agent if only.is_none() && !agent.starts_with('-') => only = Some(agent),
             other => return cannot(&format!("init does not take `{other}`"), "pelta init"),
         }
     }
-    with_store(|db, _| match init::init(db, file, remove) {
+    if file.is_some() && only.is_none() {
+        return cannot(
+            "--file needs the agent whose file it is",
+            "pelta init <agent> --file <its settings file>",
+        );
+    }
+    with_store(|db, _| match init::init(db, only, file, remove) {
         Ok(text) => done(text),
         Err(error) if error.contains("\nnext: ") => Outcome {
             text: format!("error: {error}"),
@@ -219,9 +223,11 @@ fn command_show(print: bool) -> Outcome {
             "check that folder can be written, or set PELTA_HOME to one that can",
         );
     }
-    match view::start() {
+    match screen::start() {
         Ok(address) if print => done(address),
-        Ok(address) if view::open(&address) => done("opened the screen in the browser".to_string()),
+        Ok(address) if screen::open(&address) => {
+            done("opened the screen in the browser".to_string())
+        }
         Ok(_) => cannot(
             "could not open a browser on this computer",
             "pelta show --print   (your person runs it and opens the address it prints)",

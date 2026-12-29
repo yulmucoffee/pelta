@@ -1,6 +1,6 @@
 //! What Pelta needs from git: which project a folder belongs to, and whether anything changed.
 
-use crate::text::Fnv;
+use super::text::Fnv;
 use std::path::Path;
 use std::process::{Command, Stdio};
 

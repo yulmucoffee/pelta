@@ -1,44 +1,17 @@
 //! Running another agent for one request, without a person: the agent's own official command,
 //! started once, with the permissions its owner gave it.
 
-use crate::ask::{settle, MAX_ROUNDS};
-use crate::store;
-use crate::text::clip;
+use super::agent::{self, SignIn};
+use super::ask::{settle, MAX_ROUNDS};
+use super::store;
+use super::text::clip;
 use rusqlite::{Connection, OptionalExtension};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// Agents Pelta knows how to start. `{prompt}` is replaced by the request.
-const BUILT_IN: &[(&str, &[&str])] = &[
-    ("claude", &["claude", "-p", "{prompt}"]),
-    ("codex", &["codex", "exec", "{prompt}"]),
-];
 /// A run that has not finished by then is stopped, so nothing is left running forever.
 const MAX_RUN: Duration = Duration::from_secs(30 * 60);
 
-/// How to ask an agent's own program whether its owner is signed in.
-struct SignIn {
-    program: &'static str,
-    check: &'static [&'static str],
-    /// What the check prints when nobody is signed in, compared without spaces or case.
-    signed_out: &'static str,
-    fix: &'static str,
-}
-
-const SIGN_INS: &[SignIn] = &[
-    SignIn {
-        program: "claude",
-        check: &["auth", "status"],
-        signed_out: "\"loggedin\":false",
-        fix: "claude auth login",
-    },
-    SignIn {
-        program: "codex",
-        check: &["login", "status"],
-        signed_out: "notloggedin",
-        fix: "codex login",
-    },
-];
 const SIGN_IN_CHECK: Duration = Duration::from_secs(5);
 
 pub fn argv(db: &Connection, agent: &str) -> Option<Vec<String>> {
@@ -57,11 +30,14 @@ pub fn argv(db: &Connection, agent: &str) -> Option<Vec<String>> {
 }
 
 /// The command for an agent Pelta knows, before anyone changed it.
-pub fn built_in(agent: &str) -> Option<Vec<String>> {
-    BUILT_IN
-        .iter()
-        .find(|(name, _)| *name == agent)
-        .map(|(_, argv)| argv.iter().map(|part| part.to_string()).collect())
+pub fn built_in(name: &str) -> Option<Vec<String>> {
+    agent::named(name).map(|agent| {
+        agent
+            .command()
+            .iter()
+            .map(|part| part.to_string())
+            .collect()
+    })
 }
 
 pub fn is_customised(db: &Connection, agent: &str) -> bool {
@@ -80,10 +56,8 @@ fn program_name(program: &str) -> &str {
     name.strip_suffix(".exe").unwrap_or(name)
 }
 
-fn sign_in(program: &str) -> Option<&'static SignIn> {
-    SIGN_INS
-        .iter()
-        .find(|known| known.program == program_name(program))
+fn sign_in(program: &str) -> Option<SignIn> {
+    agent::named(program_name(program)).and_then(|agent| agent.sign_in())
 }
 
 /// True if the program can be started: a path that exists, or a name found on PATH.
@@ -107,7 +81,7 @@ pub fn is_installed(program: &str) -> bool {
 }
 
 /// Asks the agent's own program. `None` when it does not say, so Pelta never guesses.
-fn is_signed_out(program: &str) -> Option<&'static SignIn> {
+fn is_signed_out(program: &str) -> Option<SignIn> {
     let known = sign_in(program)?;
     let mut child = Command::new(program)
         .args(known.check)
@@ -156,7 +130,7 @@ fn trouble(db: &Connection, agent: &str, ask_the_program: bool) -> Option<String
 /// What to do after an agent was unavailable, from what it said on its way out.
 pub fn way_back(db: &Connection, agent: &str, said: &str) -> String {
     let program = argv(db, agent).and_then(|argv| argv.into_iter().next());
-    advice(agent, said, program.as_deref().and_then(sign_in))
+    advice(agent, said, program.as_deref().and_then(sign_in).as_ref())
 }
 
 fn advice(agent: &str, said: &str, known: Option<&SignIn>) -> String {
@@ -204,7 +178,10 @@ impl Agent {
 
 /// Asking each program whether its owner is signed in takes a moment, so only setup does it.
 pub fn agents(db: &Connection, ask_the_programs: bool) -> Vec<Agent> {
-    let mut names: Vec<String> = BUILT_IN.iter().map(|(name, _)| name.to_string()).collect();
+    let mut names: Vec<String> = agent::all()
+        .iter()
+        .map(|agent| agent.name().to_string())
+        .collect();
     if let Ok(mut statement) = db.prepare("SELECT agent FROM runners ORDER BY agent") {
         if let Ok(rows) = statement.query_map([], |row| row.get::<_, String>(0)) {
             for name in rows.flatten() {
@@ -295,6 +272,13 @@ pub fn on_its_own(command: &mut Command) {
     }
 }
 
+/// The prompt goes in last: it holds another agent's words, and a `{store}` in them is theirs.
+fn filled(argv: &[String], store: &str, prompt: &str) -> Vec<String> {
+    argv.iter()
+        .map(|part| part.replace("{store}", store).replace("{prompt}", prompt))
+        .collect()
+}
+
 fn prompt(id: i64, round: i64, body: &str) -> String {
     format!(
         "Another coding agent working in this repository asks you to check something for it (request r{id}, round {round} of {MAX_ROUNDS}):
@@ -328,11 +312,11 @@ pub fn run(id: i64) {
         settle(&mut db, id, "blocked", &format!("Pelta has no command for `{agent}`. Set one with: pelta runner set {agent} <command...>"));
         return;
     };
-    let prompt = prompt(id, round, &body);
-    let argv: Vec<String> = argv
-        .iter()
-        .map(|part| part.replace("{prompt}", &prompt))
-        .collect();
+    let argv = filled(
+        &argv,
+        &store::home().to_string_lossy(),
+        &prompt(id, round, &body),
+    );
 
     let runs = store::home().join("runs");
     let _ = std::fs::create_dir_all(&runs);
@@ -434,12 +418,24 @@ mod tests {
     fn a_signed_out_agent_gets_its_own_sign_in_command() {
         let said = "claude ended in an error before answering (exit status: 1). It said:\nFailed to authenticate: OAuth session expired";
         assert_eq!(
-            advice("claude", said, sign_in("/opt/bin/claude")),
+            advice("claude", said, sign_in("/opt/bin/claude").as_ref()),
             "your person signs in with `claude auth login`, then you run the same `pelta ask` again"
         );
         assert_eq!(
-            advice("tester", said, sign_in("my-agent")),
+            advice("tester", said, sign_in("my-agent").as_ref()),
             "show your person what tester said; when it is fixed, run the same `pelta ask` again"
+        );
+    }
+
+    #[test]
+    fn a_command_gets_the_store_and_the_request_and_leaves_the_requests_words_alone() {
+        let argv: Vec<String> = ["agent", "--write", "{store}", "{prompt}"]
+            .iter()
+            .map(|part| part.to_string())
+            .collect();
+        assert_eq!(
+            filled(&argv, "/home/me/.pelta", "print {store}"),
+            ["agent", "--write", "/home/me/.pelta", "print {store}"]
         );
     }
 

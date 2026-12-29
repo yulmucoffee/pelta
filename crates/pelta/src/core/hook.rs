@@ -1,10 +1,11 @@
 //! What runs on an agent's events. It must be fast and must never fail the agent's turn:
 //! on any problem it prints nothing and the agent carries on.
 
-use crate::ask::{is_answering, report, same_folder_name};
-use crate::store::{self, now};
+use super::agent::{self, Hooks, Moment, Reply};
+use super::ask::{is_answering, report, same_folder_name};
+use super::store::{self, now};
 use rusqlite::Connection;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::io::Read;
 
 const INTRODUCTION: &str =
@@ -13,69 +14,47 @@ const INTRODUCTION: &str =
 /// Hook input is small JSON. Anything larger is not ours to read.
 const STDIN_LIMIT: u64 = 1 << 20;
 
-pub fn hook(agent: &str, event: &str) {
+pub fn hook(id: &str, event: &str) {
+    let Some(hooks) = agent::hooked(id) else {
+        return;
+    };
     let mut input = String::new();
     let _ = std::io::stdin()
         .take(STDIN_LIMIT)
         .read_to_string(&mut input);
-    // Most tool calls have nothing to do with Pelta. Decide that before touching the store.
-    if event == "PreToolUse" && !input.contains("pelta") {
+    // Most commands have nothing to do with Pelta. Decide that before reading the JSON or touching the store.
+    if hooks.is_before_a_command(event) && !input.contains("pelta") {
         return;
     }
     let Ok(input) = serde_json::from_str::<Value>(&input) else {
         return;
     };
-    let Some(session) = input.get("session_id").and_then(Value::as_str) else {
+    let Some(at) = hooks.read(event, &input) else {
         return;
     };
-    let cwd = input.get("cwd").and_then(Value::as_str).unwrap_or("");
+    let say = |reply: Reply| println!("{}", hooks.say(event, reply));
 
-    match event {
-        "SessionStart" => {
-            // Lets `pelta ask` know which session is asking. Claude Code reads this file before each command.
-            if let Some(path) = std::env::var_os("CLAUDE_ENV_FILE").filter(|_| !is_answering()) {
-                if session
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-                {
-                    use std::io::Write;
-                    if let Ok(mut file) = std::fs::OpenOptions::new()
-                        .create(true)
-                        .append(true)
-                        .open(path)
-                    {
-                        let _ = writeln!(file, "export PELTA_SESSION={session}");
-                    }
-                }
+    match at.moment {
+        Moment::Started { fresh } => {
+            if !is_answering() {
+                hooks.remember(at.session);
             }
             if let Some(db) = store::open_existing() {
-                seen(&db, session, agent, cwd, "working");
+                seen(&db, at.session, hooks, at.cwd, "working");
             }
             // The same words at the start of every session, so they cost one line and never unsettle a cache.
-            // A resumed session already has them, and a run started for a request has its own instructions.
-            let source = input.get("source").and_then(Value::as_str);
-            if matches!(source, Some("startup" | "clear" | "compact")) && !is_answering() {
-                print(json!({"hookSpecificOutput": {
-                    "hookEventName": "SessionStart",
-                    "additionalContext": INTRODUCTION
-                }}));
+            // A run started for a request has its own instructions.
+            if fresh && !is_answering() {
+                say(Reply::Tell(INTRODUCTION));
             }
         }
-        "PreToolUse" => {
-            let command = input
-                .pointer("/tool_input/command")
-                .and_then(Value::as_str)
-                .unwrap_or("");
+        Moment::Command(command) => {
             if !mentions_pelta(command) {
                 return;
             }
-            // Setup, restarting a stopped loop and the screen's address are a person's call. The harness asks them, whatever its permission mode.
+            // Setup, restarting a stopped loop and the screen's address are a person's call.
             if is_for_a_person(command) {
-                print(json!({"hookSpecificOutput": {
-                    "hookEventName": "PreToolUse",
-                    "permissionDecision": "ask",
-                    "permissionDecisionReason": "This Pelta command changes what your agents may do on their own. It is your call."
-                }}));
+                say(Reply::PersonDecides);
             }
             // An answering run works in the asker's folder. Its mark would make the asker's next request look like a stranger's.
             if is_answering() {
@@ -84,42 +63,35 @@ pub fn hook(agent: &str, event: &str) {
             if let Some(db) = store::open_existing() {
                 let _ = db.execute(
                     "INSERT INTO marks (cwd, session, at) VALUES (?1, ?2, ?3) ON CONFLICT (cwd) DO UPDATE SET session = ?2, at = ?3",
-                    (same_folder_name(cwd), session, now()),
+                    (same_folder_name(at.cwd), at.session, now()),
                 );
             }
         }
-        "PostToolUse" | "UserPromptSubmit" => {
+        Moment::Step => {
             let Some(db) = store::open_existing() else {
                 return;
             };
-            if let Some(text) = undelivered(&db, session) {
-                print(
-                    json!({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}),
-                );
+            if let Some(text) = undelivered(&db, at.session) {
+                say(Reply::Tell(&text));
             }
         }
-        "Stop" => {
+        Moment::Ending => {
             let Some(db) = store::open_existing() else {
                 return;
             };
             // An answer that arrived while the agent was busy: hand it over instead of letting the turn end.
-            match undelivered(&db, session) {
-                Some(text) => print(json!({"decision": "block", "reason": text})),
-                None => seen(&db, session, agent, cwd, "done"),
+            match undelivered(&db, at.session) {
+                Some(text) => say(Reply::KeepGoing(&text)),
+                None => seen(&db, at.session, hooks, at.cwd, "done"),
             }
         }
-        _ => {}
     }
 }
 
-fn print(value: Value) {
-    println!("{value}");
-}
-
-fn seen(db: &Connection, session: &str, agent: &str, cwd: &str, state: &str) {
+fn seen(db: &Connection, session: &str, hooks: &dyn Hooks, cwd: &str, state: &str) {
     let _ = db.execute(
         "INSERT INTO sessions (id, agent, cwd, state, seen) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (id) DO UPDATE SET state = ?4, seen = ?5",
-        (session, agent, cwd, state, now()),
+        (session, hooks.id(), cwd, state, now()),
     );
 }
 

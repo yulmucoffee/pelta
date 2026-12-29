@@ -37,10 +37,11 @@ pelta ask <name> "run the tests and report what fails"
 An agent can ask as soon as it can run `pelta ask`. If you got one working this way, a pull request
 that adds it to the table in the README, with what you ran, helps the next person.
 
-Change Pelta for an agent only when this was not enough, and say in the pull request what was
-missing. Today that is the case for what Pelta does through Claude Code's hooks and for no other
-agent yet: handing over an answer that arrives after the agent has moved on, and putting setup
-commands to the person before an agent runs them.
+An agent whose sessions Pelta should live in, the way it does in Claude Code and Codex, is one
+file in `crates/pelta/src/agents/` and one line in the list in `agents/mod.rs`. The file says how the
+agent is started, how to tell that its owner is signed in, where it keeps its hooks, and how its
+events read and answer. Nothing in `core/` changes for it. If something in `core/` had to, say in
+the pull request what the agent needed that the others did not.
 
 ## A new feature
 

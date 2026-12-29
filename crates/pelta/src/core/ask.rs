@@ -7,9 +7,9 @@
 //! An agent that never got to the work (not signed in, not installed, crashed) is `unavailable`.
 //! That is for a person to fix outside the repository, so the asker may simply ask again.
 
-use crate::store::now;
-use crate::text::clip;
-use crate::{git, run};
+use super::store::now;
+use super::text::clip;
+use super::{git, run};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use std::path::Path;
 use std::time::{Duration, Instant};
