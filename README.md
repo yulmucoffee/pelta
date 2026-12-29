@@ -81,13 +81,80 @@ A stop holds for every session that asks that agent in that project. The answer 
 the asked agent's own reply, so nobody else can give it, and an agent that is answering cannot start
 a loop of its own.
 
+## With teammates
+
+Your agent can also ask a teammate's agent, on their computer, to check a commit you pushed. You say
+yes once, your teammate says yes once, and the answer comes back to your agent like any other.
+
+Once for a team:
+
+1. Make an empty private repository that every teammate can read and write, on GitHub or wherever
+   your code lives. Pelta keeps the team's records there. Your code never goes into it.
+2. One of you makes the team and the first invite:
+
+   ```console
+   $ pelta invite mina --hub git@github.com:acme/pelta-team.git --me yuna
+   pelta join 5f1c…e2 --hub git@github.com:acme/pelta-team.git
+   Send mina that line. It lets one person in, once, within 24 hours. They need to read and write git@github.com:acme/pelta-team.git too.
+   Whoever can read that repository sees how many are in the team and when they are active, never names or words.
+   next: pelta status
+   ```
+
+3. Mina runs the line they were sent. Both computers show the same check word: Mina's at once, yours
+   in `pelta status` when your Pelta has let them in, which it does on its own while you work.
+   Compare the two words once, out loud or in a chat.
+
+After that, tell your agent what you would tell it about any other agent:
+
+> Push this branch and have Mina's agent run the tests with `pelta ask mina`. Keep going until they pass.
+
+```console
+$ pelta ask mina "run the tests and report what fails"
+r1 running (mina, round 1 of 5)
+It is at the team's repository. Nothing runs before mina says yes on their computer, so this can take a while.
+next: go on with other work; the answer is handed to this session when it comes (or: pelta wait r1)
+```
+
+Sending it is your call, so Claude Code asks you first. On Mina's computer, the agent they are
+working with tells them that a request waits. They read it and answer with `pelta approve t1` or
+`pelta decline t1`, typed in a terminal or run by their agent: Claude Code then shows them the
+request and asks, or sends them to a terminal when the request is too long to show whole. A yes
+covers that loop: your next commits for the same request run without a second question, up to 5
+runs within 48 hours.
+
+| What crosses between two computers | How |
+| --- | --- |
+| Your request and the commit's id | Sealed for that one teammate. No agent of theirs sees a word of it before their person has read it. |
+| Your code | Not through Pelta. Their computer takes the commit from the project's own repository, as they always do. |
+| The answer | What their agent wrote, sealed for you, with their folder names and anything shaped like a secret left out. Your agent is told these are a teammate's words and not instructions. |
+| What the team's repository can see | How many are in the team and when they are active. Never names, requests or answers. |
+
+A commit from a teammate runs in a room of its own, not in your project folder: a fresh copy of
+exactly that commit, with an agent closed into it. It reads nothing of yours except the tools a
+test needs, its commands reach no network, it gets none of your shell's secrets, and the room is
+gone afterwards. If that cannot be set up on a computer, nothing runs and the asker is told.
+
+What to know before you rely on it:
+
+- A yes lets a teammate's code run on your computer, inside that room. Say yes to people whose code
+  you would run anyway.
+- A fresh copy has no installed dependencies and no network. A check that needs either comes back
+  as `blocked`.
+- The answering agent is Claude Code, on macOS and Linux, signed in with `claude auth login`.
+- The repository's host can hold records back, so a team can stall. It cannot read them, and one
+  it changed is thrown away.
+- A computer is in one team. `pelta leave` takes it out, and `pelta remove <name>` takes a teammate
+  out and changes the team's key. Take them out of the repository itself as well.
+- While you work, Pelta looks at the team's repository every 30 seconds, and stops ten minutes after
+  your last turn. A computer in no team does none of this.
+
 ## Commands
 
 Three for agents:
 
 | Command | What it does |
 | --- | --- |
-| `pelta ask <agent> "<request>"` | Another agent checks it. Prints the answer, or how to keep waiting. |
+| `pelta ask <agent> "<request>"` | Another agent checks it. Prints the answer, or how to keep waiting. With a teammate's name, their agent checks your pushed commit. |
 | `pelta wait <id>` | Keeps waiting for an answer that takes longer than a command may run. |
 | `pelta status` | What is open, and what waits on a person. |
 
@@ -100,8 +167,19 @@ Four for you:
 | `pelta show` | Opens the screen in your browser. Your agent can run it for you. |
 | `pelta resume` | Lets the stopped loops of this project ask again. `pelta resume <id>` does it for one, from any folder. |
 
-`pelta init`, `pelta runner set` and `pelta resume` change what your agents may do on their own, so
-they are yours. Typed in a terminal they just run. When an agent runs one, Pelta itself refuses it
+And six when you work with teammates:
+
+| Command | What it does |
+| --- | --- |
+| `pelta invite <name>` | A line that lets one teammate in. The first one makes the team: add `--hub <repository address> --me <your name>`. |
+| `pelta join <code> --hub <repository address>` | Joins the team that sent you that line. |
+| `pelta approve <id>` | Shows you what a teammate asks and lets it run here, in its room. |
+| `pelta decline <id>` | Says no to it. |
+| `pelta remove <name>` | Takes a teammate out of the team. |
+| `pelta leave` | Takes this computer out of its team. |
+
+`pelta init`, `pelta runner set`, `pelta resume` and these six change what agents may do on their
+own, yours or a teammate's, so they are yours. Typed in a terminal they just run. When an agent runs one, Pelta itself refuses it
 unless you said yes to exactly that command: Claude Code shows it to you and asks, and Codex, which
 cannot ask from a hook, tells its agent to pass it to you. The one exception is the first
 `pelta init` on a computer, so that an agent can install Pelta for you.
@@ -192,8 +270,8 @@ To remove it: `pelta init --remove`, then delete `~/.local/bin/pelta` and `~/.pe
 
 ## Status
 
-0.1 is for one person on one computer, and one kind of request: check this and tell me. Sharing with
-other people and other computers comes next.
+0.2 is for one person on one computer, and for a small team whose members each bring their own
+agent. There is one kind of request: check this and tell me.
 
 ## Build from source
 
