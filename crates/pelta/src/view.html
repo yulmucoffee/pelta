@@ -15,7 +15,11 @@ code{font:13px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .cut{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wrap{max-width:1760px;margin:0 auto;padding:48px 48px 64px}
 header{display:flex;align-items:flex-start;gap:16px;margin-bottom:40px}
-header>div{flex:1;min-width:0;display:grid;gap:8px;justify-items:start}
+header>div{flex:1;min-width:0;display:grid;gap:8px;justify-items:start;position:relative}
+#back{position:absolute;left:-40px;top:4px;width:32px;height:32px;display:grid;place-items:center;color:var(--dim)}
+#back svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+main{position:relative}
+#nowline{position:absolute;top:0;width:0;border-left:1px solid var(--line)}
 h1{margin:0;font-size:28px;line-height:40px;font-weight:600;letter-spacing:-.02em;text-wrap:pretty}
 h1 span{color:var(--dim);font-weight:500;margin-right:10px}
 .sub{margin:0;font-size:15px;line-height:24px;color:var(--dim);max-width:100%}
@@ -28,7 +32,7 @@ h1 span{color:var(--dim);font-weight:500;margin-right:10px}
 .axis span{position:absolute;top:6px;white-space:nowrap;transform:translateX(-50%)}
 .axis .now{right:0;transform:none;color:var(--ink);font-weight:600}
 section{margin-top:40px}
-section:first-child{margin-top:24px}
+#nowline+section{margin-top:24px}
 section>button{display:block;height:var(--row);padding:0 8px;margin-left:-8px;font-weight:600}
 .rows{position:relative}
 .r{display:flex;align-items:center;gap:8px;height:var(--row);width:calc(var(--left) - 24px)}
@@ -51,14 +55,14 @@ svg.l{position:absolute;left:var(--left);top:0;width:calc(100% - var(--left));he
 .gone{position:fixed;inset:auto 0 0 0;padding:12px 48px;background:var(--ground);color:var(--dim)}
 [hidden]{display:none!important}
 @media (max-width:900px){:root{--left:11rem}.r .d{display:none}.e{grid-template-columns:64px minmax(0,1fr)}.e .w{grid-column:2}.e .x{grid-column:2}}
-@media (max-width:560px){.wrap{padding:24px 16px 48px}:root{--left:7.5rem}.r .a{width:auto}header{flex-direction:column}nav.tabs{margin:0 0 0 -8px}.log{margin-left:0}}
+@media (max-width:560px){#back{position:static;margin-left:-8px}.wrap{padding:24px 16px 48px}:root{--left:7.5rem}.r .a{width:auto}header{flex-direction:column}nav.tabs{margin:0 0 0 -8px}.log{margin-left:0}}
 </style>
 </head>
 <body>
 <div class="wrap">
 <header>
-<div><h1 id="say"></h1><p class="sub cut" id="sub" hidden></p><button class="act" id="act" hidden></button></div>
-<nav class="tabs"><span class="tabs" id="ranges"></span><button id="gear" aria-pressed="false"></button></nav>
+<div><button id="back" hidden><svg viewBox="0 0 16 16"><path d="M7 3 2 8l5 5M2 8h12"/></svg></button><h1 id="say"></h1><p class="sub cut" id="sub" hidden></p><button class="act" id="act" hidden></button></div>
+<nav class="tabs"><span class="tabs" id="ranges"></span><button id="gear"></button></nav>
 </header>
 <div class="axis" id="axis"></div>
 <main id="projects"></main>
@@ -75,7 +79,7 @@ const T = KO ? {
   state: { pass: '통과', fail: '실패', blocked: '확인 못 함', unavailable: '시작 못 함', running: '확인하는 중' }, log: '로그',
   waiting: '답을 기다리는 중', turn: '고칠 차례', stopped: '멈춤', working: '작업 중', idle: '쉬는 중',
   agents: '에이전트', ready: '준비됨', 'not installed': '설치 안 됨', hooks: 'Claude Code 연결', on: '연결됨', off: '연결 안 됨', connect: '연결', disconnect: '끊기',
-  gone: '화면이 끝났어요. 터미널에서 pelta show를 다시 실행하세요.', settings: '설정',
+  gone: '화면이 끝났어요. 터미널에서 pelta show를 다시 실행하세요.', settings: '설정', back: '뒤로',
 } : {
   clear: 'Nothing needs you', connected: 'Connected', first: 'Tell your agent',
   sentence: "Fix the failing tests. Don't run them yourself: have another agent run them with `pelta ask claude`, and keep going until they pass.",
@@ -84,7 +88,7 @@ const T = KO ? {
   state: { pass: 'Pass', fail: 'Fail', blocked: 'Could not check', unavailable: 'Could not start', running: 'Checking' }, log: 'Log',
   waiting: 'Waiting for the answer', turn: 'Its turn to fix', stopped: 'Stopped', working: 'Working', idle: 'Idle',
   agents: 'Agents', ready: 'Ready', 'not installed': 'Not installed', hooks: 'Claude Code hooks', on: 'Connected', off: 'Not connected', connect: 'Connect', disconnect: 'Disconnect',
-  gone: 'This screen has ended. Run pelta show again in your terminal.', settings: 'Settings',
+  gone: 'This screen has ended. Run pelta show again in your terminal.', settings: 'Settings', back: 'Back',
 };
 const SPANS = [600, 3600, 86400, 604800];
 const KNOWN = { 'claude-code': ['Claude Code', '#d97757'], claude: ['Claude Code', '#d97757'], codex: ['Codex', 'light-dark(#3941ff,#6681ff)'], antigravity: ['Antigravity', 'light-dark(#179f94,#2fa896)'] };
@@ -158,15 +162,17 @@ function render() {
   }
   const span = SPANS[range], from = now - span;
 
-  const top = headline();
+  const top = settings ? { say: T.settings } : headline();
   $('say').replaceChildren(top.of ? h('span', {}, top.of) : '', top.say);
   $('sub').hidden = !top.sub; $('sub').textContent = top.sub || ''; $('sub').title = top.sub || '';
   $('act').hidden = !top.act;
   if (top.act) { $('act').textContent = top.act[0]; $('act').onclick = () => top.act[1]($('act')); }
   $('ranges').replaceChildren(...T.ranges.map((name, i) => h('button', { 'aria-pressed': String(i === range), onclick: () => { range = i; render(); } }, name)));
-  $('ranges').hidden = settings;
-  $('gear').textContent = T.settings; $('gear').setAttribute('aria-pressed', String(settings));
-  $('gear').onclick = () => { settings = !settings; render(); };
+  $('ranges').parentElement.hidden = settings;
+  $('gear').textContent = T.settings;
+  $('gear').onclick = () => { settings = true; render(); };
+  $('back').hidden = !settings; $('back').setAttribute('aria-label', T.back);
+  $('back').onclick = () => { settings = false; render(); };
 
   const width = $('axis').clientWidth - 24;
   const x = (t) => Math.max(0, (t - from) / span) * width;
@@ -179,8 +185,11 @@ function render() {
   $('axis').hidden = settings || !D.projects.length;
 
   const shown = D.projects.map((p) => project(p, from, now, span, x, width)).filter(Boolean);
-  $('projects').replaceChildren(...shown);
+  const line = h('div', { id: 'nowline', style: `left:calc(var(--left) + ${width}px)` });
+  $('projects').replaceChildren(line, ...shown);
   $('projects').hidden = settings;
+  const last = [...document.querySelectorAll('.rows')].at(-1);
+  line.style.height = last ? `${last.offsetTop + last.offsetHeight}px` : 0;
   $('set').hidden = !settings;
   if (settings) $('set').replaceChildren(...panel());
 }
@@ -245,7 +254,6 @@ function project(p, from, now, span, x, width) {
     rows.push(h('div', { class: 'r' }, h('i', { class: 'dot' }), h('span', { class: 'a cut' }, T.commits), h('span', { class: 'd cut' }, commits[0].subject)));
   }
 
-  path(`M${width} 0V${rows.length * 32}`, 'var(--line)', { 'stroke-width': 1 });
   const isOpen = open.has(p.folder) || D.projects.length === 1;
   const toggle = () => { open.has(p.folder) ? open.delete(p.folder) : open.add(p.folder); render(); };
   return h('section', {}, h('button', { 'aria-expanded': String(isOpen), onclick: toggle }, p.name),
