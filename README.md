@@ -43,8 +43,9 @@ A loop between two agents must not run forever or run up a bill while you are aw
 | Five answers without a pass | The loop stops and waits for you. |
 | The asker asks again without changing anything | The request is not sent. |
 | The other agent could not do the work, or left without answering | The loop stops, with what the agent said, and waits for you. |
+| The other agent never got to the work: not installed, signed out, or it crashed | The asker is told what to fix, for example `claude auth login`, and may ask again once it is fixed. Three times in a row and the loop stops. |
 
-`pelta status` shows what is waiting for you, and `pelta resume` lets a stopped loop ask again.
+`pelta status` shows what is waiting for you, from any folder, and `pelta resume` lets a stopped loop ask again.
 An agent cannot answer its own request, and one that is answering cannot start a loop of its own.
 
 ## Commands
@@ -62,9 +63,9 @@ Three for you:
 
 | Command | What it does |
 | --- | --- |
-| `pelta init` | Connects your agents. The installer runs it once. `pelta init --remove` undoes it. |
+| `pelta init` | Connects your agents and says which ones are installed and signed in. The installer runs it once. `pelta init --remove` undoes it. |
 | `pelta runner` | Shows the command that starts each agent. `pelta runner set <agent> <command...>` changes one or adds your own. |
-| `pelta resume` | Lets a stopped loop ask again. |
+| `pelta resume` | Lets the stopped loops of this project ask again. `pelta resume <id>` does it for one, from any folder. |
 
 Output is a few plain lines, the same shape every time. Every error ends with a `next:` line that names
 the command to run. Exit codes: 0 pass, 1 fail or stopped, 2 a mistake in the command, 3 still running.

@@ -1,7 +1,7 @@
 #![cfg(feature = "dev-fake")]
 
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -72,10 +72,15 @@ impl World {
     }
 
     fn pelta_as(&self, args: &[&str], env: &[(&str, &str)], stdin: &str) -> Ran {
+        self.pelta_in(&self.repo(), args, env, stdin)
+    }
+
+    fn pelta_in(&self, folder: &Path, args: &[&str], env: &[(&str, &str)], stdin: &str) -> Ran {
         let mut command = Command::new(PELTA);
         command
             .args(args)
-            .current_dir(self.repo())
+            .current_dir(folder)
+            .env("PATH", path_without_real_agents())
             .env("PELTA_HOME", self.root.join("home"))
             .env_remove("PELTA_SESSION")
             .env_remove("PELTA_REQUEST")
@@ -117,6 +122,24 @@ impl Drop for World {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.root);
     }
+}
+
+/// The tests must give the same result whether or not a real agent is installed on this computer.
+fn path_without_real_agents() -> std::ffi::OsString {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let kept = std::env::split_paths(&path).filter(|dir| {
+        [
+            "claude",
+            "claude.exe",
+            "claude.cmd",
+            "codex",
+            "codex.exe",
+            "codex.cmd",
+        ]
+        .iter()
+        .all(|program| !dir.join(program).exists())
+    });
+    std::env::join_paths(kept).unwrap()
 }
 
 fn hook_input(world: &World, session: &str, command: &str) -> String {
@@ -207,7 +230,7 @@ fn five_rounds_without_a_pass_stop_until_a_person_resumes() {
         .starts_with("stopped: 5 rounds with tester without a pass."));
     assert_eq!(
         world.pelta(&["status"]).out,
-        "needs a person: 5 rounds with tester without a pass (r5)   (then: pelta resume)"
+        "needs a person: 5 rounds with tester without a pass (r5)   (then: pelta resume r5)"
     );
 
     assert_eq!(
@@ -230,6 +253,97 @@ fn an_agent_that_leaves_without_answering_is_reported_as_blocked() {
     assert!(ran.out.contains("tester finished without answering"));
     assert!(ran.out.contains("I looked around and then stopped."));
     assert!(ran.out.contains("stopped: tester could not do r1."));
+}
+
+#[test]
+fn an_agent_that_never_got_to_the_work_can_be_asked_again_once_it_is_fixed() {
+    let world = World::new();
+    world.agent("signed-out");
+    let ran = world.ask();
+    assert_eq!(ran.code, 1);
+    assert_eq!(
+        first_line(&ran.out),
+        "r1 unavailable (tester, round 1 of 5)"
+    );
+    assert!(ran.out.contains("Failed to authenticate: session expired"));
+    assert!(ran.out.ends_with(
+        "next: show your person what tester said; when it is fixed, run the same `pelta ask` again"
+    ));
+
+    world.agent("pass");
+    assert_eq!(
+        first_line(&world.ask().out),
+        "r2 pass (tester, round 1 of 5)"
+    );
+}
+
+#[test]
+fn an_agent_that_stays_unavailable_stops_the_loop() {
+    let world = World::new();
+    world.agent("signed-out");
+    world.ask();
+    world.ask();
+    let third = world.ask();
+    assert_eq!(
+        first_line(&third.out),
+        "r3 unavailable (tester, round 1 of 5)"
+    );
+    assert!(third.out.ends_with(
+        "stopped: tester was unavailable 3 times in a row. Your person has been told. Do not ask again."
+    ));
+    assert_eq!(world.ask().code, 1);
+    assert_eq!(
+        world.pelta(&["status"]).out,
+        "needs a person: tester was unavailable 3 times in a row (r3)   (then: pelta resume r3)"
+    );
+}
+
+#[test]
+fn an_agent_that_is_not_installed_is_not_asked() {
+    let world = World::new();
+    let missing = world.root.join("no-such-agent");
+    world.pelta(&["runner", "set", "ghost", missing.to_str().unwrap()]);
+    let ran = world.pelta(&["ask", "ghost", "run the tests"]);
+    assert_eq!(ran.code, 2);
+    assert!(ran.err.starts_with("error: `"));
+    assert!(ran
+        .err
+        .contains("no-such-agent` is not installed on this computer\nnext: pelta runner"));
+    let listed = world.pelta(&["runner"]).out;
+    assert!(listed.contains("claude: claude -p {prompt}   (not installed)"));
+    assert!(listed.contains("no-such-agent {prompt}   (not installed)"));
+    assert_eq!(world.pelta(&["status"]).out, "nothing open");
+}
+
+#[test]
+fn a_stopped_loop_is_found_and_resumed_from_any_folder() {
+    let world = World::new();
+    world.agent("blocked");
+    world.ask();
+    let elsewhere = world.root.clone();
+
+    let status = world.pelta_in(&elsewhere, &["status"], &[], "").out;
+    assert!(status.starts_with("needs a person: tester could not do r1 (r1) in "));
+    assert!(status.ends_with("repo   (then: pelta resume r1)"));
+
+    let here = world.pelta_in(&elsewhere, &["resume"], &[], "");
+    assert_eq!(here.code, 1);
+    let lines: Vec<&str> = here.out.lines().collect();
+    assert_eq!(lines[0], "nothing is stopped in this folder");
+    assert!(lines[1].starts_with("stopped: tester could not do r1 (r1) in "));
+    assert_eq!(lines[2], "next: pelta resume r1");
+
+    assert_eq!(
+        world.pelta_in(&elsewhere, &["resume", "r1"], &[], "").out,
+        "resumed: 1 stopped loop(s) may ask again"
+    );
+    assert_eq!(world.pelta(&["status"]).out, "nothing open");
+    let again = world.pelta_in(&elsewhere, &["resume", "r1"], &[], "");
+    assert_eq!(again.code, 2);
+    assert!(again
+        .err
+        .starts_with("error: r1 is not stopped\nnext: pelta status"));
+    assert_eq!(world.pelta(&["resume"]).out, "nothing is stopped");
 }
 
 #[test]
@@ -325,9 +439,12 @@ fn init_connects_claude_code_and_can_be_undone() {
     assert!(ran
         .out
         .starts_with("Claude Code: connected from its next session"));
+    assert!(ran.out.contains(
+        "\nclaude: claude -p {prompt} --allowedTools Bash   (not installed)\ncodex: codex exec {prompt}   (not installed)\n"
+    ));
     assert!(ran
         .out
-        .contains("claude: claude -p {prompt} --allowedTools Bash"));
+        .ends_with("next: install or sign in to one of them, then run `pelta init` again"));
     let written: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
     assert_eq!(written["model"], "x");
@@ -359,7 +476,9 @@ fn init_leaves_nothing_behind_where_claude_code_is_not_installed() {
     assert!(ran
         .out
         .starts_with("Claude Code: not found on this computer"));
-    assert!(ran.out.contains("\nclaude: claude -p {prompt}\n"));
+    assert!(ran
+        .out
+        .contains("\nclaude: claude -p {prompt}   (not installed)\n"));
     assert!(!missing.exists());
 }
 
