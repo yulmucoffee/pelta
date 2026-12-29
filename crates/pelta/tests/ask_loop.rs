@@ -82,6 +82,8 @@ impl World {
             .current_dir(folder)
             .env("PATH", path_without_real_agents())
             .env("PELTA_HOME", self.root.join("home"))
+            .env("CLAUDE_CONFIG_DIR", self.root.join("no-claude-code"))
+            .env("CODEX_HOME", self.root.join("no-codex"))
             .env_remove("PELTA_SESSION")
             .env_remove("PELTA_REQUEST")
             .env_remove("PELTA_TOKEN")
@@ -444,7 +446,7 @@ fn init_connects_claude_code_and_can_be_undone() {
     std::fs::write(&settings, r#"{"model":"x"}"#).unwrap();
     let file = settings.to_str().unwrap();
 
-    let ran = world.pelta(&["init", "--file", file]);
+    let ran = world.pelta(&["init", "claude", "--file", file]);
     assert_eq!(ran.code, 0, "{}", ran.err);
     assert!(ran
         .out
@@ -461,13 +463,13 @@ fn init_connects_claude_code_and_can_be_undone() {
     assert_eq!(written["hooks"].as_object().unwrap().len(), 4);
 
     world.pelta(&["runner", "set", "claude", "my-claude"]);
-    world.pelta(&["init", "--file", file]);
+    world.pelta(&["init", "claude", "--file", file]);
     assert!(world
         .pelta(&["runner"])
         .out
         .contains("claude: my-claude {prompt}"));
 
-    world.pelta(&["init", "--file", file, "--remove"]);
+    world.pelta(&["init", "claude", "--file", file, "--remove"]);
     let removed: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
     assert_eq!(removed, serde_json::json!({"model": "x"}));
@@ -490,6 +492,80 @@ fn init_leaves_nothing_behind_where_claude_code_is_not_installed() {
         .out
         .contains("\nclaude: claude -p {prompt}   (not installed)\n"));
     assert!(!missing.exists());
+}
+
+#[test]
+fn init_connects_each_agent_it_finds_in_that_agents_own_file() {
+    let world = World::new();
+    let home = world.root.join("codex");
+    std::fs::create_dir_all(&home).unwrap();
+    let codex = [("CODEX_HOME", home.to_str().unwrap())];
+    let file = home.join("hooks.json");
+
+    let ran = world.pelta_as(&["init"], &codex, "");
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    let mut lines = ran.out.lines();
+    assert!(lines
+        .next()
+        .unwrap()
+        .starts_with("Claude Code: not found on this computer"));
+    assert_eq!(
+        lines.next().unwrap(),
+        format!(
+            "Codex: connected once you allow Pelta's hooks: type /hooks in Codex ({})",
+            file.display()
+        )
+    );
+    assert_eq!(
+        lines.next().unwrap(),
+        "codex: when another agent asks it, it may run commands and write inside the project on its own, nowhere else"
+    );
+    assert!(ran.out.contains(
+        "\ncodex: codex exec --sandbox workspace-write --add-dir {store} {prompt}   (not installed)\n"
+    ));
+    let written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(written["hooks"].as_object().unwrap().len(), 4);
+    assert!(written["hooks"]["Stop"][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap()
+        .ends_with(" hook codex Stop"));
+
+    let removed = world.pelta_as(&["init", "codex", "--remove"], &codex, "");
+    assert_eq!(
+        removed.out,
+        format!("removed Pelta's hooks from {}", file.display())
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "{}\n");
+}
+
+#[test]
+fn codex_cannot_ask_its_person_so_their_commands_are_refused_with_the_reason() {
+    let world = World::new();
+    world.pelta(&["status"]);
+    let before = |command: &str| {
+        world.pelta_as(
+            &["hook", "codex", "PreToolUse"],
+            &[],
+            &hook_input(&world, "session-1", command),
+        )
+    };
+    assert_eq!(
+        before("pelta init").out,
+        r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"This Pelta command is your person's call. Ask them to run it in a terminal."}}"#
+    );
+    assert_eq!(before("pelta status").out, "");
+
+    let started = world.pelta_as(
+        &["hook", "codex", "SessionStart"],
+        &[],
+        &serde_json::json!({"session_id": "s", "cwd": world.repo(), "source": "startup"})
+            .to_string(),
+    );
+    assert!(started
+        .out
+        .contains("\"additionalContext\":\"Pelta is installed"));
+    assert_eq!(world.pelta(&["hook", "nobody", "Stop"]).out, "");
 }
 
 #[test]
@@ -574,6 +650,16 @@ fn mistakes_say_what_to_run_next() {
             vec!["frobnicate"],
             "error: no command `frobnicate`",
             "next: pelta --help",
+        ),
+        (
+            vec!["init", "nobody"],
+            "error: Pelta cannot connect `nobody`",
+            "next: pelta init",
+        ),
+        (
+            vec!["init", "--file", "settings.json"],
+            "error: --file needs the agent whose file it is",
+            "next: pelta init <agent> --file",
         ),
     ] {
         let ran = world.pelta(&args);

@@ -78,7 +78,7 @@ const T = KO ? {
   resume: '다시 묻게 하기', copy: '복사', copied: '복사됨', ranges: ['10분', '1시간', '오늘', '1주'], now: '지금', agent: '에이전트', commits: '커밋',
   state: { pass: '통과', fail: '실패', blocked: '확인 못 함', unavailable: '시작 못 함', running: '확인하는 중' }, log: '로그',
   waiting: '답을 기다리는 중', turn: '고칠 차례', stopped: '멈춤', working: '작업 중', idle: '쉬는 중',
-  agents: '에이전트', ready: '준비됨', 'not installed': '설치 안 됨', hooks: 'Claude Code 연결', on: '연결됨', off: '연결 안 됨', connect: '연결', disconnect: '끊기',
+  agents: '에이전트', ready: '준비됨', 'not installed': '설치 안 됨', hooks: (agent) => `${agent} 연결`, on: '연결됨', off: '연결 안 됨', connect: '연결', disconnect: '끊기',
   gone: '화면이 끝났어요. 터미널에서 pelta show를 다시 실행하세요.', settings: '설정', back: '뒤로',
 } : {
   clear: 'Nothing needs you', connected: 'Connected', first: 'Tell your agent',
@@ -87,7 +87,7 @@ const T = KO ? {
   resume: 'Let it ask again', copy: 'Copy', copied: 'Copied', ranges: ['10 min', '1 hour', 'Today', '1 week'], now: 'Now', agent: 'Agent', commits: 'Commits',
   state: { pass: 'Pass', fail: 'Fail', blocked: 'Could not check', unavailable: 'Could not start', running: 'Checking' }, log: 'Log',
   waiting: 'Waiting for the answer', turn: 'Its turn to fix', stopped: 'Stopped', working: 'Working', idle: 'Idle',
-  agents: 'Agents', ready: 'Ready', 'not installed': 'Not installed', hooks: 'Claude Code hooks', on: 'Connected', off: 'Not connected', connect: 'Connect', disconnect: 'Disconnect',
+  agents: 'Agents', ready: 'Ready', 'not installed': 'Not installed', hooks: (agent) => `${agent} hooks`, on: 'Connected', off: 'Not connected', connect: 'Connect', disconnect: 'Disconnect',
   gone: 'This screen has ended. Run pelta show again in your terminal.', settings: 'Settings', back: 'Back',
 };
 const SPANS = [600, 3600, 86400, 604800];
@@ -291,11 +291,11 @@ function panel() {
     const status = !a.trouble ? T.ready : T[a.trouble] || a.trouble;
     rows.push(h('div', { class: 's' }, h('span', { class: 'k' }, known(a.name)[0]), h('span', { class: 'cut' }, status, a.command && ' ', a.command && h('code', { class: 'k' }, a.command))));
   }
-  const state = D.claude_code;
-  if (state !== 'not installed') {
-    const on = state === 'connected';
-    rows.push(h('div', { class: 's' }, h('span', { class: 'k' }, T.hooks), h('span', {}, on ? T.on : T.off),
-      h('button', { onclick: () => post(on ? 'disconnect' : 'connect', '') }, on ? T.disconnect : T.connect)));
+  for (const [agent, link] of Object.entries(D.links || {})) {
+    if (link === 'not installed') continue;
+    const on = link === 'connected';
+    rows.push(h('div', { class: 's' }, h('span', { class: 'k' }, T.hooks(known(agent)[0])), h('span', {}, on ? T.on : T.off),
+      h('button', { onclick: () => post(on ? 'disconnect' : 'connect', agent) }, on ? T.disconnect : T.connect)));
   }
   return rows;
 }

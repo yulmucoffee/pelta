@@ -16,7 +16,7 @@ printf 'def total(items):\n    return sum(items) + 1\n\n\ndef average(items):\n 
 printf 'from calc import average, total\n\nassert total([1, 2, 3]) == 6, f"total([1, 2, 3]) returned {total([1, 2, 3])}, expected 6"\nassert average([2, 4]) == 3, f"average([2, 4]) returned {average([2, 4])}, expected 3"\nprint("2 tests passed")\n' > test_calc.py
 git add . && git -c user.name=trial -c user.email=trial@example.com commit -q -m start
 
-pelta init --file "$work/settings.json" > /dev/null
+pelta init claude --file "$work/settings.json" > /dev/null
 pelta runner set claude claude -p '{prompt}' --model "$model" --allowedTools Bash --disallowedTools Agent ScheduleWakeup --output-format json > /dev/null
 
 start=$(date +%s)

@@ -6,8 +6,8 @@
 //! The page can change settings, so the address carries a secret made for this run. Another
 //! website cannot know it, and cannot reach the server under another name.
 
-use crate::store::{self, now};
-use crate::{ask, git, init, run};
+use crate::core::store::{self, now};
+use crate::core::{agent, ask, git, init, run};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -325,8 +325,8 @@ fn act(action: &str, body: &str) -> Result<String, String> {
                 Err(outcome.text)
             }
         }
-        "connect" => init::init(&db, None, false),
-        "disconnect" => init::init(&db, None, true),
+        "connect" => init::init(&db, Some(body), None, false),
+        "disconnect" => init::init(&db, Some(body), None, true),
         _ => Err("no such action".to_string()),
     }
 }
@@ -451,8 +451,17 @@ fn data(db: &Connection, agents: Value, last_shown: Option<i64>) -> Value {
         .collect();
     json!({
         "version": env!("CARGO_PKG_VERSION"), "projects": projects, "agents": agents,
-        "claude_code": init::claude_code(), "last_shown": last_shown,
+        "links": links(), "last_shown": last_shown,
     })
+}
+
+/// Read each time, unlike the agents' sign-in state: a press of Connect has to show at once.
+fn links() -> Value {
+    agent::all()
+        .iter()
+        .filter_map(|agent| Some((agent.name().to_string(), json!(init::link(agent.hooks()?)))))
+        .collect::<serde_json::Map<String, Value>>()
+        .into()
 }
 
 fn harnesses(db: &Connection) -> BTreeMap<String, String> {

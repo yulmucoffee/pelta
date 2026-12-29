@@ -81,7 +81,7 @@ Four for you:
 
 | Command | What it does |
 | --- | --- |
-| `pelta init` | Connects your agents and says which ones are installed and signed in. The installer runs it once. `pelta init --remove` undoes it. |
+| `pelta init` | Connects your agents and says which ones are installed and signed in. The installer runs it once. `pelta init --remove` undoes it, and `pelta init <agent>` does either for one agent. |
 | `pelta runner` | Shows the command that starts each agent. `pelta runner set <agent> <command...>` changes one or adds your own. |
 | `pelta show` | Opens the screen in your browser. Your agent can run it for you. |
 | `pelta resume` | Lets the stopped loops of this project ask again. `pelta resume <id>` does it for one, from any folder. |
@@ -100,14 +100,19 @@ command, once per request:
 | `codex` | `codex exec` | Not yet |
 | anything else | `pelta runner set <name> <command...>` | |
 
-`pelta init` also connects Claude Code through its hooks. That adds three things: a new session learns
-in one line that Pelta is installed, an answer that arrives after your agent moved on is handed to it
-before it stops, and `pelta init`, `pelta runner set` and `pelta resume` are put to you for
-confirmation when an agent tries to run them.
+`pelta init` also connects Claude Code and Codex through their hooks, each where it is installed.
+That adds three things: a new session learns in one line that Pelta is installed, an answer that
+arrives after your agent moved on is handed to it before it stops, and `pelta init`,
+`pelta runner set` and `pelta resume` are left to you when an agent tries to run them. Claude Code
+asks you on the spot. Codex cannot ask from a hook, so it refuses the command and tells its agent to
+pass it to you. Codex also runs a hook only after you allowed it: type `/hooks` in Codex once.
+The Codex side is written from Codex's documentation and its command-line help, and has not been
+run in a signed-in Codex yet.
 
 After `pelta init`, an agent that Pelta starts for a request may run commands on its own, because
-running tests needs that, but may not edit files. Without `pelta init` it has whatever permissions
-you already gave that agent.
+running tests needs that. Claude Code may not edit files. Codex is held to its own sandbox: it may
+write inside the project and in Pelta's folder, where its answer goes, and nowhere else. Without
+`pelta init` an agent has whatever permissions you already gave it.
 
 ## What it costs
 

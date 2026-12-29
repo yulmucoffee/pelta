@@ -54,6 +54,9 @@ events and waits for it, so this time is added to every tool call.
   (1.26, 1.31, 1.58 to 1.60 ms): the screen adds nothing to a hook. Earlier in the day that older
   build measured 1.16, 1.23 and 1.51 ms on this machine, so a tenth of a millisecond here is the
   machine, not the program.
+- The same check after the program was split into `core`, `agents` and `screen` and Codex's hooks
+  were added, 300 runs each, twice: 1.26 to 1.35, 1.29 to 1.32 and 1.60 to 1.61 ms, against 1.23 to
+  1.26, 1.33 to 1.38 and 1.58 to 1.68 ms for the build before it. The file grew by 6 KB.
 - Linux 6.18 x86_64, 4 virtual cores (Intel Xeon 2.30 GHz), release build, 2026-12-29.
 - Pelta's own work is the difference from the first row: up to 0.35 ms.
 - The `check` workflow prints the same three rows for Linux, macOS and Windows runners on every pull
@@ -63,7 +66,7 @@ events and waits for it, so this time is added to every tool call.
 
 ## Binary size
 
-2.65 MB: `pelta` with SQLite and the screen's page built in, Linux x86_64, glibc. Release profile: `opt-level = 3`,
+2.66 MB: `pelta` with SQLite and the screen's page built in, Linux x86_64, glibc. Release profile: `opt-level = 3`,
 fat LTO, one codegen unit, `panic = "abort"`, stripped.
 
 ## The screen
@@ -99,3 +102,10 @@ Measured earlier the same day, scripts not yet in this repository:
 
 Not measured: an interactive session, where the person does see the confirmation and the question;
 Codex and Antigravity, which are not installed where these ran.
+
+## Codex
+
+Checked against `codex-cli 0.180.0` without signing in: `codex login status` prints `Not logged in`
+when nobody is signed in, and `codex exec` takes `--sandbox workspace-write` and `--add-dir <folder>`.
+Where its hooks are kept, what they receive and what they may answer is taken from Codex's own
+documentation. Not tried: a signed-in Codex answering a request, and Codex running Pelta's hooks.

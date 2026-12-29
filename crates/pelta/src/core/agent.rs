@@ -1,0 +1,93 @@
+//! What the core asks of an agent program. Each agent answers in one file under `agents/`.
+
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+
+pub trait Agent: Sync {
+    /// Its name in `pelta ask <name>`, which is also the name of its program.
+    fn name(&self) -> &'static str;
+    /// What people call it.
+    fn title(&self) -> &'static str;
+    /// Its own command for one request with nobody watching. `{prompt}` becomes the request and
+    /// `{store}` the folder Pelta keeps its file in.
+    fn command(&self) -> &'static [&'static str];
+    fn sign_in(&self) -> Option<SignIn> {
+        None
+    }
+    fn hooks(&self) -> Option<&dyn Hooks> {
+        None
+    }
+}
+
+/// How to ask an agent's own program whether its owner is signed in.
+pub struct SignIn {
+    pub check: &'static [&'static str],
+    /// What the check prints when nobody is signed in, compared without spaces or case.
+    pub signed_out: &'static str,
+    pub fix: &'static str,
+}
+
+/// An agent whose sessions Pelta can live in: it runs `pelta hook <id> <event>` at its own events.
+pub trait Hooks: Sync {
+    /// Its name in `pelta hook <id> <event>`.
+    fn id(&self) -> &'static str;
+    /// Where it keeps its hooks, or `None` when this computer has no home folder to look in.
+    fn file(&self) -> Option<PathBuf>;
+    fn connect(&self, file: &Path, exe: &str) -> Result<(), String>;
+    fn disconnect(&self, file: &Path) -> Result<(), String>;
+    fn is_connected(&self, file: &Path) -> bool;
+    /// What follows its name once it is connected, for the person who ran `pelta init`.
+    fn connected(&self) -> &'static str {
+        "connected from its next session"
+    }
+    /// Its command once its owner ran `pelta init`, and what they agreed to by it.
+    fn command_when_connected(&self) -> &'static [&'static str];
+    fn may(&self) -> &'static str;
+    /// True for the event that comes before a shell command, the only one too frequent to parse each time.
+    fn is_before_a_command(&self, event: &str) -> bool;
+    fn read<'a>(&self, event: &str, input: &'a Value) -> Option<Event<'a>>;
+    fn say(&self, event: &str, reply: Reply) -> Value;
+    /// Lets the commands this session runs later know which session they belong to, where the agent has a way.
+    fn remember(&self, _session: &str) {}
+}
+
+pub struct Event<'a> {
+    pub session: &'a str,
+    pub cwd: &'a str,
+    pub moment: Moment<'a>,
+}
+
+pub enum Moment<'a> {
+    /// A session began. `fresh` when nothing it carries over already holds Pelta's introduction.
+    Started { fresh: bool },
+    /// The agent is about to run this shell command.
+    Command(&'a str),
+    /// A step of the agent's turn just ended.
+    Step,
+    /// The agent is about to end its turn.
+    Ending,
+}
+
+pub enum Reply<'a> {
+    /// Words added to what the agent reads next.
+    Tell(&'a str),
+    /// The command it is about to run is its person's call.
+    PersonDecides,
+    /// The turn should not end yet: here is something to act on.
+    KeepGoing(&'a str),
+}
+
+pub fn all() -> &'static [&'static dyn Agent] {
+    crate::agents::ALL
+}
+
+pub fn named(name: &str) -> Option<&'static dyn Agent> {
+    all().iter().copied().find(|agent| agent.name() == name)
+}
+
+pub fn hooked(id: &str) -> Option<&'static dyn Hooks> {
+    all()
+        .iter()
+        .filter_map(|agent| agent.hooks())
+        .find(|hooks| hooks.id() == id)
+}
