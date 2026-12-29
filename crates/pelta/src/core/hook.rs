@@ -226,12 +226,15 @@ fn started(line: &str) -> Vec<Vec<String>> {
     commands
 }
 
-/// What a shell lets stand in front of the program a command starts.
+/// What a shell lets stand in front of the program a command starts: names it sets, words that
+/// start another program on the rest of the line, and their options.
 fn comes_before_a_program(word: &str) -> bool {
     let sets_a_name = word.split_once('=').is_some_and(|(name, _)| {
         !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
     });
+    let is_an_option = word.starts_with('-') || word.bytes().all(|c| c.is_ascii_digit());
     sets_a_name
+        || is_an_option
         || matches!(
             word,
             "sudo"
@@ -240,6 +243,12 @@ fn comes_before_a_program(word: &str) -> bool {
                 | "command"
                 | "nohup"
                 | "time"
+                | "timeout"
+                | "nice"
+                | "if"
+                | "elif"
+                | "while"
+                | "until"
                 | "then"
                 | "do"
                 | "else"
@@ -298,6 +307,11 @@ mod tests {
             "echo $(pelta resume)",
             "if true; then pelta resume; fi",
             "{ pelta resume; }",
+            "if pelta resume; then true; fi",
+            "until pelta resume; do sleep 1; done",
+            "sudo -n pelta init",
+            "timeout 5 pelta resume",
+            "nice -n 5 time -p pelta resume",
             "true\npelta resume",
         ] {
             assert!(is_for_a_person(command), "{command}");
