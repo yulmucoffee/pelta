@@ -49,6 +49,30 @@ impl World {
         String::from_utf8_lossy(&output.stdout).trim().to_string()
     }
 
+    /// Places in the team's part of the repository that belong to nobody in it.
+    fn strangers(&self, many: usize) {
+        use std::io::Write;
+        let (place, at) = self.places().remove(0);
+        let team = place.rsplit_once('/').unwrap().0;
+        let mut git = Command::new("git")
+            .arg("--git-dir")
+            .arg(self.root.join("hub.git"))
+            .args(["update-ref", "--stdin"])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = String::new();
+        for stranger in 0..many {
+            lines.push_str(&format!("update {team}/{stranger:064x} {at}\n"));
+        }
+        git.stdin
+            .take()
+            .unwrap()
+            .write_all(lines.as_bytes())
+            .unwrap();
+        assert!(git.wait().unwrap().success());
+    }
+
     fn hub(&self) -> String {
         let folder = self.root.join("hub.git").display().to_string();
         if cfg!(windows) {
@@ -665,12 +689,7 @@ fn places_nobody_in_the_team_owns_keep_no_member_from_anything() {
     world.sync("yuna");
     assert_eq!(world.sync("dana"), "team: dana (you), mina, yuna");
 
-    let (place, at) = world.places().remove(0);
-    let team = place.rsplit_once('/').unwrap().0.to_string();
-    for stranger in 0..200 {
-        world.git(&["update-ref", &format!("{team}/{stranger:064x}"), &at]);
-    }
-
+    world.strangers(200);
     assert_eq!(
         world.pelta("yuna", &["remove", "mina"]).out.lines().next(),
         Some("removed mina. What the team says from now on is closed to them.")
@@ -680,7 +699,21 @@ fn places_nobody_in_the_team_owns_keep_no_member_from_anything() {
         world.sync("mina"),
         "team: you are no longer in it (then: pelta leave)"
     );
+
+    world.strangers(9000);
     assert_eq!(world.invite("yuna", "eve").len(), 96);
+    assert_eq!(
+        world.pelta("yuna", &["remove", "dana"]).out.lines().next(),
+        Some("removed dana. What the team says from now on is closed to them.")
+    );
+    assert_eq!(
+        world.sync("dana"),
+        "team: you are no longer in it (then: pelta leave)"
+    );
+    assert_eq!(
+        world.sync("yuna"),
+        "team: yuna (you)\ninvited: eve (24 h left)"
+    );
 }
 
 /// A program named git that fails and says what a hostile server might.

@@ -218,7 +218,7 @@ impl Hub {
     /// many of the others are looked at, so making more of them keeps nobody but newcomers out.
     pub fn places(&self, members: &[Key]) -> Result<Vec<Place>, String> {
         let everything = format!("refs/pelta/{}/*", hex(&self.team));
-        let listed = self.listed(&self.git(
+        let whole = self.git(
             As::Me,
             &[
                 "ls-remote",
@@ -228,7 +228,14 @@ impl Hub {
                 &everything,
             ],
             None,
-        )?);
+        );
+        let listed = match whole {
+            Ok(lines) => self.listed(&lines),
+            // A list too long to take fails like a repository out of reach, so the members are
+            // asked for by name, which says which of the two it was.
+            Err(_) if !members.is_empty() => return self.places_of(members),
+            Err(unreachable) => return Err(unreachable),
+        };
         let (mut theirs, others): (Vec<Place>, Vec<Place>) = listed
             .into_iter()
             .partition(|place| members.contains(&place.member));

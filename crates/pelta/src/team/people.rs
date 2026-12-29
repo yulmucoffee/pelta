@@ -196,7 +196,7 @@ fn reachable_and_private(id: &[u8; 16], hub: &str, to_reach_it: &str) -> Result<
         Some(false) => place.places(&[]).err().map(|error| {
             cannot(
                 &error,
-                &format!("{to_reach_it} (`git ls-remote {address}` shows what git says), then run the same command again"),
+                &format!("{to_reach_it}, then run the same command again (what git itself says is for a person to read, in a terminal: git ls-remote {address})"),
             )
         }),
     };
