@@ -1,0 +1,29 @@
+name: check
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-features -- -D warnings
+      - run: cargo test --workspace --all-features
+      - name: Hook time on this runner, doing nothing
+        shell: bash
+        run: |
+          cargo build --release -p pelta-cli
+          cargo run --release -p pelta-probe -- "target/release/pelta${{ runner.os == 'Windows' && '.exe' || '' }}" 300
+      - name: Hook time on this runner, with one SQLite read
+        shell: bash
+        run: |
+          cargo build --release -p pelta-cli --features probe-sqlite
+          cargo run --release -p pelta-probe -- "target/release/pelta${{ runner.os == 'Windows' && '.exe' || '' }}" 300 "${{ runner.temp }}/probe.db"

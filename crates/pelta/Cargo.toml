@@ -1,0 +1,18 @@
+[package]
+name = "pelta-cli"
+description = "Pelta connector: the command agent hooks call"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "pelta"
+path = "src/main.rs"
+
+[features]
+# Measurement only: `pelta hook` also opens a local SQLite file and reads one row.
+probe-sqlite = ["dep:rusqlite"]
+
+[dependencies]
+rusqlite = { version = "0.37", features = ["bundled"], optional = true }
