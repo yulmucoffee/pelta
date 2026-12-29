@@ -3,6 +3,7 @@
 mod agents;
 mod core;
 mod screen;
+mod team;
 
 use crate::core::ask::{self, Outcome};
 use crate::core::{hook, init, person, run, store};
