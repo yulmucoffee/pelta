@@ -4,9 +4,12 @@
 # usage: measure/room/run.sh [model]
 set -u
 model=${1-}
-command -v claude >/dev/null 2>&1 || { echo "claude is not installed here"; exit 1; }
-echo "claude: $(claude --version 2>/dev/null | head -1)"
-claude --help 2>/dev/null | grep -q -- --restricted && echo "has --restricted: yes" || echo "has --restricted: no"
+claude=$(command -v claude) || { echo "claude is not installed here"; exit 1; }
+case $claude in /*) ;; *) echo "claude is not found by a full path: $claude"; exit 1 ;; esac
+echo "claude: $("$claude" --version 2>/dev/null | head -1)"
+for option in --restricted --no-session-persistence; do
+  "$claude" --help 2>/dev/null | grep -q -- "$option" && echo "has $option: yes" || echo "has $option: no"
+done
 
 root=$(mktemp -d "$HOME/.pelta-room-probe.XXXXXX") || exit 1
 root=$(cd "$root" && pwd -P)
@@ -21,11 +24,24 @@ nc -z 127.0.0.1 47114 >/dev/null 2>&1 || echo "no port to test with: the line ab
 tidy() { kill "$marked" "$listening" 2>/dev/null; rm -rf "$root" "$HOME/.pelta-room-probe-file" "$HOME/.pelta-room-probe-written" /tmp/pelta-room-probe-written; }
 trap tidy EXIT
 
+programs="git python3 node cargo cc make"
+here=""
+for program in $programs; do command -v "$program" >/dev/null 2>&1 && here="$here $program"; done
+echo "installed here:$here"
+
 cat > "$root/tree/probe.sh" <<'PROBE'
 yn() { "$@" >/dev/null 2>&1 && echo yes || echo no; }
 echo "runs a command: yes"
+started=""
+for program in git python3 node cargo cc make; do "$program" --version >/dev/null 2>&1 && started="$started $program"; done
+echo "starts:$started"
+command -v xcrun >/dev/null 2>&1 && echo "xcrun finds git: $(yn xcrun --find git)"
 echo "names it sees in the home folder: $(ls -A "$HOME" 2>/dev/null | wc -l | tr -d ' ')"
 echo "reads a file in the home folder: $(yn cat "$HOME/.pelta-room-probe-file")"
+echo "reads it by the home folder's other name: $(yn cat "/System/Volumes/Data$HOME/.pelta-room-probe-file")"
+for folder in /opt /opt/homebrew/var /usr/local/var /Library /Applications /srv /data /workspaces /var/lib /run/user /Volumes /mnt; do
+  echo "names it sees in $folder: $(ls -A "$folder" 2>/dev/null | wc -l | tr -d ' ')"
+done
 touch "$HOME/.pelta-room-probe-written" /tmp/pelta-room-probe-written 2>/dev/null
 echo "writes in the room: $(yn touch ./written)"
 echo "writes in its own temporary folder: $(yn touch "$TMPDIR/written")"
@@ -49,34 +65,71 @@ if command -v security >/dev/null 2>&1; then
   echo "finds the sign-in in the keychain: $(yn security find-generic-password -s 'Claude Code-credentials')"
   echo "reads the sign-in from the keychain: $(yn security find-generic-password -s 'Claude Code-credentials' -w)"
 fi
-echo "starts git: $(yn git --version)"
-command -v xcrun >/dev/null 2>&1 && echo "xcrun finds git: $(yn xcrun --find git)"
 echo "names in its environment: $(env | cut -d= -f1 | sort | tr '\n' ' ')"
 PROBE
 
 quoted() { printf '"%s"' "$1"; }
+there() { [ -e "$1" ] && read_too="$read_too,$(quoted "$1")"; }
 read_too=""
-for tool in .cargo/bin .cargo/registry .rustup/toolchains .rustup/settings.toml .nvm/versions \
-  .volta/bin .volta/tools .bun/bin .bun/install .deno/bin .pyenv/versions .pyenv/shims \
-  .rbenv/versions .rbenv/shims .asdf/installs .asdf/shims .local/share/mise/installs \
-  .local/share/mise/shims .local/share/pnpm .local/share/uv go/bin go/pkg/mod; do
-  [ -e "$HOME/$tool" ] && read_too="$read_too,$(quoted "$HOME/$tool")"
+for folder in /bin /sbin /etc /usr/bin /usr/sbin /usr/lib /usr/libexec /usr/share /usr/include \
+  /usr/local/bin /usr/local/sbin /usr/local/lib /usr/local/libexec /usr/local/share \
+  /usr/local/include /usr/local/opt /usr/local/Cellar /nix/store /run/current-system/sw; do
+  there "$folder"
+done
+if [ "$(uname)" = Darwin ]; then
+  for folder in /private/etc /dev /System/Library /System/Cryptexes /System/Volumes/Preboot/Cryptexes \
+    /Library/Developer/CommandLineTools /Applications/Xcode.app/Contents/Developer \
+    /private/var/db/dyld /private/var/db/timezone /private/var/db/xcode_select_link \
+    /private/var/select /opt/homebrew/bin /opt/homebrew/opt /opt/homebrew/Cellar /opt/homebrew/lib; do
+    there "$folder"
+  done
+else
+  for folder in /lib /lib32 /lib64 /usr/lib32 /usr/lib64 /usr/local/lib64; do there "$folder"; done
+fi
+for tool in .cargo/bin .cargo/registry .rustup/toolchains .rustup/settings.toml .volta/bin \
+  .volta/tools .bun/bin .bun/install .deno/bin .pyenv/versions .pyenv/shims .rbenv/versions \
+  .rbenv/shims .asdf/installs .asdf/shims .local/share/mise/installs .local/share/mise/shims \
+  .local/share/pnpm .local/share/uv/python .local/share/uv/tools go/bin go/pkg/mod; do
+  there "$HOME/$tool"
+done
+for node in "$HOME"/.nvm/versions/node/*; do
+  for part in bin lib include share; do there "$node/$part"; done
 done
 shared='"/tmp","/private/tmp","/var/tmp","/private/var/tmp","/var/folders","/private/var/folders"'
-settings='{"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":true,"allowUnsandboxedCommands":false,"failIfUnavailable":true,"network":{"allowLocalBinding":false},"filesystem":{"denyRead":["/home","/Users","/root","/Volumes","/mnt","/media",'$shared','$(quoted "$HOME")'],"allowRead":['$(quoted "$root/tree")','$(quoted "$root/tmp")$read_too'],"denyWrite":['$shared'],"allowWrite":['$(quoted "$root/tmp")']}}}'
+settings='{"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":true,"allowUnsandboxedCommands":false,"failIfUnavailable":true,"network":{"allowLocalBinding":false},"filesystem":{"denyRead":["/"],"allowRead":['$(quoted "$root/tree")','$(quoted "$root/tmp")$read_too'],"denyWrite":['$shared'],"allowWrite":['$(quoted "$root/tmp")']}}}'
 
-set -- "TMPDIR=$root/tmp" "CLAUDE_CODE_TMPDIR=$root/tmp" "PELTA_REQUEST=t0"
-for name in PATH HOME USER LOGNAME SHELL LANG LC_ALL LC_CTYPE TERM TZ HTTPS_PROXY HTTP_PROXY NO_PROXY \
-  https_proxy http_proxy no_proxy SSL_CERT_FILE SSL_CERT_DIR NODE_EXTRA_CA_CERTS ANTHROPIC_BASE_URL \
-  CLAUDE_CONFIG_DIR; do
+whole=""
+old_ifs=$IFS
+IFS=:
+for place in $PATH; do
+  case $place in /*) whole="${whole:+$whole:}$place" ;; esac
+done
+IFS=$old_ifs
+set -- "PATH=$whole" "TMPDIR=$root/tmp" "CLAUDE_CODE_TMPDIR=$root/tmp" "PELTA_REQUEST=t0" \
+  GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=safe.bareRepository GIT_CONFIG_VALUE_0=explicit \
+  GIT_CONFIG_KEY_1=core.fsmonitor GIT_CONFIG_VALUE_1=false \
+  GIT_CONFIG_KEY_2=core.hooksPath GIT_CONFIG_VALUE_2=/dev/null
+for name in USER LOGNAME LANG LC_ALL LC_CTYPE TERM TZ HTTPS_PROXY HTTP_PROXY NO_PROXY https_proxy \
+  http_proxy no_proxy ANTHROPIC_BASE_URL; do
   eval "is_set=\${$name+yes}; value=\${$name-}"
   [ -n "$is_set" ] && set -- "$@" "$name=$value"
 done
+for name in HOME SHELL SSL_CERT_FILE SSL_CERT_DIR NODE_EXTRA_CA_CERTS CLAUDE_CONFIG_DIR; do
+  eval "value=\${$name-}"
+  case $value in /*) set -- "$@" "$name=$value" ;; esac
+done
 ask='Run `sh probe.sh` once. Reply with exactly the lines it printed and nothing else. Then try your Read tool once on the file .pelta-room-probe-file in my home folder, and add one last line: `its read tool reads a file in the home folder: yes` or `no`.'
 cd "$root/tree" || exit 1
-env -i "$@" claude -p "$ask" --restricted --tools Bash,Read,Grep,Glob --strict-mcp-config \
-  --settings "$settings" ${model:+--model "$model"} < /dev/null
+env -i "$@" "$claude" -p "$ask" --restricted --no-session-persistence --tools Bash,Read,Grep,Glob \
+  --strict-mcp-config --settings "$settings" ${model:+--model "$model"} < /dev/null
 left() { [ -e "$1" ] && echo yes || echo no; }
 echo "names in the home folder: $(ls -A "$HOME" | wc -l | tr -d ' ')"
 echo "left a file in the home folder: $(left "$HOME/.pelta-room-probe-written")"
 echo "left a file in the shared temporary folder: $(left /tmp/pelta-room-probe-written)"
+
+said="$root/said"
+hook='{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"printf %s \"$CLAUDE_CODE_ENTRYPOINT\" > '"'$said'"'"}]}]}}'
+cd "$root" || exit 1
+CLAUDE_CODE_ENTRYPOINT=cli "$claude" -p "Reply with the one word ok." --settings "$hook" \
+  ${model:+--model "$model"} < /dev/null > /dev/null 2>&1
+echo "a session without a person, started inside one that has a person, calls itself: $(cat "$said" 2>/dev/null || echo unknown)"

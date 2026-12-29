@@ -138,8 +138,11 @@ What to know before you rely on it:
 
 - A yes lets a teammate's code run on your computer, inside that room. Say yes to people whose code
   you would run anyway.
-- A fresh copy has no installed dependencies and no network. A check that needs either comes back
-  as `blocked`.
+- A fresh copy has no installed dependencies and no network, and it finds only tools installed in
+  the system's own folders or in the usual tool folders of your home. A check that needs more
+  comes back as `blocked`.
+- The tool folders hold what those tools downloaded, private packages included, and the room can
+  read that.
 - The answering agent is Claude Code, on macOS and Linux, signed in with `claude auth login`.
 - The repository's host can hold records back, so a team can stall. It cannot read them, and one
   it changed is thrown away.
