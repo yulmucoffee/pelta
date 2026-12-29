@@ -6,6 +6,7 @@ pub mod ask;
 pub mod git;
 pub mod hook;
 pub mod init;
+pub mod person;
 pub mod run;
 pub mod store;
 pub mod text;

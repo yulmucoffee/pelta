@@ -1,6 +1,6 @@
 //! Claude Code.
 
-use super::json_hooks;
+use super::json_hooks::{self, Person};
 use crate::core::agent::{Agent, Event, Hooks, Reply, SignIn};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 pub struct ClaudeCode;
 
 const ID: &str = "claude-code";
+const UNGUARDED: &[&str] = &["claude", "-p", "{prompt}", "--allowedTools", "Bash"];
 
 impl Agent for ClaudeCode {
     fn name(&self) -> &'static str {
@@ -26,10 +27,18 @@ impl Agent for ClaudeCode {
             fix: "claude auth login",
         })
     }
+    fn marks(&self) -> &'static [&'static str] {
+        &["CLAUDECODE"]
+    }
     fn hooks(&self) -> Option<&dyn Hooks> {
         Some(self)
     }
 }
+
+/// Claude Code's own sandbox for the commands it runs: they write only inside the project and the
+/// temporary folder and reach no network, and only then do they run without a person's yes.
+/// A computer that cannot sandbox runs nothing rather than run unguarded.
+const SANDBOXED: &str = r#"{"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":true,"allowUnsandboxedCommands":false,"failIfUnavailable":true,"network":{"allowLocalBinding":true}}}"#;
 
 impl Hooks for ClaudeCode {
     fn id(&self) -> &'static str {
@@ -48,11 +57,34 @@ impl Hooks for ClaudeCode {
     fn is_connected(&self, file: &Path) -> bool {
         json_hooks::is_connected(file, ID)
     }
+    /// Claude Code has no sandbox on Windows, so there its commands are allowed as they are.
     fn command_when_connected(&self) -> &'static [&'static str] {
-        &["claude", "-p", "{prompt}", "--allowedTools", "Bash"]
+        if cfg!(windows) {
+            UNGUARDED
+        } else {
+            &["claude", "-p", "{prompt}", "--settings", SANDBOXED]
+        }
     }
     fn may(&self) -> &'static str {
-        "it may run commands on its own, but not edit files"
+        if cfg!(windows) {
+            "it may run any command on its own, including ones that change or delete files"
+        } else {
+            "it may run commands on its own inside Claude Code's sandbox: they can write in the project and the temporary folder, nowhere else, and reach no network"
+        }
+    }
+    fn commands_before(&self) -> &'static [&'static [&'static str]] {
+        if cfg!(windows) {
+            &[]
+        } else {
+            &[UNGUARDED]
+        }
+    }
+    fn also_needs(&self) -> &'static [&'static str] {
+        if cfg!(target_os = "linux") {
+            &["bwrap", "socat"]
+        } else {
+            &[]
+        }
     }
     fn is_before_a_command(&self, event: &str) -> bool {
         event == json_hooks::BEFORE_A_COMMAND
@@ -61,12 +93,12 @@ impl Hooks for ClaudeCode {
         json_hooks::read(event, input)
     }
     /// Claude Code asks the person itself, whatever its permission mode.
-    fn say(&self, event: &str, reply: Reply) -> Value {
+    fn say(&self, event: &str, input: &Value, reply: Reply) -> Value {
         json_hooks::say(
             event,
+            input,
             reply,
-            (
-                "ask",
+            Person::Asked(
                 "This Pelta command changes what your agents may do on their own. It is your call.",
             ),
         )

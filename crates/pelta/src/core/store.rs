@@ -4,7 +4,14 @@ use rusqlite::{Connection, OpenFlags};
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-const VERSION: i64 = 1;
+const VERSION: i64 = 2;
+/// What each store version adds to the one before it. Version 1 is `SCHEMA` without these.
+const STEPS: &[(i64, &str)] = &[(
+    2,
+    "ALTER TABLE requests ADD COLUMN note TEXT;
+UPDATE requests SET token = '';
+CREATE TABLE passes (hash TEXT PRIMARY KEY, expires INTEGER NOT NULL) WITHOUT ROWID;",
+)];
 
 const SCHEMA: &str = "
 CREATE TABLE sessions (id TEXT PRIMARY KEY, agent TEXT NOT NULL, cwd TEXT NOT NULL, state TEXT NOT NULL, seen INTEGER NOT NULL) WITHOUT ROWID;
@@ -17,49 +24,97 @@ CREATE TABLE runners (agent TEXT PRIMARY KEY, argv TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE alerts (id INTEGER PRIMARY KEY, project TEXT NOT NULL, body TEXT NOT NULL, created INTEGER NOT NULL);
 ";
 
-pub fn home() -> PathBuf {
-    if let Some(home) = std::env::var_os("PELTA_HOME") {
-        return PathBuf::from(home);
+/// `None` when this computer names no home folder. Pelta then keeps nothing rather than guess a place.
+pub fn home() -> Option<PathBuf> {
+    if let Some(home) = std::env::var_os("PELTA_HOME").filter(|home| !home.is_empty()) {
+        return Some(PathBuf::from(home));
     }
     std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(".pelta")
+        .filter(|home| !home.is_empty())
+        .map(|home| PathBuf::from(home).join(".pelta"))
 }
 
 pub fn open() -> Result<Connection, String> {
-    let home = home();
+    let home = home().ok_or("this computer names no home folder to keep Pelta's file in")?;
     std::fs::create_dir_all(&home).map_err(|e| format!("cannot create {}: {e}", home.display()))?;
+    only_mine(&home, true);
     let path = home.join("pelta.db");
     let db = Connection::open(&path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+    only_mine(&path, false);
     let _ = db.busy_timeout(Duration::from_secs(5));
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .map_err(|e| e.to_string())?;
-    if version == 0 {
-        db.execute_batch(&format!(
-            "PRAGMA journal_mode = WAL; BEGIN; {SCHEMA} PRAGMA user_version = {VERSION}; COMMIT;"
-        ))
-        .map_err(|e| format!("cannot set up {}: {e}", path.display()))?;
-    } else if version != VERSION {
+    if version > VERSION {
         return Err(format!(
             "{} was written by a newer pelta (store version {version})",
             path.display()
         ));
     }
+    let mut changes = String::new();
+    if version == 0 {
+        changes.push_str("PRAGMA journal_mode = WAL; BEGIN IMMEDIATE;");
+        changes.push_str(SCHEMA);
+    } else if version < VERSION {
+        changes.push_str("BEGIN IMMEDIATE;");
+    }
+    for (_, step) in STEPS.iter().filter(|(to, _)| *to > version.max(1)) {
+        changes.push_str(step);
+    }
+    if !changes.is_empty() {
+        changes.push_str(&format!("PRAGMA user_version = {VERSION}; COMMIT;"));
+        if let Err(error) = db.execute_batch(&changes) {
+            let _ = db.execute_batch("ROLLBACK");
+            // Two commands started at once both saw the old version. The slower one finds the work done.
+            let now: i64 = db
+                .query_row("PRAGMA user_version", [], |row| row.get(0))
+                .unwrap_or(0);
+            if now != VERSION {
+                return Err(format!("cannot set up {}: {error}", path.display()));
+            }
+        }
+    }
     Ok(db)
+}
+
+/// Requests, answers and what agents printed are nobody else's to read on a shared computer.
+pub fn only_mine(path: &std::path::Path, is_folder: bool) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = if is_folder { 0o700 } else { 0o600 };
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode));
+    }
+    #[cfg(not(unix))]
+    let _ = (path, is_folder);
+}
+
+/// Unpredictable bytes from the operating system, as lowercase hex.
+pub fn random(bytes: usize) -> Result<String, String> {
+    let mut buffer = vec![0u8; bytes];
+    getrandom::fill(&mut buffer)
+        .map_err(|e| format!("the operating system gave no random numbers: {e}"))?;
+    Ok(buffer.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 /// For hooks: opens the store only if it already exists, so a machine that never used Pelta pays nothing.
 pub fn open_existing() -> Option<Connection> {
-    let path = home().join("pelta.db");
+    let path = home()?.join("pelta.db");
     let db = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .ok()?;
     let _ = db.busy_timeout(Duration::from_millis(200));
+    let version: i64 = db
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .ok()?;
+    // A store an older pelta left is brought up to date once, by whichever of us meets it first.
+    if version != VERSION {
+        drop(db);
+        return open().ok();
+    }
     Some(db)
 }
 
@@ -68,4 +123,16 @@ pub fn now() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_random_value_is_another() {
+        let (one, other) = (random(16).unwrap(), random(16).unwrap());
+        assert_eq!(one.len(), 32);
+        assert_ne!(one, other);
+    }
 }

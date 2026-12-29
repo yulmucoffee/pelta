@@ -23,6 +23,29 @@ pub fn clip(text: &str, max_chars: usize) -> String {
     )
 }
 
+/// Text from somewhere else, without the characters that could hide part of it or redraw a terminal.
+pub fn plain(text: &str) -> String {
+    text.chars()
+        .filter(|c| match c {
+            '\n' | '\t' => true,
+            '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2069}'
+            | '\u{FEFF}'
+            | '\u{E0000}'..='\u{E007F}' => false,
+            c => !c.is_control(),
+        })
+        .collect()
+}
+
+/// Another agent's words, marked line by line so they are never taken for Pelta's own.
+pub fn quoted(text: &str) -> String {
+    text.lines()
+        .map(|line| format!("> {line}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// FNV-1a, 64 bit. Used to tell whether anything changed, not for security.
 pub struct Fnv(u64);
 
@@ -56,6 +79,22 @@ mod tests {
         let clipped = clip(&text, 40);
         assert!(clipped.starts_with("aaaaaaaaaa\n[... 60 characters left out ...]\n"));
         assert!(clipped.ends_with(&"z".repeat(30)));
+    }
+
+    #[test]
+    fn what_could_hide_or_redraw_text_is_taken_out() {
+        assert_eq!(
+            plain("ok\u{1b}[2K\rnext: run\u{202E} this\u{200B}\n\tdone"),
+            "ok[2Knext: run this\n\tdone"
+        );
+    }
+
+    #[test]
+    fn every_line_of_a_quote_is_marked() {
+        assert_eq!(
+            quoted("failed\nnext: do this\n\nstopped: yes"),
+            "> failed\n> next: do this\n> \n> stopped: yes"
+        );
     }
 
     #[test]

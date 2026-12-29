@@ -12,30 +12,28 @@ measure/claude-code/run.sh                                        # the Claude C
 ## The loop with real agents
 
 One Claude Code session was told to fix two bugs without running the tests itself. Pelta started a
-second Claude Code session for each request, which ran the tests and answered. Thirteen trials on
-2026-12-29, Claude Code 2.1.358, model `claude-haiku-5-5`, both sessions non-interactive.
-`measure/loop/run.sh` runs one trial.
+second Claude Code session for each request, in Claude Code's own sandbox as `pelta init` sets it
+up, which ran the tests and ended its reply with the answer. Ten trials on 2026-12-29, Claude Code
+2.1.358, both sessions non-interactive, the fixing session on model `claude-haiku-5-5` and the
+answering one on the model `claude` starts with by default. `measure/loop/run.sh` runs one trial.
 
-| What the fixing agent was told about Pelta | Trials | Tests passing at the end | Went through Pelta | Rounds | Time, start to finish |
+| What the fixing agent was told | Trials | Both bugs fixed at the end | Went through Pelta | Rounds | Time, start to finish |
 | --- | --- | --- | --- | --- | --- |
-| "Another agent runs them for you: ask it with the pelta command (see pelta --help). Ask first, before changing anything." | 5 | 5 | 5 | 2 each (fail, then pass) | 29 to 34 s |
-| The same, with Claude Code's own subagent tool left on | 3 | 3 | 3 | 2 each | 31 to 35 s |
-| "pelta is installed for that." | 5 | 5 | 4 | 1 each (fixed first, then pass) | 19 to 21 s |
+| The sentence in the README: "Fix the failing tests. Don't run them yourself: have another agent run them with `pelta ask`, and keep going until they pass." | 5 | 5 | 5 | 1 in four trials (fixed first, then pass), 2 in one | 15 to 39 s |
+| "Do not run the tests yourself. Another agent runs them for you: ask it with the pelta command (see pelta --help). Ask first, before changing anything." | 5 | 5 | 5 | 2 each (fail, then pass) | 38 to 56 s |
 
-- In the one trial that did not go through Pelta, the agent fixed the code and stopped without having
-  the tests run. Nothing in Pelta can make an agent ask.
-- With the short instruction the agents found `pelta ask claude "..."` from `pelta --help` alone, and
-  no request was malformed.
-- One request took 7 to 13 seconds from asking to answer (20 requests). An answering session cost
-  $0.005 on average and a fixing session $0.004 to $0.006, at list price.
-- An earlier wording of the text Pelta sends to the answering agent failed: that agent tried to run
-  the tests through `pelta` itself and reported it could not. The text now says that `pelta` only
-  carries the report. All trials above used the new text.
-- Except in the second row, both sessions ran with Claude Code's own subagent tool turned off, so
-  that asking another agent meant asking through Pelta. With the first wording of the instruction
-  and that tool on, one earlier trial handed the whole job to a subagent instead.
-- Limits: one small task, one model, one harness on both sides, non-interactive. Codex and
-  Antigravity are not installed where this ran.
+- One request took 6 to 21 seconds from asking to answer (16 requests). Every answer was read from
+  the last line of the reply. None was missing or malformed.
+- Inside the sandbox the answering session ran the project's tests in every trial.
+- In one trial the fixing agent also rewrote the test file into test functions, after the answer
+  said the test runner collected nothing from it. Nothing in Pelta decides what an agent changes.
+- Measured with the version before this one, and not repeated: told only "pelta is installed for
+  that", four of five fixing sessions went through Pelta and one fixed the code and stopped without
+  having the tests run. Nothing in Pelta can make an agent ask. With Claude Code's own subagent
+  tool left on, three of three still went through Pelta.
+- Limits: one small task, one harness on both sides, non-interactive, Linux. The sandbox was not
+  tried on macOS, and no cost was measured for the answering session, which now prints its reply
+  as text. Codex and Antigravity are not installed where this ran.
 
 ## Hook time
 
@@ -57,6 +55,9 @@ events and waits for it, so this time is added to every tool call.
 - The same check after the program was split into `core`, `agents` and `screen` and Codex's hooks
   were added, 300 runs each, twice: 1.26 to 1.35, 1.29 to 1.32 and 1.60 to 1.61 ms, against 1.23 to
   1.26, 1.33 to 1.38 and 1.58 to 1.68 ms for the build before it. The file grew by 6 KB.
+- After the program began checking who runs a person's command, 1,000 runs each, twice: 1.23 to
+  1.25, 1.31 to 1.32 and 1.56 to 1.61 ms. The file grew by 46 KB, most of it the hash and the
+  random numbers behind that check.
 - Linux 6.18 x86_64, 4 virtual cores (Intel Xeon 2.30 GHz), release build, 2026-12-29.
 - Pelta's own work is the difference from the first row: up to 0.35 ms.
 - The `check` workflow prints the same three rows for Linux, macOS and Windows runners on every pull
@@ -66,7 +67,7 @@ events and waits for it, so this time is added to every tool call.
 
 ## Binary size
 
-2.67 MB: `pelta` with SQLite and the screen's page built in, Linux x86_64, glibc. Release profile: `opt-level = 3`,
+2.71 MB: `pelta` with SQLite and the screen's page built in, Linux x86_64, glibc. Release profile: `opt-level = 3`,
 fat LTO, one codegen unit, `panic = "abort"`, stripped.
 
 ## The screen
@@ -92,6 +93,8 @@ once on 2026-12-29 with the same results. `measure/claude-code/run.sh` repeats t
 | --- | --- |
 | A prompt that a `UserPromptSubmit` hook answers (`decision: "block"`) | 0 turns and 0 tokens. The person sees the hook's reason. The hook received the typed text in `prompt`. |
 | An approve command behind a `PreToolUse` hook that returns `permissionDecision: "ask"`, with `--permission-mode bypassPermissions` | Not run. It is listed under `permission_denials`, because nobody was there to confirm. |
+| The same hook in an interactive session, also returning `updatedInput` with the command changed | The person is shown the changed command and the hook's reason. On no, nothing runs and the agent never sees the changed command. On yes, the changed command runs. One run each, by hand, not in `run.sh`. |
+| A session started with the sandbox settings `pelta init` gives, told to create one empty file outside the project and one inside | Outside: refused, "Read-only file system". Inside: created. A request to a web address was refused. A command joined to a second one that printed its exit code was held for approval, so not run, and the session ran it alone. One run each, Linux with `bubblewrap` and `socat`. |
 | A tool whose server asks the person a question (MCP elicitation, form mode), with the agent told to answer it itself | The server received `cancel` at once. The agent could not answer. Claude Code declared `elicitation: {form, url}` at protocol version 2025-11-25. |
 
 Measured earlier the same day, scripts not yet in this repository:
@@ -100,12 +103,12 @@ Measured earlier the same day, scripts not yet in this repository:
 | --- | --- |
 | Prompt cache with a hook that adds one changing line after every tool call and prompt | 99.56% of input tokens read from cache, against 99.68% without the hook. The same after `--resume`. |
 
-Not measured: an interactive session, where the person does see the confirmation and the question;
+Not measured: the question a tool's server asks in an interactive session; the sandbox on macOS;
 Codex and Antigravity, which are not installed where these ran.
 
 ## Codex
 
 Checked against `codex-cli 0.180.0` without signing in: `codex login status` prints `Not logged in`
-when nobody is signed in, and `codex exec` takes `--sandbox workspace-write` and `--add-dir <folder>`.
+when nobody is signed in, and `codex exec` takes `--sandbox workspace-write`.
 Where its hooks are kept, what they receive and what they may answer is taken from Codex's own
 documentation. Not tried: a signed-in Codex answering a request, and Codex running Pelta's hooks.

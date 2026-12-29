@@ -5,7 +5,9 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 fn git(cwd: &Path, args: &[&str]) -> Option<Vec<u8>> {
+    // A repository's settings can name a program for git to start. Reading one never needs that.
     let output = Command::new("git")
+        .args(["-c", "core.fsmonitor=false"])
         .args(args)
         .current_dir(cwd)
         .stdin(Stdio::null())
@@ -60,7 +62,7 @@ pub fn fingerprint(cwd: &Path) -> Option<String> {
     git(cwd, &["rev-parse", "--git-dir"])?;
     let mut hash = Fnv::new();
     hash.add(&git(cwd, &["rev-parse", "HEAD"]).unwrap_or_default());
-    hash.add(&git(cwd, &["diff", "HEAD", "--no-ext-diff"]).unwrap_or_default());
+    hash.add(&git(cwd, &["diff", "HEAD", "--no-ext-diff", "--no-textconv"]).unwrap_or_default());
     let root = git(cwd, &["rev-parse", "--show-toplevel"])
         .and_then(|out| String::from_utf8(out).ok())
         .map(|out| out.trim().to_string())?;

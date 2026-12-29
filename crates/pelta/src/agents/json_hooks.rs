@@ -64,23 +64,55 @@ pub fn read<'a>(event: &str, input: &'a Value) -> Option<Event<'a>> {
     })
 }
 
-/// `person` is how this agent leaves a command to its person: the decision it understands, and the reason shown with it.
-pub fn say(event: &str, reply: Reply, person: (&str, &str)) -> Value {
+/// How an agent leaves a command to its person.
+pub enum Person {
+    /// It shows the person the command and these words, and runs the command only on their yes.
+    Asked(&'static str),
+    /// It cannot ask from a hook: the command is refused with these words.
+    Told(&'static str),
+}
+
+pub fn say(event: &str, input: &Value, reply: Reply, person: Person) -> Value {
+    let decision = |decision: &str, reason: &str| {
+        json!({"hookSpecificOutput": {
+            "hookEventName": event,
+            "permissionDecision": decision,
+            "permissionDecisionReason": reason
+        }})
+    };
     match reply {
         Reply::Tell(text) => json!({"hookSpecificOutput": {
             "hookEventName": event,
             "additionalContext": text
         }}),
-        Reply::PersonDecides => json!({"hookSpecificOutput": {
-            "hookEventName": event,
-            "permissionDecision": person.0,
-            "permissionDecisionReason": person.1
-        }}),
+        Reply::PersonDecides { command } => match person {
+            Person::Asked(reason) => {
+                let mut said = decision("ask", reason);
+                let mut tool_input = input
+                    .get("tool_input")
+                    .cloned()
+                    .unwrap_or_else(|| json!({}));
+                tool_input["command"] = json!(command);
+                said["hookSpecificOutput"]["updatedInput"] = tool_input;
+                said
+            }
+            Person::Told(reason) => decision("deny", reason),
+        },
+        Reply::Refuse(reason) => decision("deny", reason),
         Reply::KeepGoing(text) => json!({"decision": "block", "reason": text}),
     }
 }
 
 fn change(file: &Path, id: &str, exe: Option<&str>) -> Result<(), String> {
+    // The agent runs the hook through a shell, with Pelta's path in double quotes.
+    let changed_by_a_shell = if cfg!(windows) { "\"$`\n" } else { "\"$`\\\n" };
+    if let Some(odd) = exe.and_then(|exe| exe.chars().find(|c| changed_by_a_shell.contains(*c))) {
+        return Err(format!(
+            "pelta is installed under a path with `{odd}` in it, which a shell would change\nnext: move pelta to a plain path such as ~/.local/bin, then run this again"
+        ));
+    }
+    // A settings file that is a link stays a link: the change goes to the file it points at.
+    let file = &std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
     let mut settings = read_file(file)?;
     let root = settings.as_object_mut().ok_or_else(|| {
         format!(
@@ -114,7 +146,23 @@ fn write_file(path: &Path, settings: &Value) -> Result<(), String> {
     }
     let text = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())? + "\n";
     let temp = path.with_extension("json.pelta-tmp");
-    std::fs::write(&temp, text).map_err(|e| format!("cannot write {}: {e}", temp.display()))?;
+    let cannot = |e: std::io::Error| format!("cannot write {}: {e}", temp.display());
+    let _ = std::fs::remove_file(&temp);
+    let mut new = std::fs::OpenOptions::new();
+    new.write(true).create_new(true);
+    // People keep keys in these files. A new one is theirs alone, and an old one keeps the mode it had.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mode = std::fs::metadata(path).map_or(0o600, |meta| meta.permissions().mode() & 0o777);
+        new.mode(mode);
+    }
+    std::io::Write::write_all(&mut new.open(&temp).map_err(cannot)?, text.as_bytes())
+        .map_err(cannot)?;
+    #[cfg(unix)]
+    if let Ok(meta) = std::fs::metadata(path) {
+        let _ = std::fs::set_permissions(&temp, meta.permissions());
+    }
     std::fs::rename(&temp, path).map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 

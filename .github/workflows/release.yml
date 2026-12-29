@@ -12,7 +12,7 @@ jobs:
       tag: ${{ steps.read.outputs.tag }}
       unreleased: ${{ steps.read.outputs.unreleased }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - id: read
         run: |
           tag="v$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
@@ -36,7 +36,7 @@ jobs:
           - { os: windows-latest, target: x86_64-pc-windows-msvc }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: rustup target add ${{ matrix.target }}
       - if: matrix.target == 'x86_64-unknown-linux-musl'
         run: sudo apt-get update && sudo apt-get install -y musl-tools
@@ -52,7 +52,7 @@ jobs:
           else
             tar -czf "../../../pelta-${{ matrix.target }}.tar.gz" pelta LICENSE THIRD-PARTY-LICENSES
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: pelta-${{ matrix.target }}
           path: pelta-${{ matrix.target }}.*
@@ -62,11 +62,15 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: install.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           merge-multiple: true
       - run: sha256sum pelta-* > checksums.txt
-      - run: gh release create "$TAG" pelta-* checksums.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TAG" --generate-notes
+      - run: gh release create "$TAG" pelta-* checksums.txt install.sh --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TAG" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}

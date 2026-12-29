@@ -96,15 +96,14 @@ fn what_to_try(db: &Connection) -> String {
     lines.join("\n")
 }
 
-/// True for a command Pelta itself gives this agent, with or without `pelta init`.
-pub fn is_standard(name: &str, command: &str) -> bool {
-    agent::named(name).is_some_and(|agent| {
-        let connected = agent.hooks().map(|hooks| hooks.command_when_connected());
-        [Some(agent.command()), connected]
-            .iter()
-            .flatten()
-            .any(|standard| standard.join(" ") == command)
-    })
+/// True while Pelta is not set up on this computer: no agent connected, no command a person chose.
+/// Then there is nothing for `pelta init` to change behind a person's back.
+pub fn is_first(db: &Connection) -> bool {
+    let connected = agent::all()
+        .iter()
+        .filter_map(|agent| agent.hooks())
+        .any(|hooks| link(hooks) == "connected");
+    !connected && !run::has_a_chosen_command(db)
 }
 
 /// Whether this agent is on this computer, and whether Pelta's hooks are in its file.

@@ -8,11 +8,15 @@ pub trait Agent: Sync {
     fn name(&self) -> &'static str;
     /// What people call it.
     fn title(&self) -> &'static str;
-    /// Its own command for one request with nobody watching. `{prompt}` becomes the request and
-    /// `{store}` the folder Pelta keeps its file in.
+    /// Its own command for one request with nobody watching. `{prompt}` becomes the request.
     fn command(&self) -> &'static [&'static str];
     fn sign_in(&self) -> Option<SignIn> {
         None
+    }
+    /// Names it sets in the environment of the commands it runs, so Pelta can tell an agent's
+    /// command from one a person typed.
+    fn marks(&self) -> &'static [&'static str] {
+        &[]
     }
     fn hooks(&self) -> Option<&dyn Hooks> {
         None
@@ -43,10 +47,19 @@ pub trait Hooks: Sync {
     /// Its command once its owner ran `pelta init`, and what they agreed to by it.
     fn command_when_connected(&self) -> &'static [&'static str];
     fn may(&self) -> &'static str;
+    /// Commands earlier versions gave it at `pelta init`. A store that still holds one gets today's.
+    fn commands_before(&self) -> &'static [&'static [&'static str]] {
+        &[]
+    }
+    /// Programs the connected command cannot do without on this computer, besides the agent itself.
+    fn also_needs(&self) -> &'static [&'static str] {
+        &[]
+    }
     /// True for the event that comes before a shell command, the only one too frequent to parse each time.
     fn is_before_a_command(&self, event: &str) -> bool;
     fn read<'a>(&self, event: &str, input: &'a Value) -> Option<Event<'a>>;
-    fn say(&self, event: &str, reply: Reply) -> Value;
+    /// `input` is what the agent sent for this event, for a reply that hands part of it back.
+    fn say(&self, event: &str, input: &Value, reply: Reply) -> Value;
     /// Lets the commands this session runs later know which session they belong to, where the agent has a way.
     fn remember(&self, _session: &str) {}
 }
@@ -71,8 +84,11 @@ pub enum Moment<'a> {
 pub enum Reply<'a> {
     /// Words added to what the agent reads next.
     Tell(&'a str),
-    /// The command it is about to run is its person's call.
-    PersonDecides,
+    /// The command it is about to run is its person's call. `command` is the same command carrying
+    /// a pass, for an agent that can put it in front of its person.
+    PersonDecides { command: &'a str },
+    /// The command it is about to run must not run. The words say what to do instead.
+    Refuse(&'a str),
     /// The turn should not end yet: here is something to act on.
     KeepGoing(&'a str),
 }
