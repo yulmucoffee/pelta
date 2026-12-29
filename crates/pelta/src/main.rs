@@ -1,54 +1,217 @@
-//! `pelta`: the command agent hooks call.
-//!
-//! Step 0 only measures. `pelta hook <event>` reads the hook's JSON from stdin and exits
-//! without printing, which is the fastest a hook can be. With the `probe-sqlite` feature it
-//! also opens the local copy and reads one row, which is the least a real hook will do.
+//! `pelta`: lets one coding agent ask another and get the answer back, without a person carrying it.
 
-use std::io::Read;
+mod ask;
+mod git;
+mod hook;
+mod init;
+mod run;
+mod store;
+mod text;
+
+use ask::Outcome;
 use std::process::ExitCode;
 
-/// Hook input is small JSON. Anything larger is not ours to read.
-const STDIN_LIMIT: u64 = 1 << 20;
+const HELP: &str = "\
+pelta: agents asking each other, without a person in between
+
+  pelta ask <agent> \"<request>\"   another agent checks it and you get its answer
+                                   e.g. pelta ask claude \"run the tests and report what fails\"
+  pelta wait <id>                  keep waiting for an answer
+  pelta answer --pass|--fail|--blocked \"<result>\"   reply to the request you were sent
+  pelta status                     what is open, and what waits on a person
+
+for people:
+  pelta init                       connect your agents (run once)
+  pelta runner [set <agent> <command...>]   which command starts each agent
+  pelta resume                     let a stopped loop ask again";
 
 fn main() -> ExitCode {
-    let mut args = std::env::args().skip(1);
-    match args.next().as_deref() {
-        Some("--version") | Some("-V") => {
-            println!("pelta {}", env!("CARGO_PKG_VERSION"));
-            ExitCode::SUCCESS
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let outcome = match args.as_slice() {
+        ["hook", agent, event] => {
+            hook::hook(agent, event);
+            return ExitCode::SUCCESS;
         }
-        Some("hook") => {
-            hook();
-            // A hook never fails the agent's turn: whatever went wrong, the agent carries on.
-            ExitCode::SUCCESS
+        ["run", id] => {
+            if let Some(id) = ask::parse_id(id) {
+                run::run(id);
+            }
+            return ExitCode::SUCCESS;
         }
-        _ => {
-            eprintln!("usage: pelta hook <event> | pelta --version");
-            ExitCode::from(2)
+        ["--version"] | ["-V"] => done(format!("pelta {}", env!("CARGO_PKG_VERSION"))),
+        [] | ["--help"] | ["-h"] | ["help"] => done(HELP.to_string()),
+        ["ask", rest @ ..] => command_ask(rest),
+        ["wait", rest @ ..] => command_wait(rest),
+        ["answer", rest @ ..] => command_answer(rest),
+        ["status"] => with_store(|db, cwd| ask::status(db, cwd)),
+        ["resume"] => with_store(|db, cwd| ask::resume(db, cwd)),
+        ["runner"] => with_store(|db, _| done(run::list(db))),
+        ["runner", "set", agent, command @ ..] if !command.is_empty() => with_store(|db, _| {
+            let command: Vec<String> = command.iter().map(|part| part.to_string()).collect();
+            match run::set(db, agent, &command) {
+                Ok(()) => done(format!(
+                    "{agent}: {}",
+                    run::argv(db, agent).unwrap_or_default().join(" ")
+                )),
+                Err(error) => cannot(&error, "run the same command again"),
+            }
+        }),
+        ["init", rest @ ..] => command_init(rest),
+        #[cfg(feature = "dev-fake")]
+        ["fake", mode, ..] => fake(mode),
+        [other, ..] => cannot(&format!("no command `{other}`"), "pelta --help"),
+    };
+    if !outcome.text.is_empty() {
+        if outcome.code == 2 {
+            eprintln!("{}", outcome.text);
+        } else {
+            println!("{}", outcome.text);
         }
+    }
+    ExitCode::from(outcome.code)
+}
+
+fn done(text: String) -> Outcome {
+    Outcome { text, code: 0 }
+}
+
+fn cannot(what: &str, next: &str) -> Outcome {
+    Outcome {
+        text: format!("error: {what}\nnext: {next}"),
+        code: 2,
     }
 }
 
-fn hook() {
-    let mut input = Vec::new();
-    let _ = std::io::stdin().take(STDIN_LIMIT).read_to_end(&mut input);
-    #[cfg(feature = "probe-sqlite")]
-    probe_sqlite();
+fn with_store(f: impl FnOnce(&mut rusqlite::Connection, &std::path::Path) -> Outcome) -> Outcome {
+    let cwd = match std::env::current_dir() {
+        Ok(cwd) => cwd,
+        Err(error) => {
+            return cannot(
+                &format!("cannot read the current folder: {error}"),
+                "cd into your project",
+            )
+        }
+    };
+    match store::open() {
+        Ok(mut db) => f(&mut db, &cwd),
+        Err(error) => cannot(
+            &error,
+            "check that folder can be written, or set PELTA_HOME to one that can",
+        ),
+    }
 }
 
-#[cfg(feature = "probe-sqlite")]
-fn probe_sqlite() {
-    use rusqlite::{Connection, OpenFlags};
-    let Some(path) = std::env::var_os("PELTA_PROBE_DB") else {
-        return;
+fn take_wait<'a>(args: &[&'a str]) -> Result<(Vec<&'a str>, Option<u64>), Outcome> {
+    let mut rest = Vec::new();
+    let mut wait = None;
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if *arg == "--wait" {
+            match iter.next().and_then(|v| v.parse().ok()) {
+                Some(seconds) => wait = Some(seconds),
+                None => {
+                    return Err(cannot(
+                        "--wait needs a number of seconds",
+                        "pelta wait <id> --wait 60",
+                    ))
+                }
+            }
+        } else {
+            rest.push(*arg);
+        }
+    }
+    Ok((rest, wait))
+}
+
+fn command_ask(args: &[&str]) -> Outcome {
+    let (rest, wait) = match take_wait(args) {
+        Ok(parsed) => parsed,
+        Err(outcome) => return outcome,
     };
-    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let Ok(db) = Connection::open_with_flags(path, flags) else {
-        return;
+    match rest.as_slice() {
+        [agent, body @ ..] if !body.is_empty() => {
+            let body = body.join(" ");
+            with_store(|db, cwd| ask::ask(db, cwd, agent, &body, wait))
+        }
+        _ => cannot(
+            "ask needs an agent and a request",
+            "pelta ask claude \"run the tests and report\"",
+        ),
+    }
+}
+
+fn command_wait(args: &[&str]) -> Outcome {
+    let (rest, wait) = match take_wait(args) {
+        Ok(parsed) => parsed,
+        Err(outcome) => return outcome,
     };
-    let _: Result<i64, _> = db.query_row(
-        "SELECT seq FROM changes WHERE project = ?1 ORDER BY seq DESC LIMIT 1",
-        ["demo"],
-        |row| row.get(0),
-    );
+    match rest.as_slice() {
+        [id] => match ask::parse_id(id) {
+            Some(id) => with_store(|db, _| ask::wait_for(db, id, wait.unwrap_or(100))),
+            None => cannot(&format!("`{id}` is not a request id"), "pelta status"),
+        },
+        _ => cannot("wait needs a request id", "pelta status"),
+    }
+}
+
+fn command_answer(args: &[&str]) -> Outcome {
+    let usage = || {
+        cannot(
+            "answer needs one of --pass, --fail, --blocked and a result",
+            "pelta answer --fail \"<what failed>\"",
+        )
+    };
+    let mut id = None;
+    let mut state = None;
+    let mut words = Vec::new();
+    for arg in args {
+        match *arg {
+            "--pass" | "--fail" | "--blocked" if state.is_none() => state = Some(&arg[2..]),
+            word if state.is_none() && id.is_none() && ask::parse_id(word).is_some() => {
+                id = ask::parse_id(word)
+            }
+            word => words.push(word),
+        }
+    }
+    let Some(state) = state else { return usage() };
+    with_store(|db, _| ask::answer(db, id, state, &words.join(" ")))
+}
+
+fn command_init(args: &[&str]) -> Outcome {
+    let mut file = None;
+    let mut remove = false;
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        match *arg {
+            "--remove" => remove = true,
+            "--file" => file = iter.next().copied(),
+            other => return cannot(&format!("init does not take `{other}`"), "pelta init"),
+        }
+    }
+    with_store(|db, _| match init::init(db, file, remove) {
+        Ok(text) => done(text),
+        Err(error) if error.contains("\nnext: ") => Outcome {
+            text: format!("error: {error}"),
+            code: 2,
+        },
+        Err(error) => cannot(&error, "pelta --help"),
+    })
+}
+
+/// Tests only: stands in for another agent. Started by `pelta run` like a real one.
+#[cfg(feature = "dev-fake")]
+fn fake(mode: &str) -> Outcome {
+    let answer = |state: &str, text: &str| with_store(|db, _| ask::answer(db, None, state, text));
+    match mode {
+        "pass" => answer("pass", "all tests passed"),
+        "fail" => answer("fail", "test_total failed: expected 4, got 5"),
+        "blocked" => answer("blocked", "no test command in this repository"),
+        "slow" => {
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            answer("pass", "all tests passed")
+        }
+        // Leaves without answering, as an agent that crashed or forgot would.
+        _ => done("I looked around and then stopped.".to_string()),
+    }
 }

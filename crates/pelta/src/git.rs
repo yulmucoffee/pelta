@@ -1,0 +1,57 @@
+//! What Pelta needs from git: which project a folder belongs to, and whether anything changed.
+
+use crate::text::Fnv;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+fn git(cwd: &Path, args: &[&str]) -> Option<Vec<u8>> {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    output.status.success().then_some(output.stdout)
+}
+
+/// One name for a repository however it is checked out: worktrees of one repository share it.
+/// Outside git, the folder itself.
+pub fn project(cwd: &Path) -> String {
+    git(
+        cwd,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )
+    .and_then(|out| String::from_utf8(out).ok())
+    .map(|out| out.trim().to_string())
+    .filter(|out| !out.is_empty())
+    .unwrap_or_else(|| cwd.to_string_lossy().into_owned())
+}
+
+/// Changes whenever a commit is made or a file in the working tree changes. `None` outside git.
+pub fn fingerprint(cwd: &Path) -> Option<String> {
+    git(cwd, &["rev-parse", "--git-dir"])?;
+    let mut hash = Fnv::new();
+    hash.add(&git(cwd, &["rev-parse", "HEAD"]).unwrap_or_default());
+    hash.add(&git(cwd, &["diff", "HEAD", "--no-ext-diff"]).unwrap_or_default());
+    let root = git(cwd, &["rev-parse", "--show-toplevel"])
+        .and_then(|out| String::from_utf8(out).ok())
+        .map(|out| out.trim().to_string())?;
+    let untracked = git(
+        Path::new(&root),
+        &["ls-files", "--others", "--exclude-standard", "-z"],
+    )
+    .unwrap_or_default();
+    for name in untracked.split(|byte| *byte == 0).filter(|n| !n.is_empty()) {
+        hash.add(name);
+        let path = Path::new(&root).join(String::from_utf8_lossy(name).as_ref());
+        match std::fs::metadata(&path) {
+            Ok(meta) if meta.len() <= 1 << 20 => {
+                hash.add(&std::fs::read(&path).unwrap_or_default())
+            }
+            Ok(meta) => hash.add(&meta.len().to_le_bytes()),
+            Err(_) => {}
+        }
+    }
+    Some(hash.hex())
+}

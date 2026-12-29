@@ -1,10 +1,10 @@
 [package]
 name = "pelta-probe"
-description = "Step 0 measurements: how long a hook takes and how big the binary is"
+description = "Measures what Pelta adds to every agent event: time per hook, and the size of the binary"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
 
 [dependencies]
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
