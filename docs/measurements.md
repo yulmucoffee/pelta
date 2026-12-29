@@ -59,7 +59,7 @@ events and waits for it, so this time is added to every tool call.
 
 ## Binary size
 
-2.53 MB: `pelta` 0.1.0 with SQLite built in, Linux x86_64, glibc. Release profile: `opt-level = 3`,
+2.53 MB: `pelta` 0.1.1 with SQLite built in, Linux x86_64, glibc. Release profile: `opt-level = 3`,
 fat LTO, one codegen unit, `panic = "abort"`, stripped.
 
 ## Claude Code
