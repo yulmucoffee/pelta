@@ -22,6 +22,9 @@ jobs:
         run: |
           cargo build --release -p pelta-cli
           cargo run --release -p pelta-probe -- "target/release/pelta${{ runner.os == 'Windows' && '.exe' || '' }}" 300
+      - name: Every crate built into pelta has a licence notice to ship
+        shell: bash
+        run: sh notices.sh > /dev/null
   dependencies:
     runs-on: ubuntu-latest
     steps:

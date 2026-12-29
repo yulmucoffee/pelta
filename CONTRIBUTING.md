@@ -60,5 +60,5 @@ One change in one pull request, with what you checked and what you did not.
 
 ## Licence
 
-Pelta is under [Apache 2.0](LICENSE). You keep the copyright in what you write, and sending it here
+Pelta is under the [MIT licence](LICENSE). You keep the copyright in what you write, and sending it here
 puts it under the same licence.
