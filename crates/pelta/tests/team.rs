@@ -1293,9 +1293,10 @@ fn what_an_answer_would_give_away_is_left_out_of_it() {
         "nothing open\nteam: mina (you), yuna\nfor yuna: t1 answered fail; 1 thing(s) shaped like a secret were left out of the answer"
     );
     let answer = world.agent("yuna", &["wait", "r1", "--wait", "30"]);
+    let slash = std::path::MAIN_SEPARATOR;
     assert_eq!(
         answer.out,
-        format!("r1 fail (mina, round 1 of 5)\n{NOTE}\n> push failed with [left out by Pelta: looks like a secret] in ./a.txt, see ~/notes\nnext: fix it, then run the same `pelta ask` again")
+        format!("r1 fail (mina, round 1 of 5)\n{NOTE}\n> push failed with [left out by Pelta: looks like a secret] in .{slash}a.txt, see ~{slash}notes\nnext: fix it, then run the same `pelta ask` again")
     );
 }
 
