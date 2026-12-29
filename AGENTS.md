@@ -28,4 +28,4 @@ Numbers in the README and `docs/measurements.md` come from runs anyone can repea
 
 ## Releasing
 
-A release is built when `main` carries a version that has no release yet. Change `version` in `Cargo.toml` in a pull request of its own.
+A release is built when `main` carries a version that has no release yet. Change `version` in `Cargo.toml` in a pull request of its own. A release raises only the last number. The owner says when the first or second number changes. A published release is never deleted or changed.

@@ -36,7 +36,11 @@ section{margin-top:40px}
 section>button{display:block;height:var(--row);padding:0 8px;margin-left:-8px;font-weight:600}
 .rows{position:relative}
 .r{display:flex;align-items:center;gap:8px;height:var(--row);width:calc(var(--left) - 24px)}
-.dot{width:8px;height:8px;flex:none;border-radius:50%}
+.lg{width:16px;height:16px;flex:none;background:center/contain no-repeat}
+.lg.own{box-shadow:inset 0 0 0 1.5px var(--own);border-radius:5px}
+.lg.claude-code{background-image:url("logos/claude-code.svg")}
+.lg.codex{background-image:url("logos/codex.svg")}
+.lg.antigravity{background-image:url("logos/antigravity.svg")}
 .r .a{flex:none;width:104px;color:var(--dim)}
 .r .d{flex:1;min-width:0}
 svg.l{position:absolute;left:var(--left);top:0;width:calc(100% - var(--left));height:100%;overflow:visible;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
@@ -91,7 +95,7 @@ const T = KO ? {
   gone: 'This screen has ended. Run pelta show again in your terminal.', settings: 'Settings', back: 'Back',
 };
 const SPANS = [600, 3600, 86400, 604800];
-const KNOWN = { 'claude-code': ['Claude Code', '#d97757'], claude: ['Claude Code', '#d97757'], codex: ['Codex', 'light-dark(#3941ff,#6681ff)'], antigravity: ['Antigravity', 'light-dark(#179f94,#2fa896)'] };
+const KNOWN = { 'claude-code': ['Claude Code', '#d97757', 'claude-code'], claude: ['Claude Code', '#d97757', 'claude-code'], codex: ['Codex', 'light-dark(#3941ff,#6681ff)', 'codex'], antigravity: ['Antigravity', 'light-dark(#179f94,#2fa896)', 'antigravity'] };
 const TONE = { pass: 'var(--green)', fail: 'var(--red)', blocked: 'var(--amber)', unavailable: 'var(--amber)' };
 const SVG = 'http://www.w3.org/2000/svg';
 const $ = (id) => document.getElementById(id);
@@ -111,7 +115,8 @@ function s(tag, props) {
   for (const [k, v] of Object.entries(props)) el.setAttribute(k, v);
   return el;
 }
-const known = (agent) => KNOWN[agent] || [agent === 'agent' ? T.agent : agent, 'light-dark(#6b6b6b,#a3a3a3)'];
+const known = (agent) => KNOWN[agent] || [agent === 'agent' ? T.agent : agent, 'light-dark(#6b6b6b,#a3a3a3)', 'own'];
+const logo = (agent) => h('i', { class: `lg ${known(agent)[2]}`, style: `--own:${known(agent)[1]}`, 'aria-hidden': 'true' });
 const line1 = (text) => (text || '').split('\n').find((line) => line.trim()) || '';
 function clock(t, span) {
   const d = new Date(t * 1000);
@@ -244,14 +249,14 @@ function project(p, from, now, span, x, width) {
     if (!doing.has(v.lane)) doing.set(v.lane, [working ? T.working : T.idle]);
   }
   for (const [lane] of at) {
-    const [name, color] = known(p.lanes[lane].agent), [text, tone, more] = doing.get(lane) || [''];
-    rows.push(h('div', { class: 'r' }, h('i', { class: 'dot', style: `background:${color}` }), h('span', { class: 'a cut' }, name),
+    const [name] = known(p.lanes[lane].agent), [text, tone, more] = doing.get(lane) || [''];
+    rows.push(h('div', { class: 'r' }, logo(p.lanes[lane].agent), h('span', { class: 'a cut' }, name),
       h('span', { class: 'd cut' }, tone ? h('span', { class: tone }, text) : text, more ? ` ${more}` : '')));
   }
   if (commits.length) {
     const cy = at.size * 32 + 16;
     for (const c of commits) { const tick = s('circle', { cx: x(c.at), cy, r: 3, fill: 'var(--rest)' }); tick.append(s('title', {})); tick.firstChild.textContent = c.subject; svg.append(tick); }
-    rows.push(h('div', { class: 'r' }, h('i', { class: 'dot' }), h('span', { class: 'a cut' }, T.commits), h('span', { class: 'd cut' }, commits[0].subject)));
+    rows.push(h('div', { class: 'r' }, h('i', { class: 'lg' }), h('span', { class: 'a cut' }, T.commits), h('span', { class: 'd cut' }, commits[0].subject)));
   }
 
   const isOpen = open.has(p.folder) || D.projects.length === 1;

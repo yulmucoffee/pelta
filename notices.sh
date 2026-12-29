@@ -1,13 +1,14 @@
 #!/bin/sh
-# Prints the licence notice of every crate built into pelta, for the release archives.
+# Prints the licence notice of every crate and file built into pelta, for the release archives.
 set -eu
 
 cd "$(dirname "$0")"
+logos="$PWD/crates/pelta/src/screen/logos/LICENSE"
 crates="$(cargo tree --locked -p pelta-cli -e normal --prefix none ${1:+--target "$1"} |
   grep -v -e '^pelta-cli ' -e '(proc-macro)' | cut -d' ' -f1,2 | sort -u)"
 cd "${CARGO_HOME:-$HOME/.cargo}/registry/src"
 
-echo "pelta is built with the crates below. Each is used under the licence that follows its name."
+echo "pelta is built with the crates and files below. Each is used under the licence that follows its name."
 echo "$crates" | while read -r name version; do
   version="${version#v}"
   set -- */"$name-$version"
@@ -26,3 +27,6 @@ echo "$crates" | while read -r name version; do
   printf '\n---- %s %s ----\n\n' "$name" "$version"
   cat "$notice"
 done
+
+printf '\n---- agent logos, from @lobehub/icons-static-svg ----\n\n'
+cat "$logos"
