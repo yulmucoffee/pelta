@@ -113,4 +113,4 @@ cargo install --git https://github.com/yulmucoffee/pelta pelta-cli
 
 ## License
 
-[MIT](LICENSE). Contributions need no CLA. See [AGENTS.md](AGENTS.md) for how code here is written.
+[MIT](LICENSE). Contributions need no CLA. Pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
