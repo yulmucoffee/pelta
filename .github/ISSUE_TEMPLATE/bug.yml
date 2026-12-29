@@ -1,0 +1,32 @@
+name: Bug
+description: Something Pelta did that it should not have, with a way to repeat it.
+labels: [bug]
+body:
+  - type: textarea
+    id: ran
+    attributes:
+      label: What you ran
+      description: The commands, in order. Leave out anything private.
+      render: console
+    validations:
+      required: true
+  - type: textarea
+    id: got
+    attributes:
+      label: What came back
+      description: The output as it was printed, and what you expected instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: pelta --version
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Computer and agents
+      description: For example "macOS 15 on Apple silicon, Claude Code 2.1 asking Codex".
+    validations:
+      required: true
