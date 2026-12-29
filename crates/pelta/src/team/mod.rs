@@ -7,5 +7,25 @@
 // Reached from the team commands, which arrive with the change that carries records to the repository.
 #![allow(dead_code)]
 
+pub mod invite;
 pub mod keys;
 pub mod record;
+pub mod roster;
+pub mod state;
+
+use serde_json::{Map, Value};
+
+/// A JSON object with exactly these fields, so that nothing rides along unread.
+fn object<'a>(value: &'a Value, fields: &[&str]) -> Option<&'a Map<String, Value>> {
+    let object = value.as_object()?;
+    (object.len() == fields.len() && fields.iter().all(|field| object.contains_key(*field)))
+        .then_some(object)
+}
+
+fn bytes<const N: usize>(value: &Value) -> Option<[u8; N]> {
+    keys::unhex_exact(value.as_str()?)
+}
+
+fn number(bytes: &[u8]) -> Option<u64> {
+    Some(u64::from_be_bytes(bytes.try_into().ok()?))
+}

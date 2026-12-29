@@ -4,7 +4,7 @@
 use super::agent::{self, SignIn};
 use super::ask::{settle, MAX_ROUNDS};
 use super::store::{self, now};
-use super::text::{clip, quoted};
+use super::text::{clip, is_a_name, quoted};
 use rusqlite::{Connection, OptionalExtension};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -350,13 +350,7 @@ pub fn give(db: &Connection, agent: &str, argv: &[&str]) -> Result<(), String> {
 }
 
 fn store(db: &Connection, agent: &str, argv: &[String], chosen: bool) -> Result<(), String> {
-    let is_a_name = !agent.is_empty()
-        && agent.len() <= 32
-        && agent.starts_with(|c: char| c.is_ascii_lowercase())
-        && agent
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
-    if !is_a_name {
+    if !is_a_name(agent) {
         return Err(format!(
             "`{agent}` cannot be an agent's name: use lowercase letters, digits, `-` and `_`, starting with a letter\nnext: pelta runner set <name> <command...>"
         ));

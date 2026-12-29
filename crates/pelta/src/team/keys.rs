@@ -9,8 +9,11 @@ use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use hkdf::Hkdf;
 use sha2::{Digest, Sha256};
 use x25519_dalek::{PublicKey, StaticSecret};
+use zeroize::Zeroizing;
 
 pub type Key = [u8; 32];
+/// A key that is wiped from memory when it is let go.
+pub type Secret = Zeroizing<Key>;
 /// A team is named by this much of the hash of its owner's signing key.
 pub type TeamId = [u8; 16];
 
@@ -35,8 +38,8 @@ impl Keys {
     pub fn in_team(seed: &Key, team: &[u8]) -> Keys {
         let mine = derive(seed, team, b"pelta team 1");
         Keys {
-            sign: SigningKey::from_bytes(&derive(&mine, &[], b"pelta sign 1")),
-            seal: StaticSecret::from(derive(&mine, &[], b"pelta seal 1")),
+            sign: SigningKey::from_bytes(&derive(&*mine, &[], b"pelta sign 1")),
+            seal: StaticSecret::from(*derive(&*mine, &[], b"pelta seal 1")),
         }
     }
 
@@ -53,7 +56,7 @@ impl Keys {
 
     /// The key this person shares with one other, for one purpose. `None` for a key that would
     /// give every pair the same result.
-    pub fn shared_with(&self, theirs: &Key, purpose: &[u8]) -> Option<Key> {
+    pub fn shared_with(&self, theirs: &Key, purpose: &[u8]) -> Option<Secret> {
         let shared = self.seal.diffie_hellman(&PublicKey::from(*theirs));
         shared
             .was_contributory()
@@ -75,10 +78,10 @@ pub fn team_of(owner: &Key) -> TeamId {
 }
 
 /// One key made from another, for one purpose only.
-pub fn derive(secret: &[u8], salt: &[u8], purpose: &[u8]) -> Key {
-    let mut key = Key::default();
+pub fn derive(secret: &[u8], salt: &[u8], purpose: &[u8]) -> Secret {
+    let mut key = Secret::default();
     Hkdf::<Sha256>::new(Some(salt), secret)
-        .expand(purpose, &mut key)
+        .expand(purpose, &mut *key)
         .expect("a key is a length HKDF can give");
     key
 }
@@ -167,7 +170,7 @@ mod tests {
         assert_eq!(ben.shared_with(&ana.public().seal, b"text").unwrap(), ours);
         assert_ne!(eve.shared_with(&ana.public().seal, b"text").unwrap(), ours);
         assert_ne!(ana.shared_with(&ben.public().seal, b"wrap").unwrap(), ours);
-        assert_eq!(ana.shared_with(&[0; 32], b"text"), None);
+        assert!(ana.shared_with(&[0; 32], b"text").is_none());
     }
 
     #[test]

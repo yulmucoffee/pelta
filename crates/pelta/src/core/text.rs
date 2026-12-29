@@ -23,6 +23,15 @@ pub fn clip(text: &str, max_chars: usize) -> String {
     )
 }
 
+/// What an agent or a teammate can be called: short, and nothing a terminal or a reader could take for more than a name.
+pub fn is_a_name(name: &str) -> bool {
+    name.len() <= 32
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+}
+
 /// Text from somewhere else, without the characters that could hide part of it or redraw a terminal.
 pub fn plain(text: &str) -> String {
     text.chars()
