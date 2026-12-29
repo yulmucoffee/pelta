@@ -47,7 +47,7 @@ pub fn init(
             path.display()
         ));
         if !run::is_customised(db, agent.name()) {
-            run::set(db, agent.name(), &owned(hooks.command_when_connected()))?;
+            run::give(db, agent.name(), hooks.command_when_connected())?;
             lines.push(format!(
                 "{}: when another agent asks it, {}",
                 agent.name(),
@@ -74,10 +74,6 @@ fn chosen(only: Option<&str>) -> Result<Vec<(&'static dyn Agent, &'static dyn Ho
             .filter_map(with_hooks)
             .collect()),
     }
-}
-
-fn owned(command: &[&str]) -> Vec<String> {
-    command.iter().map(|part| part.to_string()).collect()
 }
 
 /// The agents a person can ask, whether each is ready, and the one thing to do next.

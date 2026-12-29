@@ -79,6 +79,9 @@ impl Hooks for ClaudeCode {
             &[UNGUARDED]
         }
     }
+    fn command_without_sandbox(&self) -> Option<&'static [&'static str]> {
+        (!cfg!(windows)).then_some(UNGUARDED)
+    }
     fn also_needs(&self) -> &'static [&'static str] {
         if cfg!(target_os = "linux") {
             &["bwrap", "socat"]

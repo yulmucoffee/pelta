@@ -51,6 +51,11 @@ pub trait Hooks: Sync {
     fn commands_before(&self) -> &'static [&'static [&'static str]] {
         &[]
     }
+    /// The command that answers without the sandbox of the connected one, where that one has a
+    /// sandbox. Only a person sets it.
+    fn command_without_sandbox(&self) -> Option<&'static [&'static str]> {
+        None
+    }
     /// Programs the connected command cannot do without on this computer, besides the agent itself.
     fn also_needs(&self) -> &'static [&'static str] {
         &[]

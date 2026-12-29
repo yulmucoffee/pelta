@@ -335,6 +335,9 @@ pub fn report(db: &Connection, id: i64, mark_delivered: bool) -> Outcome {
     let answer = answer.unwrap_or_default();
     lines.extend((!note.is_empty()).then(|| note.clone()));
     lines.extend((!answer.is_empty()).then(|| quoted(&answer)));
+    if state == "blocked" {
+        lines.extend(run::sandbox(db, &agent));
+    }
     let code = match (state.as_str(), chain_state.as_str()) {
         ("pass", _) => 0,
         (_, "stopped") => {

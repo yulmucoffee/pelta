@@ -25,6 +25,9 @@ answering one on the model `claude` starts with by default. `measure/loop/run.sh
 - One request took 6 to 21 seconds from asking to answer (16 requests). Every answer was read from
   the last line of the reply. None was missing or malformed.
 - Inside the sandbox the answering session ran the project's tests in every trial.
+- A test that opens a web address, asked for once: the answer was `blocked`, named the command and
+  the address the sandbox refused, and Pelta added how a person lifts the sandbox. With it lifted,
+  the same request passed.
 - In one trial the fixing agent also rewrote the test file into test functions, after the answer
   said the test runner collected nothing from it. Nothing in Pelta decides what an agent changes.
 - Measured with the version before this one, and not repeated: told only "pelta is installed for

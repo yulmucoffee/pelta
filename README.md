@@ -128,10 +128,17 @@ running tests needs that. Each is held to its own program's sandbox:
 | Claude Code | Anything you could: Claude Code has no sandbox there. `pelta init` says so. | Windows |
 | Codex | Write inside the project, nowhere else. | Everywhere |
 
-A sandbox narrows what a command can touch. It does not make an agent trustworthy, and tests that
-need the network will fail inside it. `pelta runner set claude <command...>` replaces the command
-with one of your own, and from then on its permissions are whatever that command gives. Without
-`pelta init` an agent has whatever permissions you already gave it.
+A sandbox narrows what a command can touch. It does not make an agent trustworthy. A check that
+needs the network, or writes outside the project, comes back as `blocked` with the command that was
+refused and a line from Pelta on how to lift the sandbox:
+
+```sh
+pelta runner set claude claude -p {prompt} --allowedTools Bash
+```
+
+That is your call, so Claude Code asks you when your agent runs it. From then on the answering
+session may run any command, and `pelta init` leaves a command you chose alone. Without `pelta init`
+an agent has whatever permissions you already gave it.
 
 What Pelta keeps (requests, answers, and what answering agents printed, for two weeks) is in
 `~/.pelta`, readable by your account only.

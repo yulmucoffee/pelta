@@ -14,6 +14,7 @@ use std::io::IsTerminal;
 pub const PASS_FLAG: &str = "--once";
 /// Long enough to read the question and answer it, short enough that a forgotten one is gone.
 const PASS_LASTS: i64 = 10 * 60;
+const PLACE: &str = "prompt}";
 
 /// True for arguments (after `pelta`) that only a person may run.
 pub fn is_theirs(args: &[&str]) -> bool {
@@ -44,6 +45,13 @@ pub fn plain(line: &str) -> Option<Vec<String>> {
             }
             c if c.is_alphanumeric() || "-_./:=,@%+".contains(c) => {
                 word.get_or_insert_with(String::new).push(c)
+            }
+            // Where the request goes in an agent's command. A shell leaves it as it is.
+            '{' if chars.as_str().starts_with(PLACE) => {
+                chars.nth(PLACE.len() - 1);
+                let word = word.get_or_insert_with(String::new);
+                word.push('{');
+                word.push_str(PLACE);
             }
             _ => return None,
         }
@@ -154,6 +162,10 @@ mod tests {
         );
         assert_eq!(argv("pelta re\"\"sume").unwrap(), ["pelta", "resume"]);
         assert_eq!(argv("pelta 're'sume").unwrap(), ["pelta", "resume"]);
+        assert_eq!(
+            argv("pelta runner set claude claude -p {prompt} --allowedTools Bash").unwrap()[5..],
+            ["-p", "{prompt}", "--allowedTools", "Bash"]
+        );
     }
 
     #[test]
@@ -169,6 +181,8 @@ mod tests {
             "pelta resume | cat",
             "pelta res*",
             "pelta 'resume",
+            "pelta {resume,init}",
+            "pelta resume {prompt",
             "",
         ] {
             assert_eq!(argv(line), None, "{line}");

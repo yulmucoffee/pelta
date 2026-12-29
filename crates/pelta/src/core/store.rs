@@ -9,6 +9,7 @@ const VERSION: i64 = 2;
 const STEPS: &[(i64, &str)] = &[(
     2,
     "ALTER TABLE requests ADD COLUMN note TEXT;
+ALTER TABLE runners ADD COLUMN chosen INTEGER NOT NULL DEFAULT 0;
 UPDATE requests SET token = '';
 CREATE TABLE passes (hash TEXT PRIMARY KEY, expires INTEGER NOT NULL) WITHOUT ROWID;",
 )];

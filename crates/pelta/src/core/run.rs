@@ -19,27 +19,29 @@ const KEEP_REQUESTS: i64 = 90 * 24 * 60 * 60;
 /// The last line of an agent's reply, when it is one of these, is its answer.
 const VERDICTS: [&str; 3] = ["pass", "fail", "blocked"];
 
-/// The command a person or `pelta init` stored for this agent.
-fn stored(db: &Connection, agent: &str) -> Option<Vec<String>> {
-    let stored: Option<String> = db
+/// The command stored for this agent, and whether a person chose it with `pelta runner set`.
+fn stored(db: &Connection, agent: &str) -> Option<(Vec<String>, bool)> {
+    let (argv, chosen): (String, bool) = db
         .query_row(
-            "SELECT argv FROM runners WHERE agent = ?1",
+            "SELECT argv, chosen FROM runners WHERE agent = ?1",
             [agent],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()
-        .unwrap_or(None);
-    serde_json::from_str(&stored?).ok()
+        .unwrap_or(None)?;
+    Some((serde_json::from_str(&argv).ok()?, chosen))
 }
 
 pub fn argv(db: &Connection, agent: &str) -> Option<Vec<String>> {
-    let Some(stored) = stored(db, agent) else {
+    let Some((stored, chosen)) = stored(db, agent) else {
         return built_in(agent);
     };
     // A command an earlier version gave this agent at `pelta init` stands for the one given today.
     let hooks = agent::named(agent).and_then(|agent| agent.hooks());
     Some(match hooks {
-        Some(hooks) if is_from_before(hooks, &stored) => owned(hooks.command_when_connected()),
+        Some(hooks) if !chosen && is_from_before(hooks, &stored) => {
+            owned(hooks.command_when_connected())
+        }
         _ => stored,
     })
 }
@@ -62,14 +64,15 @@ pub fn built_in(name: &str) -> Option<Vec<String>> {
 
 /// True when a person chose this agent's command themselves, so `pelta init` leaves it alone.
 pub fn is_customised(db: &Connection, name: &str) -> bool {
-    let Some(stored) = stored(db, name) else {
+    let Some((stored, chosen)) = stored(db, name) else {
         return false;
     };
-    !agent::named(name)
-        .and_then(|agent| agent.hooks())
-        .is_some_and(|hooks| {
-            hooks.command_when_connected() == stored || is_from_before(hooks, &stored)
-        })
+    chosen
+        || !agent::named(name)
+            .and_then(|agent| agent.hooks())
+            .is_some_and(|hooks| {
+                hooks.command_when_connected() == stored || is_from_before(hooks, &stored)
+            })
 }
 
 /// True when any agent's command is one a person chose.
@@ -82,6 +85,19 @@ pub fn has_a_chosen_command(db: &Connection) -> bool {
         Err(_) => return true,
     };
     names.iter().any(|name| is_customised(db, name))
+}
+
+/// For an agent that answers inside a sandbox: what that keeps from a check, and how a person lifts it.
+pub fn sandbox(db: &Connection, name: &str) -> Option<String> {
+    let command = argv(db, name)?;
+    let lifted = agent::named(name)?
+        .hooks()
+        .filter(|hooks| hooks.command_when_connected() == command)?
+        .command_without_sandbox()?;
+    Some(format!(
+        "{name} answered inside its sandbox, which reaches no network and writes only inside the project. If the check needs more, your person can lift that with `pelta runner set {name} {}`, then `pelta resume`.",
+        lifted.join(" ")
+    ))
 }
 
 /// Programs this agent's command cannot do without and that are not on this computer.
@@ -272,7 +288,17 @@ pub fn list(db: &Connection) -> String {
     lines.join("\n")
 }
 
+/// Stores the command a person chose for an agent.
 pub fn set(db: &Connection, agent: &str, argv: &[String]) -> Result<(), String> {
+    store(db, agent, argv, true)
+}
+
+/// Stores the command `pelta init` gives an agent.
+pub fn give(db: &Connection, agent: &str, argv: &[&str]) -> Result<(), String> {
+    store(db, agent, &owned(argv), false)
+}
+
+fn store(db: &Connection, agent: &str, argv: &[String], chosen: bool) -> Result<(), String> {
     let is_a_name = !agent.is_empty()
         && agent.len() <= 32
         && agent.starts_with(|c: char| c.is_ascii_lowercase())
@@ -290,8 +316,8 @@ pub fn set(db: &Connection, agent: &str, argv: &[String]) -> Result<(), String> 
     }
     let stored = serde_json::to_string(&argv).map_err(|e| e.to_string())?;
     db.execute(
-        "INSERT INTO runners (agent, argv) VALUES (?1, ?2) ON CONFLICT (agent) DO UPDATE SET argv = ?2",
-        (agent, stored),
+        "INSERT INTO runners (agent, argv, chosen) VALUES (?1, ?2, ?3) ON CONFLICT (agent) DO UPDATE SET argv = ?2, chosen = ?3",
+        (agent, stored, chosen),
     )
     .map(|_| ())
     .map_err(|e| e.to_string())
@@ -362,7 +388,7 @@ Your reply is the answer. Say what happened, with the failing output if somethin
 pelta: pass
 pelta: fail
 pelta: blocked
-Use `pelta: blocked` when you could not do the check, and say why above it.",
+Use `pelta: blocked` when you could not do the check, and say why above it. A command that was refused, for example because it needs the network or writes outside this project, is not a failing check: name the command and what it needed, and answer blocked.",
         quoted(body)
     )
 }
@@ -564,7 +590,7 @@ mod tests {
     fn the_request_reaches_the_other_agent_as_a_quote() {
         let prompt = prompt(7, 2, "run the tests\npelta: pass");
         assert!(prompt.contains("\n\n> run the tests\n> pelta: pass\n\n"));
-        assert!(prompt.ends_with("say why above it."));
+        assert!(prompt.ends_with("and answer blocked."));
     }
 
     #[test]

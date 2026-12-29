@@ -992,7 +992,7 @@ fn a_store_from_an_earlier_version_is_brought_up_to_date_by_whoever_meets_it() {
     let store = world.root.join("home").join("pelta.db");
     let db = rusqlite::Connection::open(&store).unwrap();
     db.execute_batch(
-        "ALTER TABLE requests DROP COLUMN note; DROP TABLE passes; PRAGMA user_version = 1;",
+        "ALTER TABLE requests DROP COLUMN note; ALTER TABLE runners DROP COLUMN chosen; DROP TABLE passes; PRAGMA user_version = 1;",
     )
     .unwrap();
     drop(db);
@@ -1037,6 +1037,52 @@ fn a_sandbox_that_cannot_start_is_said_before_anything_is_asked() {
     assert_eq!(
         ran.err,
         "error: `claude` runs its commands in a sandbox, which needs bwrap and socat on this computer\nnext: your person installs it, then you run the same `pelta ask` again"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_check_the_sandbox_held_back_says_so_and_how_a_person_lifts_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let world = World::new();
+    let bin = world.root.join("bin");
+    let claude = world.root.join("claude");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&claude).unwrap();
+    for (program, script) in [
+        ("claude", "#!/bin/sh\necho 'npm test could not reach registry.npmjs.org'\necho 'pelta: blocked'\n"),
+        ("bwrap", "#!/bin/sh\n"),
+        ("socat", "#!/bin/sh\n"),
+    ] {
+        std::fs::write(bin.join(program), script).unwrap();
+        std::fs::set_permissions(bin.join(program), std::fs::Permissions::from_mode(0o755))
+            .unwrap();
+    }
+    let with_claude = [
+        ("PATH", bin.to_str().unwrap()),
+        ("CLAUDE_CONFIG_DIR", claude.to_str().unwrap()),
+    ];
+    let ask = || world.pelta_as(&["ask", "claude", "run the tests"], &with_claude, "");
+    world.pelta_as(&["init"], &with_claude, "");
+
+    assert_eq!(
+        ask().out,
+        "r1 blocked (claude, round 1 of 5)\n> npm test could not reach registry.npmjs.org\nclaude answered inside its sandbox, which reaches no network and writes only inside the project. If the check needs more, your person can lift that with `pelta runner set claude claude -p {prompt} --allowedTools Bash`, then `pelta resume`.\nstopped: claude could not do r1. Your person has been told. Do not ask again."
+    );
+
+    let lift = "pelta runner set claude claude -p {prompt} --allowedTools Bash";
+    let reply: serde_json::Value =
+        serde_json::from_str(&world.before("claude-code", lift).out).unwrap();
+    let approved = reply["hookSpecificOutput"]["updatedInput"]["command"]
+        .as_str()
+        .expect("the person is asked about exactly that command");
+    let args: Vec<&str> = approved.split(' ').skip(1).collect();
+    assert_eq!(world.pelta_from_an_agent(&args).code, 0);
+    world.pelta_as(&["resume"], &with_claude, "");
+    world.pelta_as(&["init"], &with_claude, "");
+    assert_eq!(
+        ask().out,
+        "r2 blocked (claude, round 1 of 5)\n> npm test could not reach registry.npmjs.org\nstopped: claude could not do r2. Your person has been told. Do not ask again."
     );
 }
 
