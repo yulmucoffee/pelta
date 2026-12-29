@@ -33,6 +33,7 @@ h1 span{color:var(--dim);font-weight:500;margin-right:10px}
 .axis .now{right:0;transform:none;color:var(--ink);font-weight:600}
 section{margin-top:40px}
 #nowline+section{margin-top:24px}
+#projects>.more{display:block;margin-top:40px}
 section>button{display:block;height:var(--row);padding:0 8px;margin-left:-8px;font-weight:600}
 .rows{position:relative}
 .r{display:flex;align-items:center;gap:8px;height:var(--row);width:calc(var(--left) - 24px)}
@@ -77,7 +78,7 @@ const T = KO ? {
   sentence: '실패하는 테스트를 고쳐줘. 테스트는 직접 돌리지 말고 `pelta ask claude`로 다른 에이전트에게 시키고, 통과할 때까지 계속해.',
   blocked: (a) => `${a}가 확인하지 못했어요`, unavailable: (a) => `${a}가 시작하지 못했어요`, rounds: (a) => `${a}와 다섯 번 해도 통과하지 못했어요`,
   resume: '다시 묻게 하기', copy: '복사', copied: '복사됨', ranges: ['10분', '1시간', '오늘', '1주'], now: '지금', agent: '에이전트', commits: '커밋',
-  state: { pass: '통과', fail: '실패', blocked: '확인 못 함', unavailable: '시작 못 함', running: '확인하는 중' }, log: '로그', more: (n) => `${n}개 더 보기`,
+  state: { pass: '통과', fail: '실패', blocked: '확인 못 함', unavailable: '시작 못 함', running: '확인하는 중' }, log: '로그', more: (n) => `${n}개 더 보기`, others: (n) => `그 밖의 프로젝트 ${n}개`,
   waiting: '답을 기다리는 중', turn: '고칠 차례', stopped: '멈춤', working: '작업 중', idle: '쉬는 중',
   agents: '에이전트', ready: '준비됨', 'not installed': '설치 안 됨', hooks: 'Claude Code 연결', on: '연결됨', off: '연결 안 됨', connect: '연결', disconnect: '끊기',
   gone: '화면이 끝났어요. 터미널에서 pelta show를 다시 실행하세요.', settings: '설정', back: '뒤로',
@@ -86,7 +87,7 @@ const T = KO ? {
   sentence: "Fix the failing tests. Don't run them yourself: have another agent run them with `pelta ask claude`, and keep going until they pass.",
   blocked: (a) => `${a} could not do the check`, unavailable: (a) => `${a} could not start`, rounds: (a) => `Five rounds with ${a} without a pass`,
   resume: 'Let it ask again', copy: 'Copy', copied: 'Copied', ranges: ['10 min', '1 hour', 'Today', '1 week'], now: 'Now', agent: 'Agent', commits: 'Commits',
-  state: { pass: 'Pass', fail: 'Fail', blocked: 'Could not check', unavailable: 'Could not start', running: 'Checking' }, log: 'Log', more: (n) => `${n} more`,
+  state: { pass: 'Pass', fail: 'Fail', blocked: 'Could not check', unavailable: 'Could not start', running: 'Checking' }, log: 'Log', more: (n) => `${n} more`, others: (n) => `${n} more projects`,
   waiting: 'Waiting for the answer', turn: 'Its turn to fix', stopped: 'Stopped', working: 'Working', idle: 'Idle',
   agents: 'Agents', ready: 'Ready', 'not installed': 'Not installed', hooks: 'Claude Code hooks', on: 'Connected', off: 'Not connected', connect: 'Connect', disconnect: 'Disconnect',
   gone: 'This screen has ended. Run pelta show again in your terminal.', settings: 'Settings', back: 'Back',
@@ -96,9 +97,9 @@ const KNOWN = { 'claude-code': ['Claude Code', '#d97757'], claude: ['Claude Code
 const TONE = { pass: 'var(--green)', fail: 'var(--red)', blocked: 'var(--amber)', unavailable: 'var(--amber)' };
 const SVG = 'http://www.w3.org/2000/svg';
 const $ = (id) => document.getElementById(id);
-let D = null, range = null, settings = false;
+let D = null, range = null, settings = false, everything = false;
 const open = new Set(), whole = new Set(), long = new Set();
-const LOG = 8, APART = 18;
+const LOG = 8, APART = 18, MANY = 12;
 
 function h(tag, props, ...kids) {
   const el = document.createElement(tag);
@@ -186,10 +187,12 @@ function render() {
   $('axis').replaceChildren(...ticks);
   $('axis').hidden = settings || !D.projects.length;
 
-  const order = (p) => [p.requests.some((r) => r.chain_state === 'stopped') ? 1 : 0,
+  const order = (p) => [p.requests.some((r) => r.chain_state === 'stopped') ? 1 : 0, p.sessions.filter((v) => v.state === 'working').length,
     Math.max(0, ...p.requests.map((r) => r.answered || r.asked), ...p.sessions.map((v) => v.seen), ...p.commits.map((c) => c.at))];
-  const first = (a, b) => { const [ua, ta] = order(a), [ub, tb] = order(b); return ub - ua || tb - ta; };
+  const first = (a, b) => { const A = order(a), B = order(b); return B[0] - A[0] || B[1] - A[1] || B[2] - A[2]; };
   const shown = [...D.projects].sort(first).map((p) => project(p, from, now, span, x, width)).filter(Boolean);
+  const rest = everything || shown.length <= MANY ? 0 : shown.length - MANY + 1;
+  if (rest) shown.splice(-rest, rest, h('button', { class: 'more', onclick: () => { everything = true; render(); } }, T.others(rest)));
   const line = h('div', { id: 'nowline', style: `left:calc(var(--left) + ${width}px)` });
   $('projects').replaceChildren(line, ...shown);
   $('projects').hidden = settings;
