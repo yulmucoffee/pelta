@@ -184,12 +184,68 @@ fn mentions_pelta(command: &str) -> bool {
     words(command).any(is_pelta)
 }
 
+/// True when the line starts a person's command somewhere in it. Words that only name one, as
+/// what another program searches for or prints, are not a start: the program itself refuses
+/// whatever this misses.
 fn is_for_a_person(command: &str) -> bool {
-    let words: Vec<&str> = words(command).collect();
-    words
-        .iter()
-        .enumerate()
-        .any(|(at, word)| is_pelta(word) && person::is_theirs(&words[at + 1..]))
+    started(command).iter().any(|words| {
+        let mut words = words
+            .iter()
+            .map(String::as_str)
+            .skip_while(|word| comes_before_a_program(word));
+        words.next().is_some_and(is_pelta) && person::is_theirs(&words.collect::<Vec<_>>())
+    })
+}
+
+/// The commands a shell line starts, each as its words, with what stands in quotes kept as part
+/// of the word it is in.
+fn started(line: &str) -> Vec<Vec<String>> {
+    const BETWEEN: [char; 7] = [';', '&', '|', '(', ')', '`', '\n'];
+    let mut commands = Vec::new();
+    let mut words = Vec::new();
+    let mut word: Option<String> = None;
+    let mut quote = None;
+    for c in line.chars() {
+        match (quote, c) {
+            (Some(open), c) if c == open => quote = None,
+            (Some(_), c) => word.get_or_insert_with(String::new).push(c),
+            (None, '"' | '\'') => {
+                quote = Some(c);
+                word.get_or_insert_with(String::new);
+            }
+            (None, c) if BETWEEN.contains(&c) => {
+                words.extend(word.take());
+                commands.push(std::mem::take(&mut words));
+            }
+            (None, c) if c.is_whitespace() => words.extend(word.take()),
+            (None, c) => word.get_or_insert_with(String::new).push(c),
+        }
+    }
+    words.extend(word);
+    commands.push(words);
+    commands
+}
+
+/// What a shell lets stand in front of the program a command starts.
+fn comes_before_a_program(word: &str) -> bool {
+    let sets_a_name = word.split_once('=').is_some_and(|(name, _)| {
+        !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    });
+    sets_a_name
+        || matches!(
+            word,
+            "sudo"
+                | "env"
+                | "exec"
+                | "command"
+                | "nohup"
+                | "time"
+                | "then"
+                | "do"
+                | "else"
+                | "{"
+                | "!"
+        )
 }
 
 /// A pass is made here, for the person. An agent that ran the hook itself would be handed one.
@@ -235,6 +291,14 @@ mod tests {
             "pelta runner set claude claude -p --dangerously-skip-permissions",
             "pelta show --print",
             "pelta serve",
+            "PELTA_HOME=/tmp/x pelta init",
+            "sudo pelta init",
+            "\"pelta\" 'resume'",
+            "echo y | pelta resume",
+            "echo $(pelta resume)",
+            "if true; then pelta resume; fi",
+            "{ pelta resume; }",
+            "true\npelta resume",
         ] {
             assert!(is_for_a_person(command), "{command}");
         }
@@ -244,6 +308,13 @@ mod tests {
             "pelta show",
             "pelta runner",
             "pelta ask claude \"init the database, then set it up\"",
+            "pgrep -f \"pelta serve\"",
+            "pgrep -fl pelta serve",
+            "ps aux | grep 'pelta serve' | grep -v grep",
+            "grep -rn \"pelta init\" README.md",
+            "git commit -m \"pelta resume says which loop\"",
+            "echo run pelta init; echo done",
+            "which pelta && pelta status",
         ] {
             assert!(!is_for_a_person(command), "{command}");
         }
