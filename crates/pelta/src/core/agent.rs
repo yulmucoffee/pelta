@@ -90,8 +90,8 @@ pub enum Reply<'a> {
     /// Words added to what the agent reads next.
     Tell(&'a str),
     /// The command it is about to run is its person's call. `command` is the same command carrying
-    /// a pass, for an agent that can put it in front of its person.
-    PersonDecides { command: &'a str },
+    /// a pass, for an agent that can put it in front of its person, and `why` is what a yes gives.
+    PersonDecides { command: &'a str, why: &'a str },
     /// The command it is about to run must not run. The words say what to do instead.
     Refuse(&'a str),
     /// The turn should not end yet: here is something to act on.

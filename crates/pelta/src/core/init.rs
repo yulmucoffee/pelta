@@ -92,6 +92,19 @@ fn what_to_try(db: &Connection) -> String {
     lines.join("\n")
 }
 
+/// Takes back the command a person chose for an agent. A connected agent answers with the command
+/// `pelta init` gave it again.
+pub fn reset(db: &Connection, name: &str) -> Result<(), String> {
+    run::forget(db, name)?;
+    let connected = agent::named(name)
+        .and_then(|agent| agent.hooks())
+        .filter(|hooks| link(*hooks) == "connected");
+    match connected {
+        Some(hooks) => run::give(db, name, hooks.command_when_connected()),
+        None => Ok(()),
+    }
+}
+
 /// True while Pelta was never set up on this computer: no agent connected and none ever given a
 /// command. Then there is nothing for `pelta init` to change behind a person's back.
 pub fn is_first(db: &Connection) -> bool {

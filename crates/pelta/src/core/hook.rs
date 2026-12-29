@@ -4,6 +4,7 @@
 use super::agent::{self, Hooks, Moment, Reply};
 use super::ask::{is_answering, report, same_folder_name};
 use super::person;
+use super::run;
 use super::store::{self, now};
 use rusqlite::Connection;
 use serde_json::Value;
@@ -42,7 +43,7 @@ pub fn hook(id: &str, event: &str) {
         return;
     };
     let say = |reply: Reply| println!("{}", hooks.say(event, &input, reply));
-    let asked;
+    let (asked, why);
 
     match at.moment {
         Moment::Started { fresh } => {
@@ -83,7 +84,11 @@ pub fn hook(id: &str, event: &str) {
                             _ if is_answering() => Reply::Refuse(NOT_FROM_HERE),
                             Some(once) => {
                                 asked = person::with_pass(command, &once);
-                                Reply::PersonDecides { command: &asked }
+                                why = at_stake(&args);
+                                Reply::PersonDecides {
+                                    command: &asked,
+                                    why: &why,
+                                }
                             }
                             None => Reply::Refuse(IN_A_TERMINAL),
                         });
@@ -121,6 +126,24 @@ pub fn hook(id: &str, event: &str) {
                 None => seen(&db, at.session, hooks, at.cwd, "done"),
             }
         }
+    }
+}
+
+/// What the person reads as they are asked: what their yes gives, and how it is taken back.
+fn at_stake(args: &[&str]) -> String {
+    match args {
+        ["runner", "set", name, command @ ..] if run::lifts_the_sandbox(name, command) => format!(
+            "This takes `{name}` out of its sandbox when it answers a request. It may then run any command, in every project, until you run `pelta runner reset {name}`."
+        ),
+        ["runner", "set", name, ..] => format!(
+            "This sets the command that answers as `{name}`, in every project, until you run `pelta runner reset {name}`. Agents that ask it get whatever that command allows."
+        ),
+        ["runner", "reset", name] => {
+            format!("This puts `{name}` back on the command Pelta gives it.")
+        }
+        ["resume", ..] => "This lets a stopped loop ask again.".to_string(),
+        _ => "This Pelta command changes what your agents may do on their own. It is your call."
+            .to_string(),
     }
 }
 

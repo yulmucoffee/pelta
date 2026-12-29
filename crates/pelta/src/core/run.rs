@@ -91,9 +91,43 @@ pub fn sandbox(db: &Connection, name: &str) -> Option<String> {
         .filter(|hooks| hooks.command_when_connected() == command)?
         .command_without_sandbox()?;
     Some(format!(
-        "{name} answered inside its sandbox, which reaches no network and writes only inside the project. If the check needs more, your person can lift that with `pelta runner set {name} {}`, then `pelta resume`.",
+        "{name} answered inside its sandbox, which reaches no network and writes only inside the project. If the check needs more, tell your person which command was refused: lifting the sandbox is their decision. `pelta runner set {name} {}` lifts it in every project until `pelta runner reset {name}`; then `pelta resume`.",
         lifted.join(" ")
     ))
+}
+
+/// True when this command is the one that takes this agent out of its sandbox.
+pub fn lifts_the_sandbox(name: &str, command: &[&str]) -> bool {
+    agent::named(name)
+        .and_then(|agent| agent.hooks())
+        .and_then(|hooks| hooks.command_without_sandbox())
+        .is_some_and(|lifted| lifted == command)
+}
+
+/// For a command a person chose in place of an agent's own: what it is, and how it is taken back.
+fn chosen(db: &Connection, name: &str) -> Option<String> {
+    agent::named(name)?;
+    if !is_customised(db, name) {
+        return None;
+    }
+    let command = argv(db, name)?;
+    let command: Vec<&str> = command.iter().map(String::as_str).collect();
+    Some(if lifts_the_sandbox(name, &command) {
+        format!("no sandbox; `pelta runner reset {name}` puts it back")
+    } else {
+        format!("your command; `pelta runner reset {name}` puts Pelta's back")
+    })
+}
+
+/// Takes back the command a person chose. An agent Pelta does not know is gone with it.
+pub fn forget(db: &Connection, name: &str) -> Result<(), String> {
+    let gone = db
+        .execute("DELETE FROM runners WHERE agent = ?1", [name])
+        .map_err(|e| e.to_string())?;
+    if gone == 0 && agent::named(name).is_none() {
+        return Err(format!("no agent `{name}`\nnext: pelta runner"));
+    }
+    Ok(())
 }
 
 /// Programs this agent's command cannot do without and that are not on this computer.
@@ -242,13 +276,20 @@ pub struct Agent {
     pub command: String,
     /// Why asking it would not work right now, if Pelta can tell.
     pub trouble: Option<String>,
+    /// Set when a person chose its command.
+    pub chosen: Option<String>,
 }
 
 impl Agent {
     pub fn line(&self) -> String {
-        match &self.trouble {
-            Some(trouble) => format!("{}: {}   ({trouble})", self.name, self.command),
-            None => format!("{}: {}", self.name, self.command),
+        let remarks: Vec<&str> = [self.trouble.as_deref(), self.chosen.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect();
+        if remarks.is_empty() {
+            format!("{}: {}", self.name, self.command)
+        } else {
+            format!("{}: {}   ({})", self.name, self.command, remarks.join("; "))
         }
     }
 }
@@ -273,10 +314,12 @@ pub fn agents(db: &Connection, ask_the_programs: bool) -> Vec<Agent> {
         .filter_map(|name| {
             let command = argv(db, &name)?.join(" ");
             let trouble = trouble(db, &name, ask_the_programs);
+            let chosen = chosen(db, &name);
             Some(Agent {
                 name,
                 command,
                 trouble,
+                chosen,
             })
         })
         .collect()
@@ -285,6 +328,15 @@ pub fn agents(db: &Connection, ask_the_programs: bool) -> Vec<Agent> {
 pub fn list(db: &Connection) -> String {
     let lines: Vec<String> = agents(db, false).iter().map(Agent::line).collect();
     lines.join("\n")
+}
+
+/// One agent's line of that list, or that it has no command now.
+pub fn line(db: &Connection, name: &str) -> String {
+    agents(db, false)
+        .iter()
+        .find(|agent| agent.name == name)
+        .map(Agent::line)
+        .unwrap_or_else(|| format!("{name}: no command now"))
 }
 
 /// Stores the command a person chose for an agent.

@@ -87,7 +87,7 @@ Four for you:
 | Command | What it does |
 | --- | --- |
 | `pelta init` | Connects your agents and says which ones are installed and signed in. The installer runs it once. `pelta init --remove` undoes it, and `pelta init <agent>` does either for one agent. |
-| `pelta runner` | Shows the command that starts each agent. `pelta runner set <agent> <command...>` changes one or adds your own. |
+| `pelta runner` | Shows the command that starts each agent. `pelta runner set <agent> <command...>` changes one or adds your own, and `pelta runner reset <agent>` takes that back. |
 | `pelta show` | Opens the screen in your browser. Your agent can run it for you. |
 | `pelta resume` | Lets the stopped loops of this project ask again. `pelta resume <id>` does it for one, from any folder. |
 
@@ -134,12 +134,18 @@ needs the network, or writes outside the project, comes back as `blocked` with t
 refused and a line from Pelta on how to lift the sandbox:
 
 ```sh
-pelta runner set claude claude -p {prompt} --allowedTools Bash
+pelta runner set claude claude -p {prompt} --tools Bash,Read,Grep,Glob --strict-mcp-config --allowedTools Bash
 ```
 
-That is your call, so Claude Code asks you when your agent runs it. From then on the answering
-session may run any command, and `pelta init` leaves a command you chose alone. Without `pelta init`
-an agent has whatever permissions you already gave it.
+That is your call, so Claude Code asks you when your agent runs it, and says what a yes gives: from
+then on the answering session may run any command, in every project. `pelta runner` shows it as
+`no sandbox`, `pelta init` leaves a command you chose alone, and this puts the sandbox back:
+
+```sh
+pelta runner reset claude
+```
+
+Without `pelta init` an agent has whatever permissions you already gave it.
 
 What Pelta keeps (requests, answers, and what answering agents printed, for two weeks) is in
 `~/.pelta`, readable by your account only.

@@ -66,8 +66,8 @@ pub fn read<'a>(event: &str, input: &'a Value) -> Option<Event<'a>> {
 
 /// How an agent leaves a command to its person.
 pub enum Person {
-    /// It shows the person the command and these words, and runs the command only on their yes.
-    Asked(&'static str),
+    /// It shows the person the command and what a yes gives, and runs the command only on their yes.
+    Asked,
     /// It cannot ask from a hook: the command is refused with these words.
     Told(&'static str),
 }
@@ -85,9 +85,9 @@ pub fn say(event: &str, input: &Value, reply: Reply, person: Person) -> Value {
             "hookEventName": event,
             "additionalContext": text
         }}),
-        Reply::PersonDecides { command } => match person {
-            Person::Asked(reason) => {
-                let mut said = decision("ask", reason);
+        Reply::PersonDecides { command, why } => match person {
+            Person::Asked => {
+                let mut said = decision("ask", why);
                 let mut tool_input = input
                     .get("tool_input")
                     .cloned()

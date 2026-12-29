@@ -527,7 +527,7 @@ fn a_persons_command_reaches_the_person_with_a_pass_that_works_once() {
     assert_eq!(reply["permissionDecision"], "ask");
     assert_eq!(
         reply["permissionDecisionReason"],
-        "This Pelta command changes what your agents may do on their own. It is your call."
+        "This lets a stopped loop ask again."
     );
     assert_eq!(reply["updatedInput"]["description"], "what it is for");
     let approved = reply["updatedInput"]["command"].as_str().unwrap();
@@ -1089,22 +1089,50 @@ fn a_check_the_sandbox_held_back_says_so_and_how_a_person_lifts_it() {
 
     assert_eq!(
         ask().out,
-        "r1 blocked (claude, round 1 of 5)\n> npm test could not reach registry.npmjs.org\nclaude answered inside its sandbox, which reaches no network and writes only inside the project. If the check needs more, your person can lift that with `pelta runner set claude claude -p {prompt} --allowedTools Bash`, then `pelta resume`.\nstopped: claude could not do r1. Your person has been told. Do not ask again."
+        "r1 blocked (claude, round 1 of 5)\n> npm test could not reach registry.npmjs.org\nclaude answered inside its sandbox, which reaches no network and writes only inside the project. If the check needs more, tell your person which command was refused: lifting the sandbox is their decision. `pelta runner set claude claude -p {prompt} --tools Bash,Read,Grep,Glob --strict-mcp-config --allowedTools Bash` lifts it in every project until `pelta runner reset claude`; then `pelta resume`.\nstopped: claude could not do r1. Your person has been told. Do not ask again."
     );
 
-    let lift = "pelta runner set claude claude -p {prompt} --allowedTools Bash";
-    let reply: serde_json::Value =
-        serde_json::from_str(&world.before("claude-code", lift).out).unwrap();
-    let approved = reply["hookSpecificOutput"]["updatedInput"]["command"]
+    let lifted =
+        "claude -p {prompt} --tools Bash,Read,Grep,Glob --strict-mcp-config --allowedTools Bash";
+    let reply: serde_json::Value = serde_json::from_str(
+        &world
+            .before("claude-code", &format!("pelta runner set claude {lifted}"))
+            .out,
+    )
+    .unwrap();
+    let reply = &reply["hookSpecificOutput"];
+    assert_eq!(
+        reply["permissionDecisionReason"],
+        "This takes `claude` out of its sandbox when it answers a request. It may then run any command, in every project, until you run `pelta runner reset claude`."
+    );
+    let approved = reply["updatedInput"]["command"]
         .as_str()
         .expect("the person is asked about exactly that command");
     let args: Vec<&str> = approved.split(' ').skip(1).collect();
-    assert_eq!(world.pelta_from_an_agent(&args).code, 0);
+    assert_eq!(
+        world
+            .pelta_as(&args, &[with_claude[0], with_claude[1], NO_TERMINAL[0]], "")
+            .out,
+        format!("claude: {lifted}   (no sandbox; `pelta runner reset claude` puts it back)")
+    );
     world.pelta_as(&["resume"], &with_claude, "");
     world.pelta_as(&["init"], &with_claude, "");
     assert_eq!(
         ask().out,
         "r2 blocked (claude, round 1 of 5)\n> npm test could not reach registry.npmjs.org\nstopped: claude could not do r2. Your person has been told. Do not ask again."
+    );
+
+    assert_eq!(
+        world
+            .pelta_as(&["runner", "reset", "claude"], &with_claude, "")
+            .out,
+        format!("claude: {CLAUDE_WHEN_CONNECTED}")
+    );
+    assert_eq!(
+        world
+            .pelta_from_an_agent(&["runner", "reset", "claude"])
+            .code,
+        2
     );
 }
 

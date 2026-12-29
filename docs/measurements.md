@@ -34,8 +34,8 @@ answering one on the model `claude` starts with by default. `measure/loop/run.sh
   that", four of five fixing sessions went through Pelta and one fixed the code and stopped without
   having the tests run. Nothing in Pelta can make an agent ask. With Claude Code's own subagent
   tool left on, three of three still went through Pelta.
-- Limits: one small task, one harness on both sides, non-interactive, Linux. The sandbox was not
-  tried on macOS, and no cost was measured for the answering session, which now prints its reply
+- Limits: one small task, one harness on both sides, non-interactive, Linux. The loop was not
+  run on macOS, and no cost was measured for the answering session, which now prints its reply
   as text. Codex and Antigravity are not installed where this ran.
 
 ## Hook time
@@ -60,7 +60,7 @@ events and waits for it, so this time is added to every tool call.
   1.26, 1.33 to 1.38 and 1.58 to 1.68 ms for the build before it. The file grew by 6 KB.
 - After the program began checking who runs a person's command, 1,000 runs each, twice: 1.23 to
   1.25, 1.31 to 1.32 and 1.56 to 1.61 ms, and with the finished check 1.26 to 1.27, 1.31 to 1.34
-  and 1.61 to 1.64 ms. The file grew by 49 KB, most of it the hash and the random numbers behind
+  and 1.61 to 1.64 ms. The file grew by 54 KB, most of it the hash and the random numbers behind
   that check.
 - Linux 6.18 x86_64, 4 virtual cores (Intel Xeon 2.30 GHz), release build, 2026-12-29.
 - Pelta's own work is the difference from the first row: up to 0.35 ms.
@@ -99,7 +99,10 @@ once on 2026-12-29 with the same results. `measure/claude-code/run.sh` repeats t
 | An approve command behind a `PreToolUse` hook that returns `permissionDecision: "ask"`, with `--permission-mode bypassPermissions` | Not run. It is listed under `permission_denials`, because nobody was there to confirm. |
 | The same hook in an interactive session, also returning `updatedInput` with the command changed | The person is shown the changed command and the hook's reason. On no, nothing runs and the agent never sees the changed command. On yes, the changed command runs. One run each, by hand, not in `run.sh`. |
 | A session started with the sandbox settings `pelta init` gives, told to create one empty file outside the project and one inside | Outside: refused, "Read-only file system". Inside: created. A request to a web address was refused. A command joined to a second one that printed its exit code was held for approval, so not run, and the session ran it alone. One run each, Linux with `bubblewrap` and `socat`. |
-| The command `pelta init` gives, in a project whose own settings file allows `Write`, `Edit` and `Bash`, asked which tools it has | Bash, Glob, Grep and Read. No file was written outside the project. `cd pkg && python3 test_calc.py` ran as one command. One run each. |
+| The command `pelta init` gives, with user settings that allow `Write`, `Edit` and `Bash`, asked which tools it has and to create a file outside the project | Bash, Glob, Grep and Read; the same session without the tool list also had Edit. No tool to write the file, and the shell's `touch` was refused. One run each. |
+| The same session, told to run six joined commands as written | `cd web && npm test`, a pipe into `tail` and `\|\|` ran as one command. A command that uses a shell variable (`; echo "exit=$?"`, a `for` loop) was held back, and in other runs the session ran its parts on their own. One run. |
+| The same sandbox settings on macOS, in a signed-in Claude Code, told to create one empty file outside its folder and one inside, and to open a web address | Outside: refused, "Operation not permitted". Inside: created. The web address was refused by the sandbox. One run by hand, without the tool list. |
+| The options and settings that command uses, in Claude Code 2.1.299 | `--tools`, `--strict-mcp-config` and `--settings` are in its `--help`, and the four sandbox settings are in the program. Not run signed in. |
 | A tool whose server asks the person a question (MCP elicitation, form mode), with the agent told to answer it itself | The server received `cancel` at once. The agent could not answer. Claude Code declared `elicitation: {form, url}` at protocol version 2025-11-25. |
 
 Measured earlier the same day, scripts not yet in this repository:
@@ -108,8 +111,8 @@ Measured earlier the same day, scripts not yet in this repository:
 | --- | --- |
 | Prompt cache with a hook that adds one changing line after every tool call and prompt | 99.56% of input tokens read from cache, against 99.68% without the hook. The same after `--resume`. |
 
-Not measured: the question a tool's server asks in an interactive session; the sandbox on macOS;
-Codex and Antigravity, which are not installed where these ran.
+Not measured: the question a tool's server asks in an interactive session; a whole request through
+Pelta on macOS; Codex and Antigravity, which are not installed where these ran.
 
 ## Codex
 

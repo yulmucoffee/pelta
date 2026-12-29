@@ -8,7 +8,18 @@ use std::path::{Path, PathBuf};
 pub struct ClaudeCode;
 
 const ID: &str = "claude-code";
-const UNGUARDED: &[&str] = &["claude", "-p", "{prompt}", "--allowedTools", "Bash"];
+const BEFORE: &[&str] = &["claude", "-p", "{prompt}", "--allowedTools", "Bash"];
+/// Any command, but still no tool besides the shell and the ones that read files.
+const UNGUARDED: &[&str] = &[
+    "claude",
+    "-p",
+    "{prompt}",
+    "--tools",
+    "Bash,Read,Grep,Glob",
+    "--strict-mcp-config",
+    "--allowedTools",
+    "Bash",
+];
 
 impl Agent for ClaudeCode {
     fn name(&self) -> &'static str {
@@ -72,7 +83,7 @@ impl Hooks for ClaudeCode {
     /// Claude Code has no sandbox on Windows, so there its commands are allowed as they are.
     fn command_when_connected(&self) -> &'static [&'static str] {
         if cfg!(windows) {
-            UNGUARDED
+            BEFORE
         } else {
             GUARDED
         }
@@ -88,7 +99,7 @@ impl Hooks for ClaudeCode {
         if cfg!(windows) {
             &[]
         } else {
-            &[UNGUARDED]
+            &[BEFORE]
         }
     }
     fn command_without_sandbox(&self) -> Option<&'static [&'static str]> {
@@ -109,14 +120,7 @@ impl Hooks for ClaudeCode {
     }
     /// Claude Code asks the person itself, whatever its permission mode.
     fn say(&self, event: &str, input: &Value, reply: Reply) -> Value {
-        json_hooks::say(
-            event,
-            input,
-            reply,
-            Person::Asked(
-                "This Pelta command changes what your agents may do on their own. It is your call.",
-            ),
-        )
+        json_hooks::say(event, input, reply, Person::Asked)
     }
     /// Claude Code reads this file before each command it runs.
     fn remember(&self, session: &str) {

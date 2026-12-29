@@ -20,7 +20,9 @@ const PLACE: &str = "prompt}";
 pub fn is_theirs(args: &[&str]) -> bool {
     matches!(
         args,
-        ["resume" | "init" | "serve", ..] | ["runner", "set", ..] | ["show", "--print", ..]
+        ["resume" | "init" | "serve", ..]
+            | ["runner", "set" | "reset", ..]
+            | ["show", "--print", ..]
     )
 }
 
@@ -197,6 +199,7 @@ mod tests {
             &["init"],
             &["init", "claude", "--remove"],
             &["runner", "set", "claude", "claude", "-p"],
+            &["runner", "reset", "claude"],
             &["show", "--print"],
             &["serve"],
         ] {
