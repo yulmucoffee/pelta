@@ -62,6 +62,11 @@ events and waits for it, so this time is added to every tool call.
   1.25, 1.31 to 1.32 and 1.56 to 1.61 ms, and with the finished check 1.26 to 1.27, 1.31 to 1.34
   and 1.61 to 1.64 ms. The file grew by 54 KB, most of it the hash and the random numbers behind
   that check.
+- After teams were added, 1,000 runs each, three times in turn with an older build: 1.31 to 1.33,
+  1.36 to 1.40 and 1.67 to 1.71 ms, against 1.30 to 1.33, 1.37 to 1.39 and 1.68 to 1.69 ms for the
+  older build. Nothing is added on a computer that is in no team. On one that is, the hook at the
+  start and the end of a turn asks the store one more question: started from a script 500 times,
+  twice, it took 1.79 to 1.84 ms against 1.81 to 1.82 ms on a computer in no team.
 - Linux 6.18 x86_64, 4 virtual cores (Intel Xeon 2.30 GHz), release build, 2026-12-29.
 - Pelta's own work is the difference from the first row: up to 0.35 ms.
 - The `check` workflow prints the same three rows for Linux, macOS and Windows runners on every pull
@@ -71,8 +76,24 @@ events and waits for it, so this time is added to every tool call.
 
 ## Binary size
 
-3.09 MB: `pelta` with SQLite and the screen's page built in, Linux x86_64, glibc. Release profile: `opt-level = 3`,
-fat LTO, one codegen unit, `panic = "abort"`, stripped.
+3.43 MB: `pelta` with SQLite and the screen's page built in, Linux x86_64, glibc. Release profile: `opt-level = 3`,
+fat LTO, one codegen unit, `panic = "abort"`, stripped. It was 3.09 MB before teams: signing, sealing
+and the team's commands are 0.34 MB.
+
+## A team's repository
+
+A team of two, the repository a folder on the same disk, release build, 30 runs each of `pelta sync`
+on 2026-12-29.
+
+| What one look does | Median | Slowest |
+| --- | --- | --- |
+| Nothing new: one listing of the team's places | 14 ms | 192 ms |
+| Everything read again: listing, fetch, every record checked, own records compared | 181 ms | 224 ms |
+
+- While somebody works, one look every 30 seconds. Ten minutes after the last turn ended the looking
+  stops, and the next turn starts it again.
+- Each git call here also started a small shell script, so elsewhere it should be less.
+- Not measured: a repository reached over a network, and a team of ten.
 
 ## The screen
 

@@ -4,14 +4,18 @@
 //! older copy cannot take the place of a newer one, and sealed so that only the team reads it.
 //! What one person writes to another is sealed again, for those two alone.
 
-// Reached from the team commands, which arrive with the change that carries records to the repository.
+// What passes between two teammates is read and written by the change that lets them ask each other.
 #![allow(dead_code)]
 
+pub mod hub;
 pub mod invite;
 pub mod keys;
+pub mod local;
+pub mod people;
 pub mod record;
 pub mod roster;
 pub mod state;
+pub mod sync;
 
 use serde_json::{Map, Value};
 

@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The name in the environment that puts the store somewhere other than `~/.pelta`.
 pub const HOME: &str = "PELTA_HOME";
-const VERSION: i64 = 2;
+const VERSION: i64 = 3;
 /// What each store version adds to the one before it. Version 1 is `SCHEMA` without these.
 const STEPS: &[(i64, &str)] = &[(
     2,
@@ -14,6 +14,12 @@ const STEPS: &[(i64, &str)] = &[(
 ALTER TABLE runners ADD COLUMN chosen INTEGER NOT NULL DEFAULT 0;
 UPDATE requests SET token = '';
 CREATE TABLE passes (hash TEXT PRIMARY KEY, expires INTEGER NOT NULL) WITHOUT ROWID;",
+), (
+    3,
+    "CREATE TABLE teams (id TEXT PRIMARY KEY, context TEXT NOT NULL, hub TEXT NOT NULL, mine INTEGER NOT NULL, code TEXT, serial INTEGER NOT NULL DEFAULT 0, said TEXT, record BLOB, listing TEXT, checked INTEGER NOT NULL DEFAULT 0, alive INTEGER NOT NULL DEFAULT 0, busy INTEGER NOT NULL DEFAULT 0, reached INTEGER NOT NULL DEFAULT 0, unreachable TEXT, trouble TEXT) WITHOUT ROWID;
+CREATE TABLE rosters (team TEXT NOT NULL, generation INTEGER NOT NULL, record BLOB NOT NULL, PRIMARY KEY (team, generation)) WITHOUT ROWID;
+CREATE TABLE members (team TEXT NOT NULL, sign TEXT NOT NULL, name TEXT, since INTEGER NOT NULL, version INTEGER NOT NULL, serial INTEGER NOT NULL DEFAULT 0, digest TEXT, PRIMARY KEY (team, sign)) WITHOUT ROWID;
+CREATE TABLE invites (id TEXT PRIMARY KEY, team TEXT NOT NULL, name TEXT NOT NULL, nonce TEXT NOT NULL, hub TEXT NOT NULL, version INTEGER NOT NULL, until INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;",
 )];
 
 const SCHEMA: &str = "

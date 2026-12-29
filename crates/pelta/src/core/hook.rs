@@ -24,7 +24,8 @@ const NOT_A_COMMAND: &str = "`pelta hook` is what your own program runs. It is n
 /// Hook input is small JSON. Anything larger is not ours to read.
 const STDIN_LIMIT: u64 = 1 << 20;
 
-pub fn hook(id: &str, event: &str) {
+/// `at_work` is called with the store when a person's session starts or ends a turn here.
+pub fn hook(id: &str, event: &str, at_work: fn(&Connection)) {
     let Some(hooks) = agent::hooked(id) else {
         return;
     };
@@ -52,6 +53,9 @@ pub fn hook(id: &str, event: &str) {
             }
             if let Some(db) = store::open_existing() {
                 seen(&db, at.session, hooks, at.cwd, "working");
+                if !is_answering() {
+                    at_work(&db);
+                }
             }
             // The same words at the start of every session, so they cost one line and never unsettle a cache.
             // A run started for a request has its own instructions.
@@ -125,6 +129,9 @@ pub fn hook(id: &str, event: &str) {
                 Some(text) => say(Reply::KeepGoing(&text)),
                 None => seen(&db, at.session, hooks, at.cwd, "done"),
             }
+            if !is_answering() {
+                at_work(&db);
+            }
         }
     }
 }
@@ -142,6 +149,14 @@ fn at_stake(args: &[&str]) -> String {
             format!("This puts `{name}` back on the command Pelta gives it.")
         }
         ["resume", ..] => "This lets a stopped loop ask again.".to_string(),
+        ["invite", name, ..] => format!(
+            "This makes a line that lets one person into your team as `{name}`. Their agents can then send yours requests, and each one waits for your yes."
+        ),
+        ["join", ..] => "This asks to join the team that sent you this line. Its members' agents can then send yours requests, and each one waits for your yes.".to_string(),
+        ["remove", name, ..] => format!(
+            "First take `{name}` out of the team's repository itself, so they can no longer write there. Then this takes them off the team and gives the team a new key."
+        ),
+        ["leave", ..] => "This takes this computer out of its team.".to_string(),
         _ => "This Pelta command changes what your agents may do on their own. It is your call."
             .to_string(),
     }

@@ -7,8 +7,8 @@ Pelta is judged on three things: it is light, it does not break, and an agent ca
 - Names and structure carry the meaning. A comment says why, never what. No commented-out code.
 - Write everything here from scratch. Do not copy code from other projects.
 - Every dependency costs size, build time and trust. Add one only when the PR says why nothing smaller works. `cargo deny check` must pass.
-- A hook never fails the agent's turn, prints nothing when it has nothing to say, and starts no other program.
-- `core/` holds requests, the store and the rules that stop a loop, and names no agent program. What differs from one agent to the next is one file in `agents/`. `screen/` is the page and its server.
+- A hook never fails the agent's turn, prints nothing when it has nothing to say, and starts no other program. The one exception: on a computer that is in a team, it starts Pelta's own `sync` when none is running.
+- `core/` holds requests, the store and the rules that stop a loop, and names no agent program. What differs from one agent to the next is one file in `agents/`. `screen/` is the page and its server. `team/` is everything between teammates: what passes through the team's repository is signed, numbered and sealed, and nothing read from it is trusted for having been there.
 
 ## What agents read
 

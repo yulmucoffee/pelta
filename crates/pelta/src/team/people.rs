@@ -1,0 +1,497 @@
+//! The four commands a person has for their team, and the lines `pelta status` gives about it.
+
+use super::hub::{Address, Hub};
+use super::invite::{self, Invite};
+use super::keys::{team_of, unhex, Public};
+use super::local::{self, Team};
+use super::roster::{self, Last, MEMBERS};
+use super::sync;
+use crate::core::ask::Outcome;
+use crate::core::run;
+use crate::core::store::{self, now};
+use crate::core::text::is_a_name;
+use rusqlite::Connection;
+
+const DAY: i64 = 24 * 60 * 60;
+const INVITE: &str = "pelta invite <name>";
+const FIRST_INVITE: &str = "pelta invite <name> --hub <repository address> --me <your name>";
+const JOIN: &str = "pelta join <code> --hub <repository address>";
+
+fn done(text: String) -> Outcome {
+    Outcome { text, code: 0 }
+}
+
+fn cannot(what: &str, next: &str) -> Outcome {
+    Outcome {
+        text: format!("error: {what}\nnext: {next}"),
+        code: 2,
+    }
+}
+
+/// `pelta invite <name>`: a line for one person to join with. The first one makes the team.
+pub fn invite(db: &Connection, args: &[&str]) -> Outcome {
+    let (name, founding) = match args {
+        [name] => (*name, None),
+        [name, "--hub", hub, "--me", me] | [name, "--me", me, "--hub", hub] => {
+            (*name, Some((*hub, *me)))
+        }
+        _ => return cannot("an invite is for one name", INVITE),
+    };
+    let team = match (local::team(db), founding) {
+        (Some(team), _) if !team.mine => {
+            return cannot(
+                "only the team's owner invites",
+                "ask them to run `pelta invite <name>`",
+            )
+        }
+        (Some(team), _) => team,
+        (None, None) => {
+            return cannot(
+                "the first invite makes the team: it needs the team's private repository and your own name",
+                FIRST_INVITE,
+            )
+        }
+        (None, Some((hub, me))) => {
+            let both = [me, name].map(|name| free_name(db, None, name));
+            if let [Err(taken), _] | [_, Err(taken)] = both {
+                return cannot(&taken, FIRST_INVITE);
+            }
+            if me == name {
+                return cannot("you and the one you invite need two names", FIRST_INVITE);
+            }
+            match found(db, hub, me) {
+                Ok(team) => team,
+                Err(outcome) => return outcome,
+            }
+        }
+    };
+    if let Err(taken) = free_name(db, Some(&team), name) {
+        return cannot(&taken, INVITE);
+    }
+    let Some((roster, _, _)) = team.roster(db) else {
+        return cannot(
+            "this computer holds no member list for its team",
+            "pelta status",
+        );
+    };
+    if roster.members().count() + team.invited(db).len() >= MEMBERS {
+        return cannot(
+            &format!("a team holds {MEMBERS} people, and that many are in or invited"),
+            "pelta status",
+        );
+    }
+    let Some(address) = Address::read(&team.hub) else {
+        return cannot(
+            "the team's repository address cannot be read",
+            "pelta status",
+        );
+    };
+    let invite = match team.invite(db, name, address.mark(), roster.version, DAY) {
+        Ok(invite) => invite,
+        Err(error) => return cannot(&error, "run the same command again"),
+    };
+    sync::changed_here(db);
+    if let Err(error) = sync::once(db) {
+        return cannot(
+            &format!("the invite is made, but {address} could not be written: {error}"),
+            "check that you may write to that repository, then run the same command again",
+        );
+    }
+    done(format!(
+        "pelta join {} --hub {address}\n\
+         Send {name} that line. It lets one person in, once, within 24 hours. They need to read and write {address} too.\n\
+         Whoever can read that repository sees how many are in the team and when they are active, never names or words.\n\
+         next: pelta status",
+        invite.code()
+    ))
+}
+
+/// A name nothing else here goes by: no agent, no teammate, and written as names are.
+fn free_name(db: &Connection, team: Option<&Team>, name: &str) -> Result<(), String> {
+    if !is_a_name(name) {
+        return Err(format!(
+            "`{name}` cannot be a name: use lowercase letters, digits, `-` and `_`, starting with a letter"
+        ));
+    }
+    if run::argv(db, name).is_some() {
+        return Err(format!("`{name}` is the name of an agent on this computer"));
+    }
+    let is_taken = team.is_some_and(|team| {
+        team.members(db)
+            .iter()
+            .any(|member| member.name.as_deref() == Some(name))
+    });
+    if is_taken {
+        return Err(format!("`{name}` is already in the team"));
+    }
+    Ok(())
+}
+
+fn found(db: &Connection, hub: &str, me: &str) -> Result<Team, Outcome> {
+    let again = "run the same command again";
+    let context = store::random(16)
+        .ok()
+        .and_then(|context| unhex(&context))
+        .ok_or_else(|| cannot("the operating system gave no random numbers", again))?;
+    let keys = local::keys(&context).map_err(|error| cannot(&error, again))?;
+    let mine = keys.public();
+    let id = team_of(&mine.sign);
+    reachable_and_private(
+        &id,
+        hub,
+        "check the address, and that git on this computer is signed in to it",
+    )?;
+    let team = local::start(db, &context, &id, hub, None).map_err(|error| cannot(&error, again))?;
+    let made = team
+        .key_of(db, &keys, 1)
+        .ok_or_else(|| "the team's key could not be made".to_string())
+        .and_then(|key| roster::write(&keys, 1, 1, &key, &[mine]))
+        .and_then(|record| {
+            let (roster, _) = roster::read(&id, Last::AtLeast(1), &record)
+                .map_err(|_| "the member list does not read back".to_string())?;
+            team.keep_roster(db, &roster, &record);
+            team.add(db, &mine.sign, Some(me), 1);
+            Ok(())
+        });
+    match made {
+        Ok(()) => Ok(team),
+        Err(error) => {
+            team.forget(db);
+            Err(cannot(&error, again))
+        }
+    }
+}
+
+/// The repository's git folder here, once the repository is known to answer this person and
+/// nobody else.
+fn reachable_and_private(id: &[u8; 16], hub: &str, to_reach_it: &str) -> Result<Hub, Outcome> {
+    let address = Address::read(hub).ok_or_else(|| {
+        cannot(
+            &format!("`{hub}` is not a repository address Pelta can use"),
+            "give its https address, like https://github.com/<you>/<repository>",
+        )
+    })?;
+    let home = store::home().ok_or_else(|| {
+        cannot(
+            "this computer names no home folder to keep Pelta's file in",
+            "set PELTA_HOME to a folder that can be written",
+        )
+    })?;
+    let place = Hub::open(&home, id, address.clone())
+        .map_err(|error| cannot(&error, "run the same command again"))?;
+    let refused = match place.can_anyone_read_it() {
+        Some(true) => Some(cannot(
+            &format!("anyone can read {address}, and a team's repository shows who is in it and when they are active"),
+            "make that repository private, or use a private one, then run the same command again",
+        )),
+        None => Some(cannot(
+            &format!("Pelta cannot tell whether {address} is private"),
+            "give the repository's https address",
+        )),
+        Some(false) => place.places().err().map(|error| {
+            cannot(
+                &format!("cannot read {address}: {error}"),
+                &format!("{to_reach_it}, then run the same command again"),
+            )
+        }),
+    };
+    match refused {
+        Some(outcome) => {
+            place.forget();
+            Err(outcome)
+        }
+        None => Ok(place),
+    }
+}
+
+/// `pelta join <code> --hub <address>`: asks the owner's Pelta to let this computer in.
+pub fn join(db: &Connection, args: &[&str]) -> Outcome {
+    let [code, "--hub", hub] = args else {
+        return cannot("join takes the whole line you were sent", JOIN);
+    };
+    if local::team(db).is_some() {
+        return cannot(
+            "this computer is already in a team",
+            "pelta leave, then run the same command again",
+        );
+    }
+    let whole_line = "paste the whole line you were sent";
+    let Some(invite) = Invite::read(code) else {
+        return cannot("that is not an invite", whole_line);
+    };
+    if Address::read(hub).is_some_and(|address| address.mark() != invite.hub) {
+        return cannot(
+            &format!("this invite is for another repository than {hub}"),
+            whole_line,
+        );
+    }
+    if i64::from(invite.until) < now() {
+        return cannot("this invite has ended", "ask for a new one");
+    }
+    let place = match reachable_and_private(
+        &invite.team,
+        hub,
+        "accept the invitation to that repository",
+    ) {
+        Ok(place) => place,
+        Err(outcome) => return outcome,
+    };
+    let found = place.places().and_then(|places| {
+        place.fetch(&places)?;
+        Ok(places
+            .iter()
+            .flat_map(|place_of| place.read(place_of))
+            .filter(|(kind, _)| *kind == "roster")
+            .find_map(|(_, record)| {
+                let last = Last::AtLeast(u64::from(invite.version));
+                let (roster, _) = roster::read(&invite.team, last, &record).ok()?;
+                Some((roster, record))
+            }))
+    });
+    let (roster, roster_record) = match found {
+        Ok(Some(found)) => found,
+        Ok(None) => {
+            place.forget();
+            return cannot(
+                &format!("no team at {hub} answers this invite"),
+                "ask for a new invite line",
+            );
+        }
+        Err(error) => {
+            place.forget();
+            return cannot(
+                &format!("cannot read {hub}: {error}"),
+                "run the same command again",
+            );
+        }
+    };
+    let again = "run the same command again";
+    let Some(context) = store::random(16).ok().and_then(|context| unhex(&context)) else {
+        return cannot("the operating system gave no random numbers", again);
+    };
+    let asked = local::keys(&context).and_then(|keys| {
+        let record = invite::join(&keys, &invite)?;
+        let team = local::start(db, &context, &invite.team, hub, Some(code))?;
+        team.keep_roster(db, &roster, &roster_record);
+        team.ask(db, &record);
+        Ok(keys.public())
+    });
+    let mine = match asked {
+        Ok(mine) => mine,
+        Err(error) => return cannot(&error, again),
+    };
+    let word = invite::check_word(&roster.owner, &mine);
+    if let Err(error) = sync::once(db) {
+        return cannot(
+            &format!("{hub} could not be written: {error}"),
+            "check that you may write to that repository; Pelta tries again on its own",
+        );
+    }
+    done(format!(
+        "asked to join. Check word: {word}\n\
+         The team's owner is shown the same word when their Pelta lets you in. That happens on its own, while they work.\n\
+         next: pelta status"
+    ))
+}
+
+/// `pelta remove <name>`: takes a teammate off the team and gives the team a new key.
+pub fn remove(db: &Connection, args: &[&str]) -> Outcome {
+    let [name] = args else {
+        return cannot("remove takes one teammate's name", "pelta remove <name>");
+    };
+    let Some(team) = local::team(db).filter(|team| team.mine) else {
+        return cannot("only a team's owner removes a member", "pelta status");
+    };
+    let again = "run the same command again";
+    let keys = match team.keys() {
+        Ok(keys) => keys,
+        Err(error) => return cannot(&error, again),
+    };
+    let me = keys.public().sign;
+    let members = team.members(db);
+    let Some(gone) = members
+        .iter()
+        .find(|member| member.name.as_deref() == Some(name) && member.sign != me)
+    else {
+        let withdrawn = db.execute("DELETE FROM invites WHERE name = ?1 AND used = 0", [name]);
+        return match withdrawn {
+            Ok(1..) => done(format!(
+                "the invite for {name} is withdrawn\nnext: pelta status"
+            )),
+            _ => cannot(&format!("no teammate named `{name}`"), "pelta status"),
+        };
+    };
+    let Some((roster, _, _)) = team.roster(db) else {
+        return cannot(
+            "this computer holds no member list for its team",
+            "pelta status",
+        );
+    };
+    let staying: Vec<Public> = roster
+        .members()
+        .filter(|member| member.sign != gone.sign)
+        .copied()
+        .collect();
+    if let Err(error) = sync::next_roster(db, &team, &keys, &roster, &staying, true) {
+        return cannot(&error, again);
+    }
+    team.drop_member(db, &gone.sign);
+    if let Ok(hub) = sync::hub_of(&team) {
+        let _ = hub.clear(&gone.sign);
+    }
+    sync::changed_here(db);
+    let hub = &team.hub;
+    match sync::once(db) {
+        Ok(()) => done(format!(
+            "removed {name}. What the team says from now on is closed to them.\n\
+             If they can still write to {hub}, take them out of that repository now: until then they can show a teammate the old member list.\n\
+             next: pelta status"
+        )),
+        Err(error) => cannot(
+            &format!("{name} is removed here, but {hub} could not be written: {error}"),
+            "pelta sync, when it can be reached",
+        ),
+    }
+}
+
+/// `pelta leave`: takes this computer out of its team.
+pub fn leave(db: &Connection, args: &[&str]) -> Outcome {
+    if !args.is_empty() {
+        return cannot("leave takes nothing after it", "pelta leave");
+    }
+    let Some(team) = local::team(db) else {
+        return cannot("this computer is in no team", "pelta status");
+    };
+    let keys = team.keys().ok();
+    let me = keys.as_ref().map(|keys| keys.public().sign);
+    let members = team.members(db);
+    if team.mine && members.iter().any(|member| Some(member.sign) != me) {
+        return cannot(
+            "you own this team and others are in it",
+            "pelta remove <name> for each of them, then pelta leave",
+        );
+    }
+    let is_a_member =
+        !team.mine && team.code.is_none() && team.trouble.as_deref() != Some(sync::REMOVED);
+    let hub = sync::hub_of(&team);
+    let told = match (&hub, &keys, team.roster(db)) {
+        (Ok(hub), Some(keys), Some((roster, _, _))) if is_a_member => {
+            let record = invite::leave(keys, &team.id, roster.version);
+            hub.object_for(&[("leave", &record)])
+                .and_then(|at| hub.put(&keys.public().sign, &at))
+        }
+        (Ok(hub), Some(keys), _) => hub.clear(&keys.public().sign),
+        _ => Err("this computer's keys for it are gone".to_string()),
+    };
+    let name = members
+        .iter()
+        .find(|member| Some(member.sign) == me)
+        .and_then(|member| member.name.clone())
+        .unwrap_or_else(|| "<your name>".to_string());
+    let address = team.hub.clone();
+    if let Ok(hub) = hub {
+        hub.forget();
+    }
+    team.forget(db);
+    // Leaving never waits on the repository: whoever lost their way into it could not leave at all.
+    let untold = match told {
+        Ok(()) => String::new(),
+        Err(error) if is_a_member => format!(
+            "{address} could not be told ({error}). The team counts you in until its owner runs `pelta remove {name}`.\n"
+        ),
+        Err(error) => {
+            format!("What this computer left at {address} could not be taken away ({error}).\n")
+        }
+    };
+    done(format!(
+        "this computer has left the team\n{untold}next: pelta status"
+    ))
+}
+
+/// What `pelta status` says about the team. Nothing on a computer that is in none.
+fn status(db: &Connection) -> Vec<String> {
+    let Some(team) = local::team(db) else {
+        return Vec::new();
+    };
+    let mut lines = Vec::new();
+    let me = team.keys().ok().map(|keys| keys.public());
+    let roster = team.roster(db).map(|(roster, _, _)| roster);
+    let members = team.members(db);
+    if let Some(trouble) = &team.trouble {
+        lines.push(format!("team: {trouble}"));
+    } else if team
+        .code
+        .as_deref()
+        .and_then(Invite::read)
+        .is_some_and(|invite| i64::from(invite.until) < now())
+    {
+        lines.push(
+            "team: its owner's Pelta did not let this computer in before the invite ended (then: pelta leave, and ask for a new invite)"
+                .to_string(),
+        );
+    } else if let (Some(_), Some(roster), Some(me)) = (&team.code, &roster, &me) {
+        lines.push(format!(
+            "team: asked to join, waiting for its owner's Pelta (check word {})",
+            invite::check_word(&roster.owner, me)
+        ));
+    } else {
+        let names: Vec<String> = members
+            .iter()
+            .map(|member| {
+                let name = member.name.as_deref().unwrap_or("(not named yet)");
+                if me.is_some_and(|me| me.sign == member.sign) {
+                    format!("{name} (you)")
+                } else {
+                    name.to_string()
+                }
+            })
+            .collect();
+        lines.push(format!("team: {}", names.join(", ")));
+    }
+    if let (true, Some(roster)) = (team.mine, &roster) {
+        for member in members.iter().filter(|member| now() - member.since < DAY) {
+            let keys = roster.members().find(|keys| keys.sign == member.sign);
+            if let (Some(name), Some(keys)) = (&member.name, keys) {
+                if me.is_some_and(|me| me.sign != member.sign) {
+                    lines.push(format!(
+                        "joined today: {name} (check word {}; if theirs differs: pelta remove {name})",
+                        invite::check_word(&roster.owner, keys)
+                    ));
+                }
+            }
+        }
+        for (name, until) in team.invited(db) {
+            let hours = (until - now() + 3599) / 3600;
+            lines.push(format!("invited: {name} ({hours} h left)"));
+        }
+    }
+    if let Some((ago, said)) = sync::out_of_reach(db).filter(|(ago, _)| *ago > 5 * 60) {
+        lines.push(format!(
+            "team: {} was last reached {} min ago: {said}",
+            team.hub,
+            ago / 60
+        ));
+    }
+    lines
+}
+
+/// With the team's lines after whatever else `pelta status` says.
+pub fn with_status(db: &Connection, mut outcome: Outcome) -> Outcome {
+    for line in status(db) {
+        if !outcome.text.is_empty() {
+            outcome.text.push('\n');
+        }
+        outcome.text.push_str(&line);
+    }
+    outcome
+}
+
+/// True for a name a teammate goes by, which no agent here may take.
+pub fn is_a_teammate(db: &Connection, name: &str) -> bool {
+    local::team(db).is_some_and(|team| {
+        team.members(db)
+            .iter()
+            .any(|member| member.name.as_deref() == Some(name))
+            || team.invited(db).iter().any(|(invited, _)| invited == name)
+    })
+}

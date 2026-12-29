@@ -107,6 +107,23 @@ pub fn write(
     serial: u64,
     state: &State,
 ) -> Result<Vec<u8>, String> {
+    let written = sealed(
+        mine,
+        team,
+        generation,
+        team_key,
+        serial,
+        content(state).as_bytes(),
+    )?;
+    if written.len() > record::LIMIT {
+        return Err("more than one record holds".to_string());
+    }
+    Ok(written)
+}
+
+/// What a state says, the same text for the same state: its author tells by this whether
+/// there is anything new to publish.
+pub fn content(state: &State) -> String {
     let names: Vec<Value> = state
         .names
         .iter()
@@ -131,12 +148,7 @@ pub fn write(
         "generation": state.roster.generation,
         "digest": hex(&state.roster.digest),
     });
-    let plain = json!({"roster": roster, "names": names, "items": items}).to_string();
-    let written = sealed(mine, team, generation, team_key, serial, plain.as_bytes())?;
-    if written.len() > record::LIMIT {
-        return Err("more than one record holds".to_string());
-    }
-    Ok(written)
+    json!({"roster": roster, "names": names, "items": items}).to_string()
 }
 
 fn sealed(

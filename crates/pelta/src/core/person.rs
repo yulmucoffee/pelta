@@ -20,8 +20,10 @@ const PLACE: &str = "prompt}";
 pub fn is_theirs(args: &[&str]) -> bool {
     matches!(
         args,
-        ["resume" | "init" | "serve", ..]
-            | ["runner", "set" | "reset", ..]
+        [
+            "resume" | "init" | "serve" | "invite" | "join" | "remove" | "leave",
+            ..
+        ] | ["runner", "set" | "reset", ..]
             | ["show", "--print", ..]
     )
 }
@@ -202,6 +204,10 @@ mod tests {
             &["runner", "reset", "claude"],
             &["show", "--print"],
             &["serve"],
+            &["invite", "mina"],
+            &["join", "0f", "--hub", "https://example.com/a/b"],
+            &["remove", "mina"],
+            &["leave"],
         ] {
             assert!(is_theirs(args), "{args:?}");
         }
