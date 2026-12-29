@@ -1,6 +1,6 @@
 //! The four commands a person has for their team, and the lines `pelta status` gives about it.
 
-use super::github::{self, GitHub, Repository, Trouble};
+use super::github::{self, GitHub, Kept, Repository, Trouble};
 use super::hub::{Address, Hub};
 use super::invite::{self, Invite};
 use super::keys::{team_of, unhex, Public};
@@ -9,6 +9,7 @@ use super::roster::{self, Last, MEMBERS};
 use super::sync;
 use super::{asks, inbox};
 use crate::core::ask::Outcome;
+use crate::core::hook::{Asked, Stake};
 use crate::core::run;
 use crate::core::store::{self, now};
 use crate::core::text::is_a_name;
@@ -31,6 +32,33 @@ fn cannot(what: &str, next: &str) -> Outcome {
         text: format!("error: {what}\nnext: {next}"),
         code: 2,
     }
+}
+
+/// What a yes to an invite or a join does on GitHub, named for the person who is asked.
+pub fn stake(db: &Connection, asked: &Asked) -> Option<Stake> {
+    let then = "agents can then send yours requests, and each one waits for your yes.";
+    let why = match asked.args {
+        ["invite", name, "--github", account, ..] | ["invite", name, _, _, "--github", account] => {
+            let kept = local::team(db)
+                .and_then(|team| Address::read(&team.hub))
+                .as_ref()
+                .and_then(Repository::of);
+            let access = match kept {
+                Some(repository) => format!("It lets the GitHub account `{account}` read and write `{repository}`, the private repository that keeps your team's records."),
+                None => format!("It first makes a private repository `{}` in your GitHub account for the team's records, unless you have one of that name already, and lets the GitHub account `{account}` read and write it.", github::REPOSITORY),
+            };
+            format!("This makes a line that lets one person into your team as `{name}`. {access} Their {then}")
+        }
+        ["join", _, "--hub", hub] => {
+            let repository = Address::read(hub).as_ref().and_then(Repository::of)?;
+            format!("This asks to join the team that sent you this line. It also accepts GitHub's invitation to that team's repository `{repository}`, if one waits for you: you can then read and write that repository. Its members' {then}")
+        }
+        _ => return None,
+    };
+    Some(Stake::Ask {
+        why,
+        shown: String::new(),
+    })
 }
 
 /// `pelta invite <name>`: a line for one person to join with. The first one makes the team.
@@ -58,6 +86,7 @@ pub fn invite(db: &Connection, args: &[&str]) -> Outcome {
         Some(Ok(github)) => Some(github),
         None => None,
     };
+    let mut was_there = String::new();
     let team = match team {
         Some(team) => team,
         None => {
@@ -82,7 +111,12 @@ pub fn invite(db: &Connection, args: &[&str]) -> Outcome {
                 return cannot("you and the one you invite need two names", shape);
             }
             let hub = match github.as_ref().map(a_repository_of_mine) {
-                Some(Ok(repository)) => repository.address(),
+                Some(Ok((repository, kept))) => {
+                    if kept == Kept::WasThere {
+                        was_there = format!("\n{repository} was yours already and is used as it is: whoever could read or write it before still can.");
+                    }
+                    repository.address()
+                }
                 Some(Err(outcome)) => return outcome,
                 None => hub.unwrap_or_default().to_string(),
             };
@@ -115,7 +149,7 @@ pub fn invite(db: &Connection, args: &[&str]) -> Outcome {
     };
     let access = match github.map(|on| share(&on.github, &address, on.account)) {
         Some(Err(outcome)) => return outcome,
-        Some(Ok(shared)) => format!("\n{shared}"),
+        Some(Ok(shared)) => format!("\n{shared}{was_there}"),
         None => format!(" They need to read and write {address} too."),
     };
     let invite = match team.invite(db, name, address.mark(), roster.version, DAY) {
@@ -197,15 +231,15 @@ fn no_word_from_github(trouble: &Trouble) -> Outcome {
     }
 }
 
-/// The private repository a first invite keeps the team in, made if it is not there yet.
-fn a_repository_of_mine(on: &OnGitHub) -> Result<Repository, Outcome> {
+/// The private repository a first invite keeps the team in, and whether it had to be made.
+fn a_repository_of_mine(on: &OnGitHub) -> Result<(Repository, Kept), Outcome> {
     let repository = Repository {
         owner: on.me.clone(),
         name: github::REPOSITORY.to_string(),
     };
-    match on.github.keeps_private(&repository) {
-        Ok(true) => Ok(repository),
-        Ok(false) => Err(cannot(
+    match on.github.keeps(&repository) {
+        Ok(kept @ (Kept::Made | Kept::WasThere)) => Ok((repository, kept)),
+        Ok(Kept::ForAnyoneToRead) => Err(cannot(
             &format!("anyone can read your repository {repository}, and a team's repository shows who is in it and when they are active"),
             "make it private on GitHub, then run the same command again",
         )),
@@ -386,6 +420,29 @@ pub fn join(db: &Connection, args: &[&str]) -> Outcome {
         .as_ref()
         .and_then(Repository::of)
         .filter(|repository| GitHub::here().is_some_and(|github| github.accepts(repository)));
+    let outcome = join_with(db, code, &invite, hub);
+    match accepted {
+        Some(repository) => saying_what_was_accepted(outcome, &repository),
+        None => outcome,
+    }
+}
+
+/// A yes to GitHub's invitation stands whether or not the team then lets this computer in, so
+/// its person is told either way, and told how to take it back.
+fn saying_what_was_accepted(outcome: Outcome, repository: &Repository) -> Outcome {
+    let (said, next) = outcome
+        .text
+        .rsplit_once("\nnext: ")
+        .unwrap_or((&outcome.text, "pelta status"));
+    let text = if outcome.code == 0 {
+        format!("{said}\nGitHub's invitation to {repository} is accepted for you.\nnext: {next}")
+    } else {
+        format!("{said}\nGitHub's invitation to {repository} is accepted for you all the same: you can read and write that repository now.\nnext: {next}; and if {repository} is not a repository you know, leave it at https://github.com/settings/repositories")
+    };
+    Outcome { text, ..outcome }
+}
+
+fn join_with(db: &Connection, code: &str, invite: &Invite, hub: &str) -> Outcome {
     let (place, reached) = match either_way(
         &invite.team,
         hub,
@@ -426,7 +483,7 @@ pub fn join(db: &Connection, args: &[&str]) -> Outcome {
         return cannot("the operating system gave no random numbers", again);
     };
     let asked = local::keys(&context).and_then(|keys| {
-        let record = invite::join(&keys, &invite)?;
+        let record = invite::join(&keys, invite)?;
         let team = local::start(db, &context, &invite.team, hub, Some(code))?;
         team.keep_roster(db, &roster, &roster_record);
         team.ask(db, &record);
@@ -443,13 +500,10 @@ pub fn join(db: &Connection, args: &[&str]) -> Outcome {
             "check that you may write to that repository; Pelta tries again on its own",
         );
     }
-    let accepted = accepted.map_or_else(String::new, |repository| {
-        format!("GitHub's invitation to {repository} is accepted for you.\n")
-    });
     done(format!(
         "asked to join. Check word: {word}\n\
          The team's owner is shown the same word when their Pelta lets you in. That happens on its own, while they work.\n\
-         {accepted}next: pelta status"
+         next: pelta status"
     ))
 }
 

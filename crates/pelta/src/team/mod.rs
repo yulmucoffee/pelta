@@ -23,9 +23,12 @@ use crate::core::hook::{Asked, Stake};
 use rusqlite::Connection;
 use serde_json::{Map, Value};
 
-/// What a team adds to the commands that are a person's call: asking a teammate, and answering one.
+/// What a team adds to the commands that are a person's call: asking a teammate, answering
+/// one, and what an invite or a join does on GitHub.
 pub fn stake(db: &Connection, asked: &Asked) -> Option<Stake> {
-    asks::stake(db, asked).or_else(|| inbox::stake(db, asked))
+    asks::stake(db, asked)
+        .or_else(|| inbox::stake(db, asked))
+        .or_else(|| people::stake(db, asked))
 }
 
 /// A JSON object with exactly these fields, so that nothing rides along unread.

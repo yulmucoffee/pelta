@@ -28,6 +28,14 @@ pub enum Trouble {
     NoAnswer,
 }
 
+/// How a first invite found the repository it keeps the team in.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Kept {
+    Made,
+    WasThere,
+    ForAnyoneToRead,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct Repository {
     pub owner: String,
@@ -87,10 +95,9 @@ impl GitHub {
 
     /// The account `gh` is signed in to.
     pub fn me(&self) -> Result<String, Trouble> {
-        match self.ask("GET", "user", &[]) {
-            Ok((200, body)) => account(&body["login"]).ok_or(Trouble::NoAnswer),
-            Ok(_) | Err(Trouble::NoAnswer) => Err(Trouble::NotSignedIn),
-            Err(trouble) => Err(trouble),
+        match self.ask("GET", "user", &[])? {
+            (200, body) => account(&body["login"]).ok_or(Trouble::NoAnswer),
+            _ => Err(Trouble::Refused),
         }
     }
 
@@ -103,10 +110,15 @@ impl GitHub {
         }
     }
 
-    /// Makes the repository if it is not there. `Ok(false)` when it is there for anyone to read.
-    pub fn keeps_private(&self, repository: &Repository) -> Result<bool, Trouble> {
+    /// Makes the repository if it is not there, and says how it was found.
+    pub fn keeps(&self, repository: &Repository) -> Result<Kept, Trouble> {
         match self.ask("GET", &format!("repos/{repository}"), &[])? {
-            (200, body) => Ok(body["private"] == true),
+            // A repository given away answers under its old name, as its new owner's.
+            (200, body) if !is(&body["full_name"], &repository.to_string()) => {
+                Err(Trouble::Refused)
+            }
+            (200, body) if body["private"] == true => Ok(Kept::WasThere),
+            (200, _) => Ok(Kept::ForAnyoneToRead),
             (404, _) => {
                 let made = self.ask(
                     "POST",
@@ -121,7 +133,7 @@ impl GitHub {
                     ],
                 )?;
                 match made {
-                    (201, body) if body["private"] == true => Ok(true),
+                    (201, body) if body["private"] == true => Ok(Kept::Made),
                     _ => Err(Trouble::Refused),
                 }
             }
@@ -153,11 +165,7 @@ impl GitHub {
         let wanted = repository.to_string();
         waiting
             .iter()
-            .filter(|invitation| {
-                invitation["repository"]["full_name"]
-                    .as_str()
-                    .is_some_and(|name| name.eq_ignore_ascii_case(&wanted))
-            })
+            .filter(|invitation| is(&invitation["repository"]["full_name"], &wanted))
             .filter_map(|invitation| invitation["id"].as_u64())
             .any(|id| {
                 matches!(
@@ -170,6 +178,8 @@ impl GitHub {
     /// One question to GitHub. Every field is one Pelta wrote: `gh` reads a file for a value
     /// that starts with `@`.
     fn ask(&self, method: &str, path: &str, fields: &[&str]) -> Result<(u16, Value), Trouble> {
+        /// How `gh` ends when nobody is signed in.
+        const NEEDS_SIGN_IN: i32 = 4;
         let mut child = Command::new(&self.gh)
             .args(["api", "--hostname", HOST, "--include", "--method", method])
             .arg(path)
@@ -186,10 +196,11 @@ impl GitHub {
             .map_err(|_| Trouble::NoAnswer)?;
         let out = gather(child.stdout.take(), LIMIT);
         let started = Instant::now();
-        loop {
+        // A program `gh` left behind can hold its output open long after `gh` itself has ended.
+        let ended = loop {
             match child.try_wait() {
-                Ok(Some(_)) => break,
-                Ok(None) if started.elapsed() < PATIENCE => {
+                Ok(Some(ended)) if out.is_finished() => break ended,
+                Ok(_) if started.elapsed() < PATIENCE => {
                     std::thread::sleep(Duration::from_millis(10))
                 }
                 _ => {
@@ -198,9 +209,14 @@ impl GitHub {
                     return Err(Trouble::NoAnswer);
                 }
             }
-        }
+        };
         let out = out.join().unwrap_or_default();
-        answer(&String::from_utf8_lossy(&out)).ok_or(Trouble::NoAnswer)
+        match answer(&String::from_utf8_lossy(&out)) {
+            Some((401, _)) => Err(Trouble::NotSignedIn),
+            Some(answer) => Ok(answer),
+            None if ended.code() == Some(NEEDS_SIGN_IN) => Err(Trouble::NotSignedIn),
+            None => Err(Trouble::NoAnswer),
+        }
     }
 }
 
@@ -217,6 +233,12 @@ fn answer(printed: &str) -> Option<(u16, Value)> {
         .parse()
         .ok()?;
     Some((status, serde_json::from_str(body).unwrap_or(Value::Null)))
+}
+
+fn is(value: &Value, name: &str) -> bool {
+    value
+        .as_str()
+        .is_some_and(|value| value.eq_ignore_ascii_case(name))
 }
 
 fn account(value: &Value) -> Option<String> {
