@@ -66,7 +66,7 @@ events and waits for it, so this time is added to every tool call.
 
 ## Binary size
 
-2.66 MB: `pelta` with SQLite and the screen's page built in, Linux x86_64, glibc. Release profile: `opt-level = 3`,
+2.67 MB: `pelta` with SQLite and the screen's page built in, Linux x86_64, glibc. Release profile: `opt-level = 3`,
 fat LTO, one codegen unit, `panic = "abort"`, stripped.
 
 ## The screen

@@ -20,6 +20,18 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 const PAGE: &str = include_str!("view.html");
+/// The page names each logo by its file, and gets the file itself in that place.
+const LOGOS: [(&str, &str); 3] = [
+    (
+        "logos/claude-code.svg",
+        include_str!("logos/claude-code.svg"),
+    ),
+    ("logos/codex.svg", include_str!("logos/codex.svg")),
+    (
+        "logos/antigravity.svg",
+        include_str!("logos/antigravity.svg"),
+    ),
+];
 const WEEK: i64 = 7 * 24 * 60 * 60;
 /// Each folder costs one git call, so a store that has seen many folders stays quick to draw.
 const FOLDERS: usize = 24;
@@ -224,10 +236,30 @@ fn read_request(stream: &TcpStream) -> Option<Request> {
     })
 }
 
+fn page() -> String {
+    LOGOS
+        .iter()
+        .fold(PAGE.to_string(), |page, (file, picture)| {
+            page.replace(file, &as_an_address(picture))
+        })
+}
+
+fn as_an_address(picture: &str) -> String {
+    let mut address = String::from("data:image/svg+xml,");
+    for byte in picture.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~/:=,;".contains(&byte) {
+            address.push(byte as char);
+        } else {
+            address.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    address
+}
+
 fn reply(mut stream: &TcpStream, status: &str, kind: &str, body: &str) -> std::io::Result<()> {
     write!(
         stream,
-        "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\nConnection: close\r\n\r\n{body}",
         body.len()
     )
 }
@@ -249,7 +281,7 @@ fn answer(server: &Server, stream: TcpStream) -> std::io::Result<()> {
         return reply(&stream, "404 Not Found", "text/plain", "");
     };
     match (request.method.as_str(), what) {
-        ("GET", "") => reply(&stream, "200 OK", "text/html; charset=utf-8", PAGE),
+        ("GET", "") => reply(&stream, "200 OK", "text/html; charset=utf-8", &page()),
         ("GET", "events") => events(server, &stream),
         ("POST", action) if request.origin == format!("http://{}", server.host) => {
             let said = act(action, request.body.trim());
@@ -505,6 +537,13 @@ mod tests {
     fn a_project_is_named_after_its_folder() {
         assert_eq!(name("/home/me/shop/.git"), "shop");
         assert_eq!(name("/home/me/notes"), "notes");
+    }
+
+    #[test]
+    fn the_page_carries_every_logo_it_names() {
+        let page = page();
+        assert!(!page.contains("logos/"));
+        assert_eq!(page.matches("url(\"data:image/svg+xml,%3Csvg").count(), 3);
     }
 
     #[test]

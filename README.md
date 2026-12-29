@@ -154,3 +154,5 @@ cargo install --git https://github.com/yulmucoffee/pelta pelta-cli
 ## License
 
 [MIT](LICENSE). Contributions need no CLA. Pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+The screen shows each agent's logo so you can tell them apart. Those logos are trademarks of the companies that make the agents. Pelta is not affiliated with them or endorsed by them.
