@@ -5,7 +5,7 @@ members = ["crates/pelta", "crates/probe"]
 [workspace.package]
 version = "0.2.0"
 edition = "2021"
-license = "Apache-2.0"
+license = "MIT"
 repository = "https://github.com/yulmucoffee/pelta"
 
 # The hook runs on every agent event, so the release build is tuned for start time and size.

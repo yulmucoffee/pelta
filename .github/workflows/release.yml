@@ -44,11 +44,13 @@ jobs:
       - name: Package
         shell: bash
         run: |
+          sh notices.sh ${{ matrix.target }} > target/${{ matrix.target }}/release/THIRD-PARTY-LICENSES
+          cp LICENSE target/${{ matrix.target }}/release/
           cd target/${{ matrix.target }}/release
           if [ "${{ runner.os }}" = "Windows" ]; then
-            7z a "../../../pelta-${{ matrix.target }}.zip" pelta.exe
+            7z a "../../../pelta-${{ matrix.target }}.zip" pelta.exe LICENSE THIRD-PARTY-LICENSES
           else
-            tar -czf "../../../pelta-${{ matrix.target }}.tar.gz" pelta
+            tar -czf "../../../pelta-${{ matrix.target }}.tar.gz" pelta LICENSE THIRD-PARTY-LICENSES
           fi
       - uses: actions/upload-artifact@v4
         with:

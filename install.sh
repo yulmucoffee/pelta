@@ -31,7 +31,7 @@ if [ -z "$want" ] || [ "$want" != "$got" ]; then
 fi
 
 mkdir -p "$dir"
-tar -xzf "$work/$file" -C "$dir"
+tar -xzf "$work/$file" -C "$dir" pelta
 chmod +x "$dir/pelta"
 echo "installed $("$dir/pelta" --version) in $dir"
 
