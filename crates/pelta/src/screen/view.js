@@ -275,9 +275,10 @@ const waitOf = ({ job, state }) => (job && isBlocked(job) ? 'blocked' : job?.sta
 function headsOf(row) {
   if (row.year) return [];
   const heads = [], rank = (task) => (waitOf(task) === 'blocked' ? 0 : task.live ? 1 : 2);
-  for (const branch of [false, true]) {
-    const [task] = row.tasks.filter((one) => one.branch === branch && (one.live || one.state === 'open')).sort((a, b) => rank(a) - rank(b));
-    if (task) heads.push({ key: `${row.key} ${branch}`, row, task, depth: depthOf(task), wait: waitOf(task) });
+  // A branch without room for its bends is on its line, and only one word fits there.
+  for (const task of row.tasks.filter((one) => one.live || one.state === 'open').sort((a, b) => rank(a) - rank(b))) {
+    const depth = depthOf(task);
+    if (!heads.some((head) => Math.abs(head.depth - depth) < 12)) heads.push({ key: `${row.key} ${task.branch}`, row, task, depth, wait: waitOf(task) });
   }
   if (row.later && !heads.some((head) => !head.depth)) heads.push({ key: `${row.key} later`, row, depth: 0, wait: 'later' });
   return heads;

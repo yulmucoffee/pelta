@@ -704,6 +704,7 @@ fn releases(work: &Work, commits: &Commits, branches: &Branches, since: i64) -> 
             // On the task that was the last to go into it.
             let when = commits.get(id)?.committed;
             let task = (0..work.tasks.len())
+                .filter(|task| work.tasks[*task].state != State::Open)
                 .filter(|task| work.tasks[*task].parts[0].0 <= when)
                 .max_by_key(|task| {
                     let parts = &work.tasks[*task].parts;
