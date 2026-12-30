@@ -1,0 +1,22 @@
+name: try
+on:
+  push:
+    branches: [claude/try-the-team]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: |
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo build --release --locked -p pelta-cli --target "$target"
+            mkdir -p "try/$target" && cp "target/$target/release/pelta" "try/$target/"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pelta-for-mac
+          path: try
+          retention-days: 14
