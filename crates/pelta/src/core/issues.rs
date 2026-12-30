@@ -13,7 +13,7 @@ use super::text::one_line;
 use super::work::{id_of, Priority, State, Work, GOAL};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
@@ -27,6 +27,8 @@ const MOST: usize = 50;
 const PREFIX: &str = "issue-";
 /// Anyone can open an issue in a public repository. These people are of the project.
 const OF_THE_PROJECT: &[&str] = &["OWNER", "MEMBER", "COLLABORATOR"];
+/// How many of the issues in one prompt are told of.
+const MOST_NAMED: usize = 3;
 const SPOKEN_OF_AS: &[&str] = &["issue", "이슈"];
 const LABELS: &[(&str, Priority)] = &[
     ("urgent", Priority::Urgent),
@@ -114,19 +116,30 @@ impl Issues {
     }
 
     /// Those among what is to be done here that the person's words name: the id to start each by, its
-    /// number and what it is.
-    pub fn named_in(&self, words: &str, ledger: &Ledger) -> Vec<(String, u64, String)> {
+    /// number and what it is. What is between them and a teammate is told of as that.
+    pub fn named_in(
+        &self,
+        words: &str,
+        ledger: &Ledger,
+        others: Option<&Others>,
+    ) -> Vec<(String, u64, String)> {
+        let is_here = |work: &Work| self.place.is_empty() || work.issue_in == self.place;
         let to_do = |number: u64| {
-            let of_it = |work: &&Work| work.issue == number;
+            if others.is_some_and(|others| others.is_asked_as(number)) {
+                return None;
+            }
+            let of_it = |work: &&Work| work.issue == number && is_here(work);
             if let Some(work) = ledger.work.iter().rfind(of_it) {
                 let is_kept = matches!(work.state, State::Later | State::Waiting);
-                return is_kept.then(|| (work.id.clone(), number, work.goal.clone()));
+                return (is_kept && !work.is_put_to_a_person())
+                    .then(|| (work.id.clone(), number, work.goal.clone()));
             }
             let mut known = self.mine.iter().chain(&self.free);
             let issue = known.find(|issue| issue.number == number)?;
             Some((name(number), number, issue.title.clone()))
         };
-        numbers_in(words).into_iter().filter_map(to_do).collect()
+        let numbers = numbers_in(words).into_iter();
+        numbers.filter_map(to_do).take(MOST_NAMED).collect()
     }
 
     /// Whether GitHub was told that this work is done. A part of it may be what landed, so its person
@@ -236,7 +249,7 @@ fn name_in_full(work: &Work) -> String {
 }
 
 /// The numbers in a person's words that may be of issues: `#12`, or `12` where they speak of an issue.
-fn numbers_in(words: &str) -> Vec<u64> {
+fn numbers_in(words: &str) -> BTreeSet<u64> {
     let words = words.to_lowercase();
     let is_of_issues = SPOKEN_OF_AS.iter().any(|name| words.contains(name));
     words

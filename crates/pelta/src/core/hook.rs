@@ -389,7 +389,7 @@ impl Hook<'_> {
                 _ => Vec::new(),
             };
             if let Some(prompt) = prompt.filter(|_| can_hear && is_here) {
-                let named = Issues::of(desk).named_in(prompt, &ledger);
+                let named = Issues::of(desk).named_in(prompt, &ledger, others.as_ref());
                 let named = named
                     .iter()
                     .map(|(id, number, what)| say::an_issue_is_named(id, *number, what));

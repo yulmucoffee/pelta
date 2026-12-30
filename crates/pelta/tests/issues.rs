@@ -670,3 +670,42 @@ fn an_issue_that_the_person_names_is_told_with_how_to_begin_it() {
     let other = json!({"session_id": "c2", "prompt": "Do issue 5 and issue 77"});
     assert_eq!(world.hook("UserPromptSubmit", other), "", "it is begun");
 }
+
+#[test]
+fn an_issue_between_the_person_and_a_teammate_is_not_told_as_one_nobody_is_at() {
+    let world = World::new();
+    world.shares();
+    let hears = |words: &str| world.hook("UserPromptSubmit", json!({"prompt": words}));
+    let at = world.now.load(Ordering::SeqCst);
+    world.is_asked(
+        json!({"id": "a1b2c3", "to": ["anyone"], "what": "Print receipts", "at": at, "issue": 7}),
+    );
+    world.on_github("issue-40", an_issue(40, "Sweep", &["kim"]));
+    world.on_github("mine", json!([issue(7, "Receipts", "OWNER")]));
+    world.says(&["issues", "on"]);
+    let said = world.says(&["ask", "Jaewoo", "Sweep", "--issue", "40"]);
+    assert!(said.contains("issue-40"), "{said}");
+    let told = hears("How far are issue 7 and issue 40?");
+    assert!(!told.contains("nobody is at it yet"), "{told}");
+}
+
+#[test]
+fn naming_an_issue_is_not_naming_a_teammate_and_few_are_told_of_at_once() {
+    let world = World::new();
+    let many = (1..=9).map(|number| issue(number, "Sweep", "OWNER"));
+    world.on_github("mine", many.collect());
+    world.says(&["issues", "on"]);
+    let words = json!({"prompt": "#1 #2 #2 #3 #4 #5"});
+    let told = world.hook("UserPromptSubmit", words);
+    assert_eq!(told.matches("nobody is at it yet").count(), 3, "{told}");
+    let desk = world.root.join(".pelta");
+    let found = Command::new("grep")
+        .args(["-rhoE", "\"[a-z ]*named [^\"]*\""])
+        .arg(desk)
+        .output();
+    let kept = String::from_utf8(found.unwrap().stdout).unwrap();
+    assert!(
+        kept.contains("\"issue named 1\"") && !kept.contains("\"named "),
+        "{kept}"
+    );
+}
