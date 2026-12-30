@@ -35,7 +35,7 @@ clone jaewoo 재우
 says() {
   echo "== $1, $2: $3"
   cd "$work/$1/shop"
-  env -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID PELTA_HOME="$work/$1/records" timeout 240 \
+  env -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_ENTRYPOINT PELTA_HOME="$work/$1/records" timeout 240 \
     claude -p "$3" --model "$model" --plugin-dir "$root/plugin" --setting-sources project \
     --strict-mcp-config --permission-mode acceptEdits --allowedTools Read Edit Write Grep Glob "Bash(pelta *)" "Bash(python3 *)" "Bash(git *)" Skill \
     --disallowedTools Agent --max-turns 20 --verbose --output-format stream-json < /dev/null > "$work/$1-$2.jsonl" 2> "$work/$1-$2.err" || true

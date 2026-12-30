@@ -155,6 +155,7 @@ impl Hook<'_> {
             let mut line = self.line(Some(&checkout), What::Touching(names.clone()));
             let mut words = self.held(&ledger, &checkout, &names);
             words.extend(self.held_by_teammates(&desk, &ledger, &names));
+            words.extend(from_teammates(&desk, &ledger, false));
             if let Some(work) = ledger.left_off(&line, &names) {
                 words.push(say::card(work, now()));
             }
@@ -284,7 +285,8 @@ impl Hook<'_> {
         let desk = Desk::of(&checkout).filter(|desk| desk.at.is_dir())?;
         let ledger = desk.ledger();
         let session = ledger.sessions.get(self.session);
-        let mut words = Vec::new();
+        // It may have come while the agent worked.
+        let mut words = from_teammates(&desk, &ledger, false);
         // A shell changes files without a word before it does.
         if let Some(work) = ledger.work_of(self.session) {
             let files: Vec<String> = work.files.keys().cloned().collect();
@@ -369,9 +371,15 @@ impl Hook<'_> {
                     let files: Vec<String> = work.files.keys().cloned().collect();
                     words.extend(self.held_by_teammates(desk, &ledger, &files));
                 }
-                let names_one = |others: Others| others.is_one_named_in(prompt.unwrap_or_default());
-                if is_here && Others::of(desk).is_some_and(names_one) {
-                    words.extend(self.new_to_it(&ledger, vec![say::a_teammate_is_named()]));
+                let others = is_here.then(|| Others::of(desk)).flatten();
+                if let (Some(others), Some(prompt)) = (others, prompt) {
+                    let is_told_now = words.iter().any(Word::is_news);
+                    let open = others.still_open(&ledger, self.session);
+                    let mut about = Vec::from_iter(open.filter(|_| !is_told_now));
+                    if others.is_one_named_in(prompt) {
+                        about.push(say::a_teammate_is_named());
+                    }
+                    words.extend(self.new_to_it(&ledger, about));
                 }
             }
             if (is_known && is_prompted) || !words.is_empty() {
@@ -442,48 +450,52 @@ impl Hook<'_> {
         let Some(commands) = shell::commands(line) else {
             return false;
         };
-        let ours = commands.iter().filter(|command| self.is_ours(command));
-        let is_joined_plainly = !line.contains('|');
-        ours.count() == commands.len() && is_joined_plainly
-    }
-
-    fn is_ours(&self, command: &str) -> bool {
-        let command = command.trim();
-        let command = command.strip_suffix("2>&1").unwrap_or(command);
-        // Where the installer puts it, for an agent whose commands do not find it by name.
-        let command = match command.strip_prefix("~/.local/bin/pelta") {
-            Some(rest) if rest.is_empty() || rest.starts_with(' ') => format!("pelta{rest}"),
-            _ => command.to_string(),
+        let is_ours: Vec<_> = commands.iter().map(|command| said_in(command)).collect();
+        let is_all_ours = is_ours.iter().all(Option::is_some) && !line.contains('|');
+        let Some(checkout) = Checkout::around(self.cwd) else {
+            return is_all_ours;
         };
-        let Some(argv) = shell::plain(&command).filter(|argv| is_this_program(&argv[0])) else {
-            return false;
-        };
-        let args: Vec<&str> = argv[1..].iter().map(String::as_str).collect();
-        match commands::read(&args) {
-            Some(Ok(said)) => {
-                if let Some(checkout) = Checkout::around(self.cwd) {
-                    if let Ok((desk, said)) = commands::addressed(&checkout, said) {
-                        let me = self.agent.name();
-                        let _ = commands::note(&desk, &checkout, me, self.session, said);
-                    }
-                }
-                true
+        for said in is_ours.into_iter().flatten().flatten() {
+            let Ok((desk, said)) = commands::addressed(&checkout, said) else {
+                continue;
+            };
+            // What a teammate would get is not taken back by refusing the line afterwards.
+            if is_all_ours || !commands::is_for_teammates(&said, &desk.ledger()) {
+                let me = self.agent.name();
+                let _ = commands::note(&desk, &checkout, me, self.session, said);
             }
-            Some(Err(_)) => true,
-            None => matches!(
-                args[..],
-                [] | ["status" | "inbox" | "help" | "--help" | "-h", ..] | ["show" | "share"]
-            ),
         }
+        is_all_ours
     }
 }
 
-/// `is_here` where the session is in this project itself.
-fn from_teammates(desk: &Desk, ledger: &Ledger, is_here: bool) -> Vec<Word> {
+/// What a command of Pelta's own says, if it says anything. `None` for any other command.
+fn said_in(command: &str) -> Option<Option<What>> {
+    let command = command.trim();
+    let command = command.strip_suffix("2>&1").unwrap_or(command);
+    // Where the installer puts it, for an agent whose commands do not find it by name.
+    let command = match command.strip_prefix("~/.local/bin/pelta") {
+        Some(rest) if rest.is_empty() || rest.starts_with(' ') => format!("pelta{rest}"),
+        _ => command.to_string(),
+    };
+    let argv = shell::plain(&command).filter(|argv| is_this_program(&argv[0]))?;
+    let args: Vec<&str> = argv[1..].iter().map(String::as_str).collect();
+    match commands::read(&args) {
+        Some(said) => Some(said.ok()),
+        None => matches!(
+            args[..],
+            [] | ["status" | "inbox" | "help" | "--help" | "-h", ..] | ["show" | "share"]
+        )
+        .then_some(None),
+    }
+}
+
+/// `with_notice` where the person is also to hear, once, that this project is shared.
+fn from_teammates(desk: &Desk, ledger: &Ledger, with_notice: bool) -> Vec<Word> {
     let Some(others) = Others::even_if_stopped(desk) else {
         return Vec::new();
     };
-    let sharing = is_here
+    let sharing = with_notice
         .then(|| say::sharing(&others))
         .filter(|word| !others.is_told(ledger, &word.key));
     let news = others.news(ledger);

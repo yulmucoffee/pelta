@@ -248,6 +248,18 @@ pub fn note(
     })
 }
 
+/// Whether this goes to a teammate, and so off this computer.
+pub fn is_for_teammates(said: &What, ledger: &Ledger) -> bool {
+    match said {
+        What::Kept { person, .. } => !person.is_empty(),
+        What::Answered { id, .. } | What::Taken(id) if team::is_number(id) => true,
+        What::Crossed(id) | What::Taken(id) => {
+            ledger.find(id).is_some_and(Work::is_put_to_a_person)
+        }
+        _ => false,
+    }
+}
+
 pub fn say(cwd: &Path, args: &[&str]) -> Outcome {
     let said = match read(args) {
         Some(Ok(said)) => said,
@@ -278,16 +290,7 @@ pub fn say(cwd: &Path, args: &[&str]) -> Outcome {
             return cannot(&error, "run the same command outside the sandbox");
         }
     }
-    let is_for_teammates = match &said {
-        What::Kept { person, .. } => !person.is_empty(),
-        What::Answered { id, .. } => team::is_number(id),
-        What::Taken(id) if team::is_number(id) => true,
-        What::Crossed(id) | What::Taken(id) => {
-            before.find(id).is_some_and(Work::is_put_to_a_person)
-        }
-        _ => false,
-    };
-    if !is_for_teammates {
+    if !is_for_teammates(&said, &before) {
         return report(&said, &now_known, share::is_on(&desk));
     }
     if matches!(&said, What::Kept { hands_over, .. } if !hands_over.is_empty()) {

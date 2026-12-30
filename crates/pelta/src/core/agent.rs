@@ -32,6 +32,10 @@ pub trait Agent: Sync {
     fn hears_at_a_prompt(&self) -> bool {
         true
     }
+    /// Whether something that comes in after its turn can start another one.
+    fn can_be_woken(&self) -> bool {
+        false
+    }
     fn connect(&self, file: &Path, exe: &str) -> Result<(), String>;
     fn disconnect(&self, file: &Path) -> Result<(), String>;
     fn is_connected(&self, file: &Path) -> bool;

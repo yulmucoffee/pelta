@@ -161,6 +161,7 @@ impl Person<'_> {
             .env("PATH", std::env::var_os("PATH").unwrap())
             .env("HOME", &self.home)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("CLAUDE_PID", std::process::id().to_string())
             .env("PELTA_TEST_NOW", self.world.time().to_string());
         command
     }
@@ -581,7 +582,12 @@ fn a_request_goes_there_and_its_answer_comes_back() {
         "{said}"
     );
     assert_eq!(answerer.hears("인박스에 뭐 있어?"), Value::Null);
-    assert_eq!(jaewoo.codex("x1").hears("안녕"), Value::Null);
+    let codex = jaewoo.codex("x1");
+    assert_eq!(
+        told(&codex.hears("요청 온 거 처리해줘")),
+        "Pelta: still open between your person and teammates: 1 asked of your person. When your person speaks of a request, that is where it is: `pelta inbox`. Else do not bring it up."
+    );
+    assert_eq!(codex.hears("그래"), Value::Null);
     let inbox = jaewoo.says(&["inbox"]);
     let number = number_of(&inbox, words);
     assert_ne!(number, id);
@@ -677,6 +683,41 @@ fn whoever_gave_someone_something_to_do_sees_how_far_it_is() {
         "Pelta ↩ Jaewoo (shop): it is in the main branch"
     );
     assert!(!minsu.says(&["status"]).contains(&id));
+}
+
+#[test]
+fn a_line_that_may_be_refused_sends_nothing() {
+    let world = World::new();
+    let (minsu, jaewoo) = (world.person("Minsu"), world.person("Jaewoo"));
+    minsu.shares();
+    jaewoo.shares();
+    minsu.exchanges();
+    let claude = minsu.claude("m1");
+    for line in [
+        "pelta ask jaewoo Look; echo done",
+        "pelta ask jaewoo Look | cat",
+        "rm -r src && pelta ask jaewoo Look",
+    ] {
+        assert_eq!(decision(&claude.is_to_run(line)), "", "{line}");
+        minsu.exchanges();
+        assert!(!world.all_that_left().contains("Look"), "{line}");
+    }
+}
+
+#[test]
+fn what_comes_in_while_an_agent_works_is_told_before_its_turn_is_over() {
+    let world = World::new();
+    let (minsu, jaewoo) = (world.person("Minsu"), world.person("Jaewoo"));
+    minsu.shares();
+    jaewoo.shares();
+    minsu.exchanges();
+    let session = jaewoo.claude("j1");
+    session.hears("Go on");
+    minsu.says(&["ask", "jaewoo", "Look at the door"]);
+    jaewoo.exchanges();
+    let ran = json!({"tool_name": "Bash", "tool_input": {"command": "ls"}, "tool_response": "ok"});
+    assert!(seen(&session.hook("PostToolUse", ran.clone())).contains("Look at the door"));
+    assert_eq!(session.hook("PostToolUse", ran), Value::Null);
 }
 
 #[test]
@@ -1398,6 +1439,9 @@ fn a_session_is_woken_when_what_it_waits_for_is_there() {
 
     claude.pelta(&["ask", "Jaewoo", "Look"]);
     claude.ends("");
+    let mut of_one_answer = minsu.command(&["wait", "claude-code", "Stop"]);
+    of_one_answer.env("CLAUDE_CODE_ENTRYPOINT", "sdk-cli");
+    assert_eq!(give(of_one_answer, &input).code, 0, "it is to end");
     let ran = std::thread::scope(|scope| {
         let waiting = scope.spawn(wait);
         jaewoo.exchanges();

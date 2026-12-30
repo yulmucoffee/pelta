@@ -4,8 +4,25 @@ use super::json_hooks::{self, Can, Hooks, EVERY_AGENT, TOLD_OF_FAILURES, WOKEN};
 use crate::core::agent::{Agent, Event, Reply};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 pub struct ClaudeCode;
+
+/// One that an agent starts through its shell inherits what the environment says of that agent, so
+/// only its own command line tells.
+fn was_started_to_stay() -> bool {
+    let Ok(process) = std::env::var("CLAUDE_PID") else {
+        return false;
+    };
+    let line = Command::new("ps")
+        .args(["-o", "args=", "-p", &process])
+        .output();
+    line.is_ok_and(|line| {
+        let line = String::from_utf8_lossy(&line.stdout);
+        let mut words = line.split_whitespace();
+        !line.is_empty() && !words.any(|word| word == "-p" || word == "--print")
+    })
+}
 
 const HOOKS: Hooks = Hooks {
     id: "claude-code",
@@ -35,6 +52,12 @@ impl Agent for ClaudeCode {
     fn has_the_plugin(&self) -> bool {
         self.file()
             .is_some_and(|file| json_hooks::has_the_plugin(&file))
+    }
+    /// One that was started for a single answer would not end while something waits beside it.
+    fn can_be_woken(&self) -> bool {
+        let is_for_a_program = std::env::var("CLAUDE_CODE_ENTRYPOINT")
+            .is_ok_and(|entrypoint| entrypoint.starts_with("sdk-"));
+        !is_for_a_program && was_started_to_stay()
     }
     fn connect(&self, file: &Path, exe: &str) -> Result<(), String> {
         HOOKS.connect(file, exe)

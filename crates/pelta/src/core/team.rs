@@ -3,7 +3,7 @@
 
 use super::desk::{self, now, Desk};
 use super::ledger::{Ledger, Reply};
-use super::say::{self, Word};
+use super::say::{self, Word, NEWS};
 use super::text::{one_line, short_name};
 use super::wire::{Answer, Ask, Progress, Shared, Stage, State, NAME};
 use super::work::Work;
@@ -22,7 +22,6 @@ const MOST_FILES: usize = 3_000;
 const MOST_ASKED: usize = 200;
 const NUMBER: usize = 8;
 const SHORTEST_NAME: usize = 2;
-const NEWS: &str = "news ";
 
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
 #[serde(default)]
@@ -256,6 +255,18 @@ impl Others {
                 &started,
             )
         })
+    }
+
+    /// What is open, for a session that heard none of the news.
+    pub fn still_open(&self, ledger: &Ledger, session: &str) -> Option<Word> {
+        let told = ledger.sessions.get(session).map(|session| &session.told);
+        if told.is_some_and(|told| told.iter().any(|key| key.starts_with(NEWS))) {
+            return None;
+        }
+        let asked = self.asked(&ledger.replies).len();
+        let open = |work: &&Work| work.is_open_with_a_person() && work.session != session;
+        let asking = ledger.work.iter().filter(open).count();
+        (asked + asking > 0).then(|| say::open_with_teammates(asked, asking))
     }
 
     /// What this person asked and a teammate is doing now.

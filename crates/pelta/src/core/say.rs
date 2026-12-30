@@ -19,6 +19,9 @@ const BRIEF: usize = 160;
 const JUST_ASKED: i64 = 10 * 60;
 const ASKED_TO_SHARE: &str = "share asked ";
 
+/// How the key of what came from teammates begins.
+pub const NEWS: &str = "news ";
+
 /// One thing to tell: the agent in full, and its person in a line of the same.
 #[derive(Debug, PartialEq, Clone)]
 pub struct Word {
@@ -26,6 +29,12 @@ pub struct Word {
     pub key: String,
     pub agent: String,
     pub person: String,
+}
+
+impl Word {
+    pub fn is_news(&self) -> bool {
+        self.key.starts_with(NEWS)
+    }
 }
 
 /// Another session was at this file first.
@@ -270,6 +279,27 @@ pub fn news(
             all.join(" and ")
         ),
         person: lines.join("\n"),
+    }
+}
+
+/// What is open between the person and their teammates, for a session that was not told of it as
+/// news. `asked` is what others ask of them, and `asking` what they ask of others.
+pub fn open_with_teammates(asked: usize, asking: usize) -> Word {
+    let of = |count: usize, what: &str| (count > 0).then(|| format!("{count} {what}"));
+    let open: Vec<String> = [
+        of(asked, "asked of your person"),
+        of(asking, "asked by your person"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    Word {
+        key: "open with teammates".to_string(),
+        agent: format!(
+            "Pelta: still open between your person and teammates: {}. When your person speaks of a request, that is where it is: `pelta inbox`. Else do not bring it up.",
+            open.join(", ")
+        ),
+        person: String::new(),
     }
 }
 
