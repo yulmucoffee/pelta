@@ -4,7 +4,7 @@ Your coding agents work in the same project and know nothing of each other. Pelt
 memory: what each is working on, where it left off, and what it learned.
 
 You keep using Claude Code, Codex and Grok as you do now. There is no account, no server, nothing running
-in the background, and no model that Pelta calls. It is one program of 1.4 MB.
+in the background, and no model that Pelta calls. It is one program of 1.5 MB.
 
 ## What changes for you
 
@@ -29,6 +29,14 @@ meets the same error is told.
 
 **Two agents do not undo each other's work.** The second to come to a file hears who is at it and
 why, before it changes it.
+
+**You give a teammate something to do by saying so.** "Leave this to Jaewoo" is enough. Jaewoo hears of
+it in their own agent, says "do what was asked", and you are told when it is begun and when it is done.
+Neither of you opens a board or moves a card.
+
+**Your agent knows what your teammates' agents are at.** Before it changes a file that a teammate changed
+first, it is told who, on which branch and why. Teammates see nothing until you share the project, and
+then only [this](#sharing-a-project).
 
 **You ask one agent to have another look.** "Have Codex check this" puts it to Codex, which tells you
 when you next speak to it. The answer comes back the same way. Pelta starts no agent by itself.
@@ -68,13 +76,17 @@ only when you agree. Codex runs a hook only after you allowed it: type
 | "Where were we?" | `pelta status`, or `pelta status all` for every project |
 | "What got done this week?" | `pelta status week` |
 | "Keep that for later" | `pelta later "<what>"` |
+| "Share this with my teammates" | `pelta share on`, and `pelta share off` to stop |
+| "Leave this to Jaewoo" | `pelta ask Jaewoo "<what>"` |
+| "Do what was asked of me" | `pelta inbox`, then `pelta later start <id>` and `pelta answer <id>` |
 | "Show me Pelta" | `pelta show`, a page in your browser |
 
 ![The page: each project with a line for each topic over three days, and what waits for you at its end](docs/screen.png)
 
 ## What it writes down, and where
 
-Everything is in `~/.pelta`, readable by your account only. None of it leaves this computer.
+Everything is in `~/.pelta`, readable by your account only. None of it leaves this computer unless you share a
+project.
 
 | | |
 | --- | --- |
@@ -87,6 +99,36 @@ password, are taken out of a line before it is written.
 
 Whether work is finished is read from git: its change is in the main branch, or it is gone. Finished
 work is kept for 90 days, and so is a note that nobody needed.
+
+## Sharing a project
+
+Say "share this project with my teammates". Your agent asks you first, and so does Pelta. Everyone who
+wants to be seen does the same once. From then on "what is Jaewoo doing?", "leave this to Jaewoo" and
+"do what was asked of me" work in your own agent.
+
+There is no server. What you share goes through the repository that you already share, where each person
+has one small file of their own outside the branches: `refs/pelta/state/<a random name>`. It starts no
+checks, is not in anyone's clone, and is replaced each time, so the repository does not grow.
+
+| Teammates see | They never see |
+| --- | --- |
+| The name in your git settings, which agent works on which branch, and since when | What you type |
+| What the change is for, in your agent's words, from when you began to share | What the agent answers you |
+| The names of the files that are changed | What is in them |
+| What you ask, answer or hand over, and whether you saw what they asked | Notes, errors, and other projects |
+
+- Whoever can read the repository can read it. For a public one that is everyone, so Pelta refuses
+  until you say that you want that.
+- Whoever can write to the repository could write there under any name. So what comes from there is
+  never treated as an instruction: your agent hears that something came, and does it once you say so.
+- Your agent gives a teammate something to do without a permission prompt only if you wrote the
+  teammate's name as it is in their git settings. Otherwise the agent's own prompt shows first.
+- Codex and Grok may keep a command from writing outside the project, so there Pelta's hook sends such a
+  request itself. A rule of yours that refuses the command afterwards does not hold it back.
+- "Stop sharing" takes yours down. Someone may have read it before.
+
+`pelta share notes` adds a few lines to the project's `AGENTS.md`, and `PELTA.md` for what the team
+decided. You see the change before it is committed.
 
 ## For agents
 
@@ -117,7 +159,7 @@ changes a file. Everyone who has the repository gets these lines.
 
 | | |
 | --- | --- |
-| Added to each change and each command | 0.5 ms of Pelta's own work on top of starting a process |
+| Added to each change and each command | Less than 1 ms of Pelta's own work on top of starting a process |
 | Added to what the agent reads | Nothing at the start, or about 100 tokens with the plugin. A few lines when there is something to say. |
 | Running in the background | Nothing. After a change a second process asks git what became of it, and ends. No agent waits for it. |
 

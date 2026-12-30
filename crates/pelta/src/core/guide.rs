@@ -1,5 +1,6 @@
-//! The project's `AGENTS.md`, which agents read before they start. It is the person's file and
-//! everyone's who has the repository: Pelta adds at its end and leaves every other byte as it was.
+//! The project's `AGENTS.md`, and the files like it, which agents read before they start. They are
+//! the person's files and everyone's who has the repository: Pelta adds at their end and leaves every
+//! other byte as it was.
 
 use std::path::{Path, PathBuf};
 
@@ -13,8 +14,8 @@ const LINES: &str = "\
 ";
 
 /// Where it is, or why it cannot be written. A repository may hold a link that leads out of it.
-pub fn file(folder: &Path) -> Result<PathBuf, String> {
-    let file = folder.join("AGENTS.md");
+pub fn file(folder: &Path, name: &str) -> Result<PathBuf, String> {
+    let file = folder.join(name);
     let Ok(meta) = std::fs::symlink_metadata(&file) else {
         return Ok(file);
     };
@@ -82,7 +83,7 @@ fn find(text: &[u8], part: &[u8]) -> Option<usize> {
     text.windows(part.len()).position(|window| window == part)
 }
 
-fn read(file: &Path) -> Result<Vec<u8>, String> {
+pub fn read(file: &Path) -> Result<Vec<u8>, String> {
     match std::fs::read(file) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         read => read.map_err(|e| format!("cannot read {}: {e}", file.display())),
@@ -132,7 +133,7 @@ mod tests {
             std::fs::write(project.join("CLAUDE.md"), "").unwrap();
             let _ = std::fs::remove_file(&link);
             std::os::unix::fs::symlink(target, &link).unwrap();
-            assert_eq!(file(&project).is_ok(), is_fine, "{target}");
+            assert_eq!(file(&project, "AGENTS.md").is_ok(), is_fine, "{target}");
         }
         std::fs::remove_dir_all(root).unwrap();
     }

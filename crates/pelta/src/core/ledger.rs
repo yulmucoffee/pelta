@@ -1,7 +1,10 @@
 //! What the journal of a project adds up to: the work, who is at it, and what was learned. Only
 //! rules that need no git are here, so a hook can bring an older ledger up to this moment itself.
 
+use super::check::known_by;
 use super::journal::{Line, What};
+use super::team::is_number;
+use super::wire::{HandedOver, Progress};
 use super::work::{code_names, id_of, is_id, Check, Note, State, Work};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -26,6 +29,18 @@ pub struct Ledger {
     pub work: Vec<Work>,
     pub notes: Vec<Note>,
     pub sessions: BTreeMap<String, Session>,
+    /// What this person took on or answered of what teammates asked, by the number of the request.
+    pub replies: BTreeMap<String, Reply>,
+}
+
+#[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct Reply {
+    pub stage: Progress,
+    pub answer: String,
+    pub at: i64,
+    /// The work that does what was asked.
+    pub work: String,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
@@ -183,6 +198,7 @@ impl Ledger {
                 let work = self.begin(line);
                 if !goal.is_empty() {
                     work.goal.clone_from(goal);
+                    work.said = line.at;
                     work.blocked.clear();
                 }
                 if !topic.is_empty() {
@@ -226,6 +242,8 @@ impl Ledger {
                 goal,
                 after,
                 to,
+                person,
+                hands_over,
             } => {
                 if self.find(id).is_none_or(|work| work.state.is_over()) && is_id(id) {
                     self.work.retain(|work| work.id != *id);
@@ -233,11 +251,21 @@ impl Ledger {
                         "" => State::Later,
                         _ => State::Waiting,
                     };
+                    let given = self.find(hands_over).map(|work| HandedOver {
+                        goal: work.goal.clone(),
+                        branch: work.branch.clone(),
+                        check: known_by(&work.check.command),
+                        passed: work.check.passed,
+                        ..HandedOver::default()
+                    });
                     self.work.push(Work {
+                        given: given.unwrap_or_default(),
                         id: id.clone(),
                         goal: goal.clone(),
                         after: after.clone(),
                         to: to.clone(),
+                        person: person.clone(),
+                        hands_over: hands_over.clone(),
                         state,
                         folder: line.folder.clone(),
                         agent: line.agent.clone(),
@@ -248,6 +276,17 @@ impl Ledger {
                     });
                 }
             }
+            What::Taken(id) if is_number(id) => {
+                let work = self.begin(line).id.clone();
+                let reply = Reply {
+                    stage: Progress::Taken,
+                    at: line.at,
+                    work,
+                    ..Reply::default()
+                };
+                // Said a second time, it was still taken on the first.
+                self.replies.entry(id.clone()).or_insert(reply);
+            }
             What::Taken(id) => {
                 self.take(line, id);
                 // It said itself that it carries this on. A goal after that is one for this work.
@@ -255,7 +294,20 @@ impl Ledger {
                     session.took_over = None;
                 }
             }
-            What::Answered { id, answer } => self.end(id, line.at, State::Done, answer),
+            What::Answered { id, answer, .. } if is_number(id) => {
+                let reply = Reply {
+                    answer: answer.clone(),
+                    at: line.at,
+                    ..Reply::default()
+                };
+                self.replies.insert(id.clone(), reply);
+            }
+            What::Answered { id, answer, by } => {
+                if let Some(work) = self.work.iter_mut().find(|work| work.id == *id) {
+                    work.answered_by.clone_from(by);
+                }
+                self.end(id, line.at, State::Done, answer);
+            }
             What::Crossed(id) => self.end(id, line.at, State::Dropped, ""),
         }
     }
@@ -333,7 +385,10 @@ impl Ledger {
         for file in files {
             if work.touched.len() < MOST_FILES || work.touched.contains_key(file) {
                 work.touched.entry(file.clone()).or_insert(line.at);
-                work.files.entry(file.clone()).or_insert(line.at);
+                if !work.files.contains_key(file) {
+                    work.files.insert(file.clone(), line.at);
+                    work.unseen.insert(file.clone());
+                }
             }
         }
         let id = work.id.clone();
@@ -380,7 +435,10 @@ impl Ledger {
         let was_left_off = work.state == State::Yours;
         for (file, since) in begun.iter().flatten() {
             work.touched.entry(file.clone()).or_insert(*since);
-            work.files.entry(file.clone()).or_insert(*since);
+            if !work.files.contains_key(file) {
+                work.files.insert(file.clone(), *since);
+                work.unseen.insert(file.clone());
+            }
         }
         if work.is_kept() {
             work.folder.clone_from(&line.folder);
@@ -579,6 +637,8 @@ mod tests {
             goal: "Tell shops".to_string(),
             after: String::new(),
             to: to.to_string(),
+            person: Vec::new(),
+            hands_over: String::new(),
         };
         let learned = What::Learned {
             id: "aaaaaa".to_string(),
@@ -589,6 +649,7 @@ mod tests {
         let answered = What::Answered {
             id: "bbbbbb".to_string(),
             answer: "It holds".to_string(),
+            by: String::new(),
         };
         let said = [
             ("one", touching("pay.ts")),

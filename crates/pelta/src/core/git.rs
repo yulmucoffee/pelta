@@ -1,14 +1,31 @@
 //! What Pelta reads from a repository on this computer: what was done, and what is not in the main
-//! branch yet. It writes nothing, and asks no other computer.
+//! branch yet. It writes nothing, and asks no other computer: that is `courier`.
 
 use std::collections::HashSet;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+/// Git works on the repository it is run in, whatever the environment says. An agent that a hook of
+/// git started finds another repository named there.
+pub fn here_only(command: &mut Command) -> &mut Command {
+    let named = [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_NAMESPACE",
+        "GIT_PREFIX",
+    ];
+    for name in named {
+        command.env_remove(name);
+    }
+    command
+}
+
 fn git(cwd: &Path, args: &[&str]) -> Option<Vec<u8>> {
     // A repository's settings can name a program for git to start. Reading one never needs that,
     // nor anything git would have to fetch first, nor a write to the index, which runs a hook.
-    let output = Command::new("git")
+    let output = here_only(&mut Command::new("git"))
         .args([
             "-c",
             "core.fsmonitor=false",
@@ -125,6 +142,26 @@ pub fn remote(cwd: &Path) -> Option<String> {
         [only] => Some(only.to_string()),
         _ => names.contains(&"origin").then(|| "origin".to_string()),
     }
+}
+
+pub fn address(cwd: &Path, remote: &str) -> Option<String> {
+    text(cwd, &["remote", "get-url", remote])
+        .map(|out| out.trim().to_string())
+        .filter(|out| !out.is_empty())
+}
+
+/// Whether a push goes to another place than a fetch comes from.
+pub fn pushes_elsewhere(cwd: &Path, remote: &str) -> bool {
+    let push = text(cwd, &["remote", "get-url", "--push", "--all", remote]);
+    let fetch = address(cwd, remote);
+    push.map(|out| out.trim().to_string()) != fetch
+}
+
+/// Whether the remote has the latest commit of this branch, as far as this computer knows.
+pub fn is_pushed(cwd: &Path, branch: &str) -> bool {
+    let there =
+        remote(cwd).and_then(|remote| commit_of(cwd, &format!("refs/remotes/{remote}/{branch}")));
+    there.is_some() && there == commit_of(cwd, &format!("refs/heads/{branch}"))
 }
 
 /// What a branch holds that the main branch does not.

@@ -2,8 +2,9 @@
 //! off is work without a session, and a request is work with someone it is put to.
 
 use super::text::{one_line, short_name};
+use super::wire::HandedOver;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 pub const GOAL: usize = 200;
@@ -47,6 +48,8 @@ pub struct Work {
     /// What the change is for, as the agent said it.
     pub goal: String,
     pub topic: String,
+    /// When it was said what the change is for.
+    pub said: i64,
     pub blocked: String,
     pub state: State,
     pub began: i64,
@@ -54,6 +57,9 @@ pub struct Work {
     pub ended: i64,
     /// The files that are changed and not in the main branch, each with when it was first touched.
     pub files: BTreeMap<String, i64>,
+    /// Those of them that an agent named and git was not asked about yet. One may be a file that git
+    /// is told to ignore.
+    pub unseen: BTreeSet<String>,
     /// The files the agent said it would change, or changed, whatever became of them.
     pub touched: BTreeMap<String, i64>,
     pub uncommitted: usize,
@@ -68,9 +74,17 @@ pub struct Work {
     pub last_words: String,
     /// The work this waits for.
     pub after: String,
-    /// The agent this is put to, and the answer.
+    /// The agent this is put to, or the teammate, and the answer.
     pub to: String,
+    /// The ids of that teammate, one for each of their computers.
+    pub person: Vec<String>,
+    /// The work that goes to them with it.
+    pub hands_over: String,
+    /// What it was for, and how it stood, when they were asked. They agree to that, so it stays.
+    pub given: HandedOver,
     pub answer: String,
+    /// Whoever of those that go by the teammate's name gave it.
+    pub answered_by: String,
 }
 
 /// The last command that shows whether the work holds, such as its tests.
@@ -94,6 +108,33 @@ impl Work {
 
     pub fn is_kept(&self) -> bool {
         matches!(self.state, State::Later | State::Waiting)
+    }
+
+    pub fn is_put_to_a_person(&self) -> bool {
+        !self.person.is_empty()
+    }
+
+    /// Whether a teammate was asked and has not said what came of it.
+    pub fn is_open_with_a_person(&self) -> bool {
+        self.is_put_to_a_person() && self.is_kept()
+    }
+
+    pub fn who_answered(&self) -> &str {
+        match self.answered_by.as_str() {
+            "" => &self.to,
+            by => by,
+        }
+    }
+
+    /// The changed files that may be named to others.
+    pub fn seen_files(&self) -> impl Iterator<Item = (&String, &i64)> {
+        self.files
+            .iter()
+            .filter(|(file, _)| !self.unseen.contains(*file))
+    }
+
+    pub fn is_answered_by_a_person(&self) -> bool {
+        self.is_put_to_a_person() && self.state == State::Done && !self.answer.is_empty()
     }
 }
 

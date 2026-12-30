@@ -9,6 +9,7 @@ use super::hook::{self, changed_within, Hook};
 use super::journal::What;
 use super::ledger::Ledger;
 use super::settle;
+use super::share;
 use super::work::State;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -38,9 +39,11 @@ pub fn beside(id: &str, event: &str) {
         };
         let _ = find_changes(&hook, took);
     }
-    for desk in Desk::at_hand(at.session, cwd) {
-        let _ = tend(&desk, Duration::ZERO);
+    let desks = Desk::at_hand(at.session, cwd);
+    for desk in &desks {
+        let _ = tend(desk, Duration::ZERO);
     }
+    share::beside(&at.moment, &desks);
 }
 
 /// Files that a command changed without naming them, by a script of its own or a pattern. They are

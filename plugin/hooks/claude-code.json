@@ -83,6 +83,16 @@
             "timeout": 3
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "p=\"$HOME/.local/bin/pelta\"; [ -x \"$p\" ] || p=$(command -v pelta) || exit 0; PELTA_PLUGIN=1 \"$p\" wait claude-code Stop",
+            "timeout": 28800,
+            "asyncRewake": true
+          }
+        ]
       }
     ],
     "SessionEnd": [
