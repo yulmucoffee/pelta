@@ -3,7 +3,7 @@
 //! A task ends when it reaches the main branch, or when it was given up. The page draws the tasks of
 //! one topic on one line.
 
-use super::told::{self, Job, Stage, Told};
+use super::told::{self, Job, Records, Stage, Told};
 use super::topics;
 use crate::core::agent;
 use crate::core::git;
@@ -37,6 +37,8 @@ pub enum State {
 #[derive(Debug, Clone)]
 pub struct Shown {
     pub agent: Option<String>,
+    /// Nobody is named where it is the person at this computer.
+    pub person: Option<String>,
     pub title: String,
     pub topic: String,
     pub state: State,
@@ -84,6 +86,7 @@ struct Commit {
     written: i64,
     committed: i64,
     who: Who,
+    author: String,
     agent: Option<&'static str>,
     subject: String,
 }
@@ -115,6 +118,9 @@ struct Task {
     title: String,
     state: State,
     agent: Option<String>,
+    /// Whose it is, as they sign, where it is not mine.
+    author: Option<String>,
+    person: Option<String>,
     /// Commit times, oldest first.
     at: Vec<i64>,
     /// The commit that brought it to the main branch.
@@ -139,9 +145,23 @@ pub struct History {
     since: i64,
 }
 
+/// Whose work these commits are: mine if I wrote any of them. What only agents signed belongs to
+/// whoever brought it.
+fn author(commits: &Commits, own: &[&str], brought: &Commit) -> Option<String> {
+    let wrote = own.iter().map(|id| &commits[*id]);
+    let wrote: Vec<&Commit> = wrote.filter(|commit| commit.parents.len() < 2).collect();
+    if wrote.iter().any(|commit| commit.who == Who::Me) {
+        return None;
+    }
+    let other = wrote.into_iter().rfind(|commit| commit.who == Who::Other);
+    other
+        .or(Some(brought).filter(|commit| commit.who == Who::Other))
+        .map(|commit| commit.author.clone())
+}
+
 impl History {
     /// `None` where git has nothing to say, such as a repository without a commit.
-    pub fn read(folder: &Path, refs: &str, now: i64) -> Option<History> {
+    pub fn read(folder: &Path, refs: &str, is_shared: bool, now: i64) -> Option<History> {
         let (name, email) = git::signature(folder);
         let me = Me { name, email };
         let mut commits = parse(&git::commits(folder, now - YEAR)?, &me);
@@ -152,6 +172,8 @@ impl History {
         let mut tasks = tasks(&commits, &branches, &left, since, || {
             git::merges(folder, since).unwrap_or_default()
         });
+        // The work of others is kept only where they share it, however many they are.
+        tasks.retain(|task| is_shared || task.author.is_none());
         take_back(&mut tasks);
         for task in &mut tasks {
             task.files = left.files(&task.commits);
@@ -171,7 +193,11 @@ impl History {
     /// The work as git and the agents together tell of it.
     pub fn with(&self, told: &Told) -> Work {
         let mut tasks = self.tasks.clone();
-        tell(&mut tasks, told, self.since);
+        name(&mut tasks, told);
+        tell(&mut tasks, &told.mine, None, self.since);
+        for mate in &told.mates {
+            tell(&mut tasks, &mate.records, Some(&mate.name), self.since);
+        }
         let mut work = done(tasks, &self.commits, self.since);
         let ends = work.tasks.iter().filter_map(|task| task.parts.last());
         let last = ends.map(|(_, to)| *to).fold(self.year.last, i64::max);
@@ -206,6 +232,7 @@ fn parse(text: &str, me: &Me) -> Commits {
                         None if me.is(name, email) => Who::Me,
                         None => Who::Other,
                     },
+                    author: name.to_string(),
                     agent: author.or_else(|| signer(with)),
                     subject: subject.to_string(),
                 },
@@ -331,9 +358,7 @@ fn tasks(
         let commit = &commits[*id];
         let own = reached(commits, id, &mut seen);
         let is_merge = commit.parents.len() > 1;
-        if commit.who == Who::Other {
-            continue;
-        }
+        let author = author(commits, &own, commit);
         let title = if is_merge {
             let bodies = merged_as.get_or_insert_with(|| {
                 titles(&merges.take().map(|read| read()).unwrap_or_default())
@@ -348,7 +373,7 @@ fn tasks(
         } else {
             State::Direct
         };
-        if let Some(mut task) = task(commits, &own, state, title) {
+        if let Some(mut task) = task(commits, &own, state, title, author) {
             task.landed = Some(id.to_string());
             tasks.push(task);
         }
@@ -363,7 +388,8 @@ fn tasks(
         .filter(|own| !own.is_empty())
         .collect();
     for own in open {
-        let Some(branch) = task(commits, &own, State::Open, None) else {
+        let author = author(commits, &own, &commits[own[0]]);
+        let Some(branch) = task(commits, &own, State::Open, None, author) else {
             continue;
         };
         let landed = tasks
@@ -384,12 +410,22 @@ fn tasks(
     tasks
 }
 
-/// One task from the commits that are its own. `None` when none of them is mine or an agent's.
-fn task(commits: &Commits, own: &[&str], state: State, title: Option<String>) -> Option<Task> {
+/// One task from the commits that are its own. `None` when none of them is its author's or an agent's.
+fn task(
+    commits: &Commits,
+    own: &[&str],
+    state: State,
+    title: Option<String>,
+    author: Option<String>,
+) -> Option<Task> {
+    let is_theirs = |commit: &Commit| match &author {
+        Some(author) => commit.who != Who::Me && commit.author == *author,
+        None => commit.who == Who::Me,
+    };
     let mut mine: Vec<&str> = own
         .iter()
         .copied()
-        .filter(|id| commits[*id].who != Who::Other)
+        .filter(|id| commits[*id].who == Who::Agent || is_theirs(&commits[*id]))
         .collect();
     mine.sort_by_key(|id| (commits[*id].committed, commits[*id].written));
     let first = *mine.first()?;
@@ -416,6 +452,7 @@ fn task(commits: &Commits, own: &[&str], state: State, title: Option<String>) ->
         agent: most(wrote.iter().map(|commit| commit.agent)).map(str::to_string),
         at,
         commits: mine.iter().map(|id| id.to_string()).collect(),
+        author,
         ..Task::default()
     })
 }
@@ -579,6 +616,7 @@ fn done(mut tasks: Vec<Task>, commits: &Commits, since: i64) -> Work {
         }
         work.tasks.push(Shown {
             agent: task.agent.clone(),
+            person: task.person.clone(),
             title: task.title.clone(),
             topic: task.topic.clone().unwrap_or(folder),
             state: task.state,
@@ -623,13 +661,44 @@ fn take_back(tasks: &mut Vec<Task>) {
     });
 }
 
-/// Adds what the agents said of their work to what the commits say, and the work that has none.
-fn tell(tasks: &mut Vec<Task>, told: &Told, since: i64) {
+/// Finds out whose the work of others is, and lets go of what nobody here shares. Someone who signs
+/// with another name is known by the commits their own records name.
+fn name(tasks: &mut Vec<Task>, told: &Told) {
+    let mut names: HashMap<String, &str> = HashMap::new();
+    for mate in &told.mates {
+        names.insert(mate.name.clone(), &mate.name);
+        for job in &mate.records.work {
+            let is_theirs = |task: &&Task| {
+                task.commits.contains(&job.landed)
+                    || (task.state == State::Open && task.commits.contains(&job.tip))
+            };
+            if let Some(author) = tasks
+                .iter()
+                .find(is_theirs)
+                .and_then(|task| task.author.clone())
+            {
+                names.insert(author, &mate.name);
+            }
+        }
+    }
+    tasks.retain_mut(|task| match &task.author {
+        None => true,
+        Some(author) => {
+            task.person = names.get(author).map(|name| name.to_string());
+            task.person.is_some()
+        }
+    });
+}
+
+/// Adds what the agents of one person said of their work to what the commits say, and the work that
+/// has none.
+fn tell(tasks: &mut Vec<Task>, told: &Records, person: Option<&str>, since: i64) {
     let mut jobs: Vec<&Job> = told.work.iter().filter(|job| told::is_begun(job)).collect();
     // Of several on one branch the page can name one: the latest that is not over.
     jobs.sort_by_key(|job| (job.is_under_way(), job.at));
     let mut of_commit: HashMap<String, usize> = HashMap::new();
-    for (at, task) in tasks.iter().enumerate() {
+    let theirs = |(_, task): &(usize, &Task)| task.person.as_deref() == person;
+    for (at, task) in tasks.iter().enumerate().filter(theirs) {
         of_commit.extend(task.commits.iter().map(|id| (id.clone(), at)));
     }
     for job in jobs {
@@ -664,6 +733,7 @@ fn tell(tasks: &mut Vec<Task>, told: &Told, since: i64) {
                         Stage::Dropped => State::Dropped,
                         _ => State::Open,
                     },
+                    person: person.map(str::to_string),
                     at: vec![job.began, job.at],
                     files: job.touched.keys().cloned().collect(),
                     ..Task::default()
@@ -676,7 +746,7 @@ fn tell(tasks: &mut Vec<Task>, told: &Told, since: i64) {
     }
 }
 
-fn say(task: &mut Task, job: &Job, told: &Told) {
+fn say(task: &mut Task, job: &Job, told: &Records) {
     if !job.topic.is_empty() {
         task.topic = Some(job.topic.clone());
     }
@@ -761,6 +831,7 @@ fn over_the_year(commits: &Commits) -> Work {
 mod tests {
     use super::*;
     use crate::core::work::{Kind, Note};
+    use crate::screen::told::Mate;
     use std::path::PathBuf;
     use std::process::Command;
 
@@ -813,6 +884,16 @@ mod tests {
             self.git(ago, &args);
         }
 
+        fn commit_as(&self, who: &str, ago: i64, subject: &str) {
+            let (folder, subject) = subject.split_once('/').unwrap();
+            std::fs::create_dir_all(self.0.join(folder)).unwrap();
+            std::fs::write(self.0.join(folder).join(who), subject).unwrap();
+            self.git(ago, &["add", "."]);
+            let name = format!("user.name={who}");
+            let args = ["-c", &name, "-c", "user.email=x@example.com"];
+            self.git(ago, &[&args[..], &["commit", "-qm", subject]].concat());
+        }
+
         fn branch(&self, name: &str, title: &str, with: &str, ago: &[i64]) {
             self.git(0, &["checkout", "-qb", name, "main"]);
             for ago in ago {
@@ -837,7 +918,10 @@ mod tests {
             self.git(0, &["config", "user.name", "Ada"]);
             self.git(0, &["config", "user.email", "ada@example.com"]);
             let refs = git::refs(&self.0).unwrap();
-            History::read(&self.0, &refs, NOW).unwrap().with(&told)
+            let is_shared = !told.mates.is_empty();
+            History::read(&self.0, &refs, is_shared, NOW)
+                .unwrap()
+                .with(&told)
         }
     }
 
@@ -963,7 +1047,7 @@ mod tests {
                 ..job("Never begun", "docs", Stage::Dropped, (10, 10))
             },
         ];
-        let work = repo.read_with(Told {
+        let mine = Records {
             work: told.into(),
             notes: vec![Note {
                 kind: Kind::DeadEnd,
@@ -971,6 +1055,10 @@ mod tests {
                 line: "The provider refuses it".to_string(),
                 ..Note::default()
             }],
+        };
+        let work = repo.read_with(Told {
+            mine,
+            ..Told::default()
         });
         assert_eq!(
             drawn(&work),
@@ -1009,6 +1097,51 @@ mod tests {
         assert_eq!(work.releases[0].name, "v1");
         assert_eq!(work.releases[0].task, 0);
         assert_eq!(work.last, NOW - 200 * MINUTE);
+    }
+
+    #[test]
+    fn the_work_of_a_teammate_is_theirs_and_that_of_a_stranger_is_not_shown() {
+        let repo = Repo::new("mates");
+        for (who, name, title) in [
+            ("Minseo", "receipt", "pay/Send receipts"),
+            ("Eve", "logo", "pay/Change the logo"),
+        ] {
+            repo.git(0, &["checkout", "-qb", name, "main"]);
+            repo.commit_as(who, 90, title);
+            repo.git(0, &["checkout", "-q", "main"]);
+        }
+        let mate = Mate {
+            name: "Minseo".to_string(),
+            records: Records {
+                work: vec![Job {
+                    agent: "codex".to_string(),
+                    goal: "Colour the calendar".to_string(),
+                    topic: "calendar".to_string(),
+                    began: NOW - 50 * MINUTE,
+                    at: NOW - 10 * MINUTE,
+                    files: [("a.rs".to_string(), NOW)].into(),
+                    was_seen: true,
+                    ..Job::default()
+                }],
+                ..Records::default()
+            },
+        };
+        let work = repo.read_with(Told {
+            mates: vec![mate],
+            ..Told::default()
+        });
+        let shown: Vec<_> = work
+            .tasks
+            .iter()
+            .map(|task| (task.title.as_str(), task.person.as_deref()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("Send receipts", Some("Minseo")),
+                ("Colour the calendar", Some("Minseo"))
+            ]
+        );
     }
 
     #[test]

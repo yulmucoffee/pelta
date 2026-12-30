@@ -13,6 +13,19 @@ pub use crate::core::work::{State as Stage, Work as Job};
 
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Told {
+    pub mine: Records,
+    /// Whoever shares this project with the person at this computer.
+    pub mates: Vec<Mate>,
+}
+
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Mate {
+    pub name: String,
+    pub records: Records,
+}
+
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Records {
     pub work: Vec<Job>,
     pub notes: Vec<Note>,
 }
@@ -36,11 +49,46 @@ impl Told {
         let mut work = desk.past();
         work.extend(ledger.work);
         Told {
-            work,
-            notes: ledger.notes,
+            mine: Records {
+                work,
+                notes: ledger.notes,
+            },
+            mates: example(desk),
         }
     }
 
+    pub fn drawn(&self) -> Value {
+        let mates = self.mates.iter().map(|mate| {
+            let mut drawn = mate.records.drawn();
+            drawn["name"] = json!(mate.name);
+            drawn
+        });
+        let mut drawn = self.mine.drawn();
+        drawn["mates"] = mates.collect();
+        drawn
+    }
+}
+
+fn example(desk: &Desk) -> Vec<Mate> {
+    #[derive(serde::Deserialize)]
+    struct Line {
+        name: String,
+        work: Vec<Job>,
+        notes: Vec<Note>,
+    }
+    let text = std::fs::read(desk.at.join("mates.json")).unwrap_or_default();
+    let lines: Vec<Line> = serde_json::from_slice(&text).unwrap_or_default();
+    let mate = |line: Line| Mate {
+        name: line.name,
+        records: Records {
+            work: line.work,
+            notes: line.notes,
+        },
+    };
+    lines.into_iter().map(mate).collect()
+}
+
+impl Records {
     /// Why it was given up, where someone wrote that down.
     pub fn why(&self, job: &Job) -> &str {
         self.notes
@@ -50,7 +98,7 @@ impl Told {
     }
 
     /// What is over is drawn from the tasks, so the page is told of the rest.
-    pub fn drawn(&self) -> Value {
+    fn drawn(&self) -> Value {
         let work = self.work.iter().filter(|job| !job.state.is_over());
         json!({
             "work": work.map(|job| json!({
