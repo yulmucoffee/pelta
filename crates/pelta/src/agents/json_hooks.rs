@@ -475,8 +475,7 @@ mod tests {
 
     /// The plugin names no program: it runs the one on this computer, wherever that is.
     fn in_the_plugin(hooks: &Hooks) -> Value {
-        const NONE_HERE: &str =
-            r#"echo '{"systemMessage":"Pelta: one step is left. Tell your agent: Install Pelta"}'"#;
+        const NONE_HERE: &str = r#"echo '{"systemMessage":"Pelta: one step is left. Tell your agent: Install Pelta (Pelta 설치해줘)"}'"#;
         let mut root = Map::new();
         edit(&mut root, hooks, Some("$p"));
         let events = root["hooks"].as_object_mut().unwrap();

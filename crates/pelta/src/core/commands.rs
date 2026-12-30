@@ -987,11 +987,7 @@ pub fn week() -> Outcome {
         work.sort_by_key(|work| std::cmp::Reverse(work.ended));
         let of = |state: State| -> Vec<String> {
             let some = work.iter().filter(|work| work.state == state);
-            some.map(|work| match work.topic.as_str() {
-                "" => format!("  {}", say::named(work)),
-                topic => format!("  {topic}: {}", say::named(work)),
-            })
-            .collect()
+            some.map(in_its_topic).collect()
         };
         let notes: Vec<String> = ledger
             .notes
@@ -1000,16 +996,29 @@ pub fn week() -> Outcome {
             .map(|note| format!("  {}", noted(note, at)))
             .collect();
         let (finished, dropped) = (of(State::Done), of(State::Dropped));
-        if finished.len() + dropped.len() + notes.len() == 0 {
+        let mut open: Vec<&Work> = ledger.work.iter().collect();
+        open.retain(|work| work.is_under_way() && at - work.at < WEEK);
+        open.sort_by_key(|work| std::cmp::Reverse(work.at));
+        let open: Vec<String> = open.into_iter().map(in_its_topic).collect();
+        if finished.len() + open.len() + dropped.len() + notes.len() == 0 {
             continue;
         }
         lines.push(format!("{}:", project(&desk, &ledger)));
         group(&mut lines, &format!("{} done", finished.len()), finished);
+        let not_there = format!("{} not in the main branch yet", open.len());
+        group(&mut lines, &not_there, open);
         group(&mut lines, &format!("{} dropped", dropped.len()), dropped);
         group(&mut lines, &format!("{} learned", notes.len()), notes);
     }
     if lines.is_empty() {
-        lines.push("nothing ended in the last seven days".to_string());
+        lines.push("nothing was done in the last seven days".to_string());
     }
     done(lines.join("\n"))
+}
+
+fn in_its_topic(work: &Work) -> String {
+    match work.topic.as_str() {
+        "" => format!("  {}", say::named(work)),
+        topic => format!("  {topic}: {}", say::named(work)),
+    }
 }

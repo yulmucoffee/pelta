@@ -6,32 +6,14 @@ use crate::core::checkout::Checkout;
 use crate::core::courier::on_github;
 use crate::core::desk::Desk;
 use crate::core::issues::Issues;
+use crate::core::nearby::below;
 use crate::core::pulls::{Pulls, Waiting};
 use crate::core::{git, tend};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-/// An agent is often started one or two folders above the repositories it works in.
-const DEPTH: usize = 2;
 const MOST: usize = 64;
 const AT_ONCE: usize = 8;
-/// Large folders without a person's own repositories in them. macOS also asks before a program may
-/// look into some, so they are looked into only where an agent was started there.
-const NOT_WORK: &[&str] = &[
-    "Applications",
-    "Desktop",
-    "Documents",
-    "Downloads",
-    "Library",
-    "Movies",
-    "Music",
-    "Pictures",
-    "Public",
-    "node_modules",
-    "target",
-    "vendor",
-];
-
 pub struct Repository<'a> {
     pub folder: &'a Path,
     pub name: &'a str,
@@ -251,43 +233,6 @@ fn place(origin: &str) -> Option<String> {
     Some(format!("{owner}/{name}"))
 }
 
-/// A folder that is a repository, or the ones a little below one that is not.
-fn below(folder: &Path) -> Vec<PathBuf> {
-    if let Some(top) = folder.ancestors().find(|at| at.join(".git").exists()) {
-        return vec![top.to_path_buf()];
-    }
-    if folder.starts_with(std::env::temp_dir()) {
-        return Vec::new();
-    }
-    search(folder)
-}
-
-fn search(folder: &Path) -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    let mut next = vec![(folder.to_path_buf(), 0)];
-    while let Some((at, depth)) = next.pop() {
-        let Ok(entries) = std::fs::read_dir(&at) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
-            if !is_folder || name.starts_with('.') || NOT_WORK.contains(&name.as_ref()) {
-                continue;
-            }
-            let path = entry.path();
-            if path.join(".git").exists() {
-                found.push(path);
-            } else if depth + 1 < DEPTH {
-                next.push((path, depth + 1));
-            }
-        }
-    }
-    found.sort();
-    found
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -302,34 +247,5 @@ mod tests {
         ] {
             assert_eq!(place(origin).as_deref(), Some("me/shop"), "{origin}");
         }
-    }
-
-    #[test]
-    fn repositories_are_found_a_little_below_and_worktrees_count_once() {
-        let root = std::env::temp_dir().join(format!("below-{}", std::process::id()));
-        for folder in [
-            "one/.git",
-            "team/two/.git/worktrees/wip",
-            "team/deep/er/three/.git",
-            "node_modules/x/.git",
-            "wip",
-        ] {
-            std::fs::create_dir_all(root.join(folder)).unwrap();
-        }
-        let two = root.join("team/two/.git").canonicalize().unwrap();
-        std::fs::write(two.join("worktrees/wip/commondir"), "../..\n").unwrap();
-        std::fs::write(
-            root.join("wip/.git"),
-            format!(
-                "gitdir: {}\n",
-                root.join("team/two/.git/worktrees/wip").display()
-            ),
-        )
-        .unwrap();
-        let found = search(&root);
-        assert_eq!(found, ["one", "team/two", "wip"].map(|at| root.join(at)));
-        let [wip, own] = ["wip", "team/two"].map(|at| Checkout::around(&root.join(at)).unwrap());
-        assert_eq!(wip.shared, own.shared);
-        std::fs::remove_dir_all(root).unwrap();
     }
 }

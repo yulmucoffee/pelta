@@ -27,8 +27,9 @@ const PATIENCE: Duration = Duration::from_secs(8 * 60 * 60 - 60);
 
 /// Words to wake the agent with, or `None` when there is nothing to wait for any more.
 pub fn wait(id: &str, event: &str) -> Option<String> {
-    let agent = agent::hooked(id).filter(|agent| agent.can_be_woken())?;
+    // Read even where it is not needed: an agent may take a hook that does not listen for a broken one.
     let input = hook::input()?;
+    let agent = agent::hooked(id).filter(|agent| agent.can_be_woken())?;
     let at = agent.read(event, &input)?;
     if !matches!(at.moment, Moment::Ended(_)) {
         return None;

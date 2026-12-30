@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "p=\"$HOME/.local/bin/pelta\"; [ -x \"$p\" ] || p=$(command -v pelta) || { echo '{\"systemMessage\":\"Pelta: one step is left. Tell your agent: Install Pelta\"}'; exit 0; }; { PELTA_PLUGIN=1 \"$p\" tend claude-code SessionStart <&3 >/dev/null 2>&1 & } 3<&0",
+            "command": "p=\"$HOME/.local/bin/pelta\"; [ -x \"$p\" ] || p=$(command -v pelta) || { echo '{\"systemMessage\":\"Pelta: one step is left. Tell your agent: Install Pelta (Pelta 설치해줘)\"}'; exit 0; }; { PELTA_PLUGIN=1 \"$p\" tend claude-code SessionStart <&3 >/dev/null 2>&1 & } 3<&0",
             "timeout": 3
           }
         ]

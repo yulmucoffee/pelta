@@ -4,6 +4,7 @@ use super::agent::{self, Agent};
 use super::checkout::Checkout;
 use super::desk;
 use super::guide;
+use super::share;
 use std::path::PathBuf;
 
 #[derive(Default)]
@@ -74,7 +75,15 @@ pub fn init(choice: Choice) -> Result<String, String> {
         desk::make_folder(&home)?;
     }
     if is_any_connected {
-        lines.push("next: start a new session and work as you always do".to_string());
+        lines.push(
+            "work as you always do. An agent that is open already may need a new session"
+                .to_string(),
+        );
+    }
+    if !choice.remove && !choice.connected {
+        let here = std::env::current_dir().ok();
+        let here = here.and_then(|here| Checkout::around(&here));
+        lines.extend(here.and_then(|here| share::offer(&here)));
     }
     Ok(lines.join("\n"))
 }

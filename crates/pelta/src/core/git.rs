@@ -118,6 +118,13 @@ pub fn changes(cwd: &Path, since: i64) -> Option<String> {
     )
 }
 
+/// Who wrote each of the latest commits since a time, one a line: `name<TAB>email`.
+pub fn signatures(cwd: &Path, since: i64) -> Option<String> {
+    let since = format!("--since={since}");
+    let args = ["log", "--branches", "--remotes", "--max-count=2000"];
+    text(cwd, &[&args[..], &[&since, "--format=%an%x09%ae"]].concat())
+}
+
 /// The name and the email this computer signs commits with here.
 pub fn signature(cwd: &Path) -> (String, String) {
     let of = |key| setting(cwd, key).unwrap_or_default();

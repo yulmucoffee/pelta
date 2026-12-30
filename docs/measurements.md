@@ -17,14 +17,14 @@ after each command, before each change and each file it reads, and at the start 
 
 | What runs | Median | 95th | 99th | Slowest |
 | --- | --- | --- | --- | --- |
-| The program starts and exits (`pelta --version`) | 1.55 ms | 1.91 ms | 2.12 ms | 3.60 ms |
-| The hook before a command that is not Pelta's | 1.65 ms | 1.99 ms | 2.36 ms | 3.60 ms |
-| The hook before a change, in a project with nothing else on record | 1.77 ms | 2.18 ms | 2.52 ms | 4.85 ms |
-| The hook before a change, in a project with 50 pieces of unfinished work and 50 notes | 2.21 ms | 2.60 ms | 2.89 ms | 3.91 ms |
-| The same, shared with 5 teammates who each have 10 pieces of work under way | 2.36 ms | 2.80 ms | 3.47 ms | 4.19 ms |
+| The program starts and exits (`pelta --version`) | 1.26 ms | 1.40 ms | 1.69 ms | 2.72 ms |
+| The hook before a command that is not Pelta's | 1.29 ms | 1.42 ms | 1.58 ms | 2.40 ms |
+| The hook before a change, in a project with nothing else on record | 1.32 ms | 1.45 ms | 1.51 ms | 2.48 ms |
+| The hook before a change, in a project with 50 pieces of unfinished work and 50 notes | 1.63 ms | 1.77 ms | 1.86 ms | 2.75 ms |
+| The same, shared with 5 teammates who each have 10 pieces of work under way | 1.77 ms | 1.92 ms | 2.00 ms | 2.40 ms |
 
-- 1,000 runs after 20 warm-up runs. A second round gave medians of 1.64, 1.74, 1.78, 2.17 and 2.30 ms.
-- Pelta's own work is the difference from the first row: up to 0.9 ms.
+- 1,000 runs after 20 warm-up runs. A second round gave medians of 1.25, 1.27, 1.36, 1.61 and 1.77 ms.
+- Pelta's own work is the difference from the first row: up to 0.6 ms.
 - Linux 6.18 x86_64, 4 virtual cores, release build, 2026-12-30.
 - The `check` workflow prints the same rows for Linux, macOS and Windows runners on every pull
   request. The target is the program's own work, not a fixed total.
@@ -35,7 +35,7 @@ after each command, before each change and each file it reads, and at the start 
 
 ## Binary size
 
-1.72 MB: `pelta` with the screen's page built in, Linux x86_64, glibc. Release profile:
+1.77 MB: `pelta` with the screen's page built in, Linux x86_64, glibc. Release profile:
 `opt-level = "s"`, fat LTO, one codegen unit, `panic = "abort"`, stripped. With `opt-level = 3` it is a fifth larger, and no
 faster in the runs above.
 
@@ -55,6 +55,9 @@ Pelta is not mentioned.
   model joined `pelta goal` to other commands on one line, or read files only through the shell. Both
   are handled since, and have tests.
 - With one run and one model this shows that it works, not how often.
+- How often `pelta goal` is run, in one small change with nothing said of Pelta, 2026-12-30: with the plugin,
+  Haiku 5.5 in 11 of 12 runs and Sonnet 5.6 in 6 of 6. With the hooks alone, Haiku 5.5 in 8 of 12: in the
+  other 4 it said that a hook had asked for it and its person had not.
 - Whether work goes faster with Pelta than without is not measured yet.
 
 ## Two people

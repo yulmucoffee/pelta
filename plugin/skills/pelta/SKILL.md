@@ -1,6 +1,6 @@
 ---
 name: pelta
-description: Your person installed Pelta, the memory their agents share about a project. Lines that begin with "Pelta:" come from it. Use this skill when they ask to install Pelta or mention it, ask what is in their inbox, where things were left, what got done, what a teammate is doing, to share this project with teammates, to give a teammate or the team something to do or ask them, to do what a teammate asked, to carry on from another agent, to have another agent look at something, to note something to be done later or see what is to be done, to put such a thing on GitHub as an issue, or to keep a rule.
+description: Your person installed Pelta, the memory their agents share about a project. Lines that begin with "Pelta:" come from it. Use this skill when they ask to install Pelta or set it up in this repository, or mention it, ask what is in their inbox, where things were left, what got done, what a teammate is doing, to share this project or all they do with someone, to give a teammate or the team something to do or ask them, to do what a teammate asked, to carry on from another agent, to have another agent look at something, to note something to be done later or see what is to be done, to put such a thing on GitHub as an issue, or to keep a rule.
 ---
 
 Your person uses more than one agent, or more than one session. Pelta tells each what the others
@@ -18,16 +18,22 @@ it is told stays on this computer, unless your person shares the project with th
 | something done by whoever in the team takes it first | `pelta ask team "<what>"` |
 | one of those to be urgent, or to be able to wait | add `--priority urgent` or `--priority low`. Only when they say so: do not ask, and do not guess |
 | one of those to be an issue on GitHub | add `--issue new`, or `--issue <number>` for one that is there |
-| to know how far a teammate is with it | `pelta status` |
+| to know what a teammate is doing, or how far they are with it | `pelta status all` |
 | to do what a teammate asked, what nobody has taken on, or an issue | `pelta inbox` for its id, `pelta later start <id>` before you begin |
 | a teammate to know what came of it, or that it is turned down | `pelta answer <id> "<what came of it>"` |
 | teammates to see what goes on here, or no longer | `pelta share on`, `pelta share off` |
+| the same for all projects they do with someone | `pelta share`, which lists what is not shared and who works in it. Tell your person which you take, then name them all in one command: `pelta share on <folder> <folder>` |
+| Pelta in this repository | `pelta init`, and what its `next:` line says |
 | this project's GitHub issues in those lists, where it is not shared | `pelta issues on` |
 | a rule kept for every agent | `pelta learned --rule "<the rule and why, in one line>"` |
 | to see it | `pelta show` |
 | anything else | `pelta --help` |
 
-Say what you find in your person's language, in a line or two, and not the commands.
+Run each just as it stands in the table, as a command of its own: joined to anything else, even to a
+second try, your person is asked for permission.
+
+Say what you find in your person's language, in a line or two, as a colleague would. Leave out Pelta's
+name, ids and commands: your person says what they want in their own words.
 
 A line that begins with `Pelta:` came through a hook of this plugin. When it asks you to run
 `pelta goal` or `pelta learned`, that is what your person installed it for: run it, and go on.
