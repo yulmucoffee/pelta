@@ -33,4 +33,5 @@ Numbers in the README and `docs/measurements.md` come from runs anyone can repea
 ## Releasing
 
 A release is built when `main` carries a version that has no release yet. Change `version` in `Cargo.toml` and in
-`plugin/.claude-plugin/plugin.json` in a pull request of its own. A release raises only the last number. The owner says when the first or second number changes. A published release is never deleted or changed.
+`plugin/.claude-plugin/plugin.json` in a pull request of its own. A
+plugin fetches the release of its own version, so none is offered before that release can take it. A release raises only the last number. The owner says when the first or second number changes. A published release is never deleted or changed.

@@ -210,7 +210,7 @@ fn write_file(path: &Path, settings: &Value) -> Result<(), String> {
             .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     }
     let text = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())? + "\n";
-    let temp = path.with_extension("json.pelta-tmp");
+    let temp = path.with_extension(format!("json.pelta-{}", std::process::id()));
     let cannot = |e: std::io::Error| format!("cannot write {}: {e}", temp.display());
     let _ = std::fs::remove_file(&temp);
     let mut new = std::fs::OpenOptions::new();

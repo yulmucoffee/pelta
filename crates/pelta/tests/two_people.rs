@@ -1161,6 +1161,11 @@ fn plugin(person: &Person, args: &[&str], input: &Value) -> Ran {
         .env("HOME", &person.home)
         .env("PATH", format!("{}:/usr/bin:/bin", web.display()))
         .env("PELTA_TEST_NOW", "1000000000")
+        .env("CLAUDE_PLUGIN_ROOT", "/plugin")
+        .env("CLAUDE_PLUGIN_DATA", person.home.join("data"))
+        // One that something else set.
+        .env("PLUGIN_ROOT", "/elsewhere")
+        .env("PELTA_INSTALL_DIR", person.home.join("elsewhere"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -1219,6 +1224,19 @@ fn the_plugin_fetches_the_program_once_and_no_hook_waits_for_it() {
 
     let ran = plugin(&minsu, &["hook", "SessionStart"], &begin);
     assert_eq!((ran.code, ran.out + &ran.err), (0, String::new()));
+    let to_run = |line: &str| json!({"session_id": "m1", "cwd": minsu.folder, "tool_name": "Bash", "tool_input": {"command": line}});
+    assert_eq!(
+        plugin(&minsu, &["hook", "PreToolUse"], &to_run("ls")).out,
+        ""
+    );
+    let said = plugin(
+        &minsu,
+        &["hook", "PreToolUse"],
+        &to_run("pelta sync on; pelta sync on"),
+    )
+    .out;
+    let said: Value = serde_json::from_str(&said).unwrap();
+    assert_eq!(said["hookSpecificOutput"]["permissionDecision"], "ask");
     let ran = plugin(&minsu, &["inbox"], &Value::Null);
     assert_eq!(ran.code, 2);
     assert_eq!(ran.err, "error: could not fetch Pelta from github.com/yulmucoffee/pelta\nnext: tell your person, and run the same command again when this computer is online\n");
@@ -1238,6 +1256,8 @@ fn the_plugin_fetches_the_program_once_and_no_hook_waits_for_it() {
     let said = plugin(&minsu, &["hook", "SessionStart"], &begin).out;
     assert!(said.contains("This project is not shared yet."), "{said}");
     assert!(!said.contains("Pelta is installed"), "{said}");
+    let said = plugin(&minsu, &["hook", "PreToolUse"], &to_run("pelta sync on")).out;
+    assert!(said.contains(r#""permissionDecision":"ask""#), "{said}");
 }
 
 #[test]

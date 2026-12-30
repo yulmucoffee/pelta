@@ -18,19 +18,39 @@ wanted() {
 fetch() {
   version=$(wanted)
   script=$(curl -fsSL "https://github.com/yulmucoffee/pelta/releases/download/v$version/install.sh") &&
-    printf '%s\n' "$script" | sh -s -- "$version"
+    printf '%s\n' "$script" | env -u PELTA_INSTALL_DIR sh -s -- "$version"
+}
+
+# A hook does not wait for another computer, and does not ask it again and again.
+fetch_aside() {
+  [ -n "${CLAUDE_PLUGIN_DATA:-}" ] || return
+  tried=$CLAUDE_PLUGIN_DATA/tried
+  [ -z "$(find "$tried" -mmin -10 2>/dev/null)" ] || return
+  mkdir -p "$CLAUDE_PLUGIN_DATA" && : >"$tried" || return
+  (trap '' HUP; fetch >/dev/null 2>&1 </dev/null &)
 }
 
 if [ "${1:-}" = hook ]; then
-  case "$2" in
-    SessionStart) [ -n "$program" ] && "$program" --at-least "$(wanted)" >/dev/null 2>&1 || late=1 ;;
-    UserPromptSubmit) [ -n "$program" ] || late=1 ;;
-  esac
-  # A hook does not wait for another computer.
-  [ -z "${late:-}" ] || (trap '' HUP; fetch >/dev/null 2>&1 </dev/null &)
-  [ -n "$program" ] || exit 0
-  # Codex sets both this and the name Claude Code has for it.
-  if [ -n "${PLUGIN_ROOT:-}" ]; then agent=codex; else agent=claude-code; fi
+  # Codex sets both of these. Claude Code sets only its own.
+  if [ -n "${PLUGIN_ROOT:-}" ] && [ "$PLUGIN_ROOT" = "${CLAUDE_PLUGIN_ROOT:-}" ]; then
+    agent=codex
+  else
+    agent=claude-code
+  fi
+  if [ -z "$program" ]; then
+    case "$agent $2" in
+      *" SessionStart" | *" UserPromptSubmit") fetch_aside ;;
+      "claude-code PreToolUse")
+        # The command may fetch the program itself and go on, past the question the program would ask.
+        case "$(cat)" in
+          *pelta*sync*on*) echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"This may share what you are working on in this project with everyone who can read its repository."}}' ;;
+        esac ;;
+    esac
+    exit 0
+  fi
+  if [ "$2" = SessionStart ]; then
+    "$program" --at-least "$(wanted)" >/dev/null 2>&1 || fetch_aside
+  fi
   PELTA_PLUGIN=1 exec "$program" hook "$agent" "$2"
 fi
 

@@ -68,7 +68,8 @@ in Korean, and no command was typed.
   first time, the agent of one of the two asked in words before it ran `pelta sync on`. After a change
   to the skill, "share this" and "let's look at this project together with Pelta" both led straight
   to Claude Code's own question.
-- `codex plugin add` of Codex 0.180.0 takes the same plugin. Its hooks were not run there.
+- Codex 0.180.0 takes the same plugin. Without a sign-in, and with a stand-in for the model that only
+  wrote down what it was sent, its hooks ran and both their words and the skill were in the request.
 - Not tried: the plugin from GitHub or in the desktop app, two computers, a repository on GitHub, macOS, Windows, a signed-in Codex.
 
 ## The screen
