@@ -1,7 +1,9 @@
 //! Connecting agents: puts Pelta's hooks where each agent keeps its own, and touches nothing else there.
 
 use super::agent::{self, Agent};
+use super::checkout::Checkout;
 use super::desk;
+use super::guide;
 use std::path::PathBuf;
 
 #[derive(Default)]
@@ -45,6 +47,11 @@ pub fn init(choice: Choice) -> Result<String, String> {
         if choice.connected && !agent.is_connected(&path) {
             continue;
         }
+        if choice.file.is_none() && !choice.remove && agent.has_the_plugin() {
+            agent.disconnect(&path)?;
+            lines.push(format!("{}: connected by its plugin", agent.title()));
+            continue;
+        }
         if choice.remove {
             agent.disconnect(&path)?;
             lines.push(format!("removed Pelta's hooks from {}", path.display()));
@@ -72,6 +79,25 @@ pub fn init(choice: Choice) -> Result<String, String> {
     Ok(lines.join("\n"))
 }
 
+/// For agents that have no hooks: four lines in the file they read, in the project around here.
+pub fn guide(remove: bool) -> Result<String, String> {
+    let here = std::env::current_dir().map_err(|e| e.to_string())?;
+    let checkout = Checkout::around(&here)
+        .ok_or("this folder is not in a git repository\nnext: cd into the project it is about")?;
+    let file = guide::file(&checkout.folder)?;
+    let is_changed = match remove {
+        true => guide::take_out(&file)?,
+        false => guide::put_in(&file)?,
+    };
+    let file = file.display();
+    Ok(match (remove, is_changed) {
+        (false, true) => format!("{file}: agents that read it now know of Pelta. Everyone who gets this repository gets these lines"),
+        (false, false) => format!("{file}: has the lines already"),
+        (true, true) => format!("removed Pelta's lines from {file}"),
+        (true, false) => format!("{file}: has no lines of Pelta's"),
+    })
+}
+
 fn chosen(only: Option<&str>) -> Result<Vec<&'static dyn Agent>, String> {
     match only {
         Some(name) => agent::named(name)
@@ -85,7 +111,7 @@ fn chosen(only: Option<&str>) -> Result<Vec<&'static dyn Agent>, String> {
 pub fn link(agent: &dyn Agent) -> &'static str {
     let is_here = agent.folder().is_some_and(|dir| dir.is_dir());
     match agent.file().filter(|_| is_here) {
-        Some(file) if agent.is_connected(&file) => "connected",
+        Some(file) if agent.is_connected(&file) || agent.has_the_plugin() => "connected",
         Some(_) => "not connected",
         None => "not installed",
     }

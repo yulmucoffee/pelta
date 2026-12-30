@@ -32,6 +32,10 @@ impl Agent for ClaudeCode {
     fn file(&self) -> Option<PathBuf> {
         super::folder("CLAUDE_CONFIG_DIR", ".claude").map(|dir| dir.join("settings.json"))
     }
+    fn has_the_plugin(&self) -> bool {
+        self.file()
+            .is_some_and(|file| json_hooks::has_the_plugin(&file))
+    }
     fn connect(&self, file: &Path, exe: &str) -> Result<(), String> {
         HOOKS.connect(file, exe)
     }
@@ -45,7 +49,7 @@ impl Agent for ClaudeCode {
         HOOKS.is_current(file)
     }
     fn read<'a>(&self, event: &str, input: &'a Value) -> Option<Event<'a>> {
-        if super::grok::is_running_this_hook() {
+        if super::grok::is_running_this_hook() || super::is_heard_already(self) {
             return None;
         }
         json_hooks::read(event, input)

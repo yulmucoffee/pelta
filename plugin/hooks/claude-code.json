@@ -1,0 +1,122 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "p=\"$HOME/.local/bin/pelta\"; [ -x \"$p\" ] || p=$(command -v pelta) || { echo '{\"systemMessage\":\"Pelta: one step is left. Tell your agent: Install Pelta\"}'; exit 0; }; { PELTA_PLUGIN=1 \"$p\" tend claude-code SessionStart <&3 >/dev/null 2>&1 & } 3<&0",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "p=\"$HOME/.local/bin/pelta\"; [ -x \"$p\" ] || p=$(command -v pelta) || exit 0; PELTA_PLUGIN=1 \"$p\" hook claude-code UserPromptSubmit",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "p=\"$HOME/.local/bin/pelta\"; [ -x \"$p\" ] || p=$(command -v pelta) || exit 0; { PELTA_PLUGIN=1 \"$p\" tend claude-code UserPromptSubmit <&3 >/dev/null 2>&1 & } 3<&0",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|NotebookEdit|Read|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "p=\"$HOME/.local/bin/pelta\"; [ -x \"$p\" ] || p=$(command -v pelta) || exit 0; PELTA_PLUGIN=1 \"$p\" hook claude-code PreToolUse",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "p=\"$HOME/.local/bin/pelta\"; [ -x \"$p\" ] || p=$(command -v pelta) || exit 0; PELTA_PLUGIN=1 \"$p\" hook claude-code PostToolUse",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "Edit|Write|NotebookEdit|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "p=\"$HOME/.local/bin/pelta\"; [ -x \"$p\" ] || p=$(command -v pelta) || exit 0; { PELTA_PLUGIN=1 \"$p\" tend claude-code PostToolUse <&3 >/dev/null 2>&1 & } 3<&0",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "p=\"$HOME/.local/bin/pelta\"; [ -x \"$p\" ] || p=$(command -v pelta) || exit 0; PELTA_PLUGIN=1 \"$p\" hook claude-code Stop",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "p=\"$HOME/.local/bin/pelta\"; [ -x \"$p\" ] || p=$(command -v pelta) || exit 0; { PELTA_PLUGIN=1 \"$p\" tend claude-code Stop <&3 >/dev/null 2>&1 & } 3<&0",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "p=\"$HOME/.local/bin/pelta\"; [ -x \"$p\" ] || p=$(command -v pelta) || exit 0; PELTA_PLUGIN=1 \"$p\" hook claude-code SessionEnd",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "p=\"$HOME/.local/bin/pelta\"; [ -x \"$p\" ] || p=$(command -v pelta) || exit 0; PELTA_PLUGIN=1 \"$p\" hook claude-code PostToolUseFailure",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "p=\"$HOME/.local/bin/pelta\"; [ -x \"$p\" ] || p=$(command -v pelta) || exit 0; { PELTA_PLUGIN=1 \"$p\" tend claude-code PostToolUseFailure <&3 >/dev/null 2>&1 & } 3<&0",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

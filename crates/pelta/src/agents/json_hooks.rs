@@ -122,6 +122,17 @@ impl Hooks {
     }
 }
 
+/// Claude Code's settings say which plugins are on. Whichever marketplace it came from counts.
+pub fn has_the_plugin(file: &Path) -> bool {
+    read_file(file).is_ok_and(|settings| {
+        let plugins = settings.get("enabledPlugins").and_then(Value::as_object);
+        plugins
+            .into_iter()
+            .flatten()
+            .any(|(name, is_on)| name.starts_with("pelta@") && is_on == true)
+    })
+}
+
 pub fn read<'a>(event: &str, input: &'a Value) -> Option<Event<'a>> {
     let text = |name: &str| input.get(name).and_then(Value::as_str);
     let given = |name: &str| input.pointer(name).and_then(Value::as_str);
@@ -407,6 +418,63 @@ mod tests {
         CODEX.disconnect(&file).unwrap();
         assert_eq!(read_file(&file).unwrap(), json!({}));
         std::fs::remove_file(file).unwrap();
+    }
+
+    /// The plugin names no program: it runs the one on this computer, wherever that is.
+    fn in_the_plugin(hooks: &Hooks) -> Value {
+        const NONE_HERE: &str =
+            r#"echo '{"systemMessage":"Pelta: one step is left. Tell your agent: Install Pelta"}'"#;
+        let mut root = Map::new();
+        edit(&mut root, hooks, Some("$p"));
+        let events = root["hooks"].as_object_mut().unwrap();
+        for (event, groups) in events {
+            for group in groups.as_array_mut().unwrap() {
+                let command = &mut group["hooks"][0]["command"];
+                let run = command
+                    .as_str()
+                    .unwrap()
+                    .replace("\"$p\"", "PELTA_PLUGIN=1 \"$p\"");
+                let none = match event.as_str() {
+                    "SessionStart" => format!("{{ {NONE_HERE}; exit 0; }}"),
+                    _ => "exit 0".to_string(),
+                };
+                *command = json!(format!(
+                    "p=\"$HOME/.local/bin/pelta\"; [ -x \"$p\" ] || p=$(command -v pelta) || {none}; {run}"
+                ));
+            }
+        }
+        Value::Object(root)
+    }
+
+    #[test]
+    fn the_plugin_has_the_hooks_that_init_writes() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugin");
+        for hooks in [CLAUDE, CODEX] {
+            let file = folder.join(format!("hooks/{}.json", hooks.id));
+            let wanted = in_the_plugin(&hooks);
+            if std::env::var_os("PELTA_WRITE_PLUGIN").is_some() {
+                write_file(&file, &wanted).unwrap();
+            }
+            assert_eq!(
+                read_file(&file).unwrap(),
+                wanted,
+                "PELTA_WRITE_PLUGIN=1 cargo test the_plugin_has writes them anew"
+            );
+        }
+    }
+
+    #[test]
+    fn the_plugin_says_one_version_everywhere() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugin");
+        let version = |agent: &str| {
+            let file = folder.join(format!(".{agent}-plugin/plugin.json"));
+            read_file(&file).unwrap()["version"].clone()
+        };
+        assert_eq!(version("claude"), version("codex"));
+        if let Ok(release) = std::fs::read_to_string(folder.join("skills/pelta/release.txt")) {
+            let tag = format!("v{}", version("claude").as_str().unwrap());
+            assert_eq!(release.lines().next(), Some(tag.as_str()));
+        }
     }
 
     fn moment(event: &str, input: &Value) -> Option<String> {

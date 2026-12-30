@@ -23,6 +23,10 @@ pub trait Agent: Sync {
     fn folder(&self) -> Option<PathBuf> {
         self.file()?.parent().map(Path::to_path_buf)
     }
+    /// Whether Pelta's plugin is in it, which brings the hooks along.
+    fn has_the_plugin(&self) -> bool {
+        false
+    }
     /// Whether words handed to it when its person sends something reach it. If not, what came in
     /// meanwhile is told at the first tool it uses.
     fn hears_at_a_prompt(&self) -> bool {

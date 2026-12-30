@@ -177,7 +177,10 @@ impl Session<'_> {
             .spawn()
             .unwrap();
         let mut stdin = child.stdin.take().unwrap();
-        stdin.write_all(input.as_bytes()).unwrap();
+        // A hook that finds no program ends without reading.
+        if let Err(error) = stdin.write_all(input.as_bytes()) {
+            assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
+        }
         drop(stdin);
         let said = ran(child.wait_with_output().unwrap());
         assert_eq!((said.code, said.err.as_str()), (0, ""));
@@ -1003,4 +1006,103 @@ fn init_connects_the_agents_that_are_here_and_takes_only_its_own_out() {
         serde_json::from_str::<Value>(&std::fs::read_to_string(&settings).unwrap()).unwrap(),
         json!({"model": "opus"})
     );
+}
+
+/// Runs one hook of the plugin as its agent does: through a shell, from the plugin's own file.
+fn from_the_plugin(world: &World, agent: &str, event: &str, at: usize, input: &Value) -> String {
+    let file =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../plugin/hooks/{agent}.json"));
+    let hooks: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+    let line = hooks["hooks"][event][at]["hooks"][0]["command"]
+        .as_str()
+        .unwrap();
+    let mut command = Command::new("sh");
+    command
+        .args(["-c", line])
+        .current_dir(&world.shop)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", &world.home);
+    world.claude("c1").hand(command, &input.to_string())
+}
+
+#[test]
+fn the_plugin_runs_the_program_that_is_here_and_says_so_when_there_is_none() {
+    let world = World::new();
+    let edit = |session: &str| json!({"session_id": session, "cwd": world.shop, "tool_name": "Edit", "tool_input": {"file_path": "src/pay.ts", "new_string": "x"}});
+    for agent in ["claude-code", "codex"] {
+        assert_eq!(
+            from_the_plugin(&world, agent, "PreToolUse", 0, &edit("c1")),
+            ""
+        );
+        assert_eq!(
+            from_the_plugin(&world, agent, "SessionStart", 0, &json!({})),
+            "{\"systemMessage\":\"Pelta: one step is left. Tell your agent: Install Pelta\"}\n"
+        );
+    }
+    let bin = world.home.join(".local/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::os::unix::fs::symlink(PELTA, bin.join("pelta")).unwrap();
+    for agent in ["claude-code", "codex"] {
+        let said = from_the_plugin(&world, agent, "PreToolUse", 0, &edit(agent));
+        assert!(said.contains("Pelta: say once, in"), "{said}");
+        assert_eq!(from_the_plugin(&world, agent, "Stop", 1, &edit(agent)), "");
+        // What runs beside is not waited for.
+        let ledger = world.journal().with_file_name("ledger.json");
+        let has_it = || std::fs::read_to_string(&ledger).is_ok_and(|text| text.contains(agent));
+        assert!((0..100).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            has_it()
+        }));
+    }
+
+    // Beside the hooks of `pelta init` the plugin keeps still, until init takes those out.
+    let folder = world.home.join(".claude");
+    std::fs::create_dir(&folder).unwrap();
+    let settings = folder.join("settings.json");
+    world.person(&["init", "claude"]);
+    assert_eq!(
+        from_the_plugin(&world, "claude-code", "PreToolUse", 0, &edit("c3")),
+        ""
+    );
+    let mut with_plugin: Value =
+        serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+    with_plugin["enabledPlugins"] = json!({"pelta@pelta": true});
+    std::fs::write(&settings, with_plugin.to_string()).unwrap();
+    assert_eq!(
+        world.person(&["init", "claude"]).out,
+        "Claude Code: connected by its plugin\n"
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&std::fs::read_to_string(&settings).unwrap()).unwrap(),
+        json!({"enabledPlugins": {"pelta@pelta": true}})
+    );
+    assert_ne!(
+        from_the_plugin(&world, "claude-code", "PreToolUse", 0, &edit("c4")),
+        ""
+    );
+}
+
+#[test]
+fn agents_without_hooks_are_told_in_the_file_they_read() {
+    let world = World::new();
+    let file = world.shop.join("AGENTS.md");
+    std::fs::write(&file, "# Rules\n").unwrap();
+    let said = |args: &[&str]| world.person(args).out;
+    assert_eq!(
+        said(&["init", "AGENTS.md"]),
+        format!("{}: agents that read it now know of Pelta. Everyone who gets this repository gets these lines\n", file.display())
+    );
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(text.lines().count(), 7);
+    assert!(text.starts_with("# Rules\n<!-- pelta -->\n- Agents here share"));
+    assert_eq!(
+        said(&["init", "AGENTS.md"]),
+        format!("{}: has the lines already\n", file.display())
+    );
+    assert_eq!(
+        said(&["init", "AGENTS.md", "--remove"]),
+        format!("removed Pelta's lines from {}\n", file.display())
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "# Rules\n");
 }
