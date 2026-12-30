@@ -28,9 +28,9 @@ main() {
   case ":$PATH:" in
     *":$dir:"*) ;;
     *)
-      printf '\nexport PATH="%s:$PATH"\n' "$dir" >> "$HOME/.zprofile"
+      grep -qsF "PATH=\"$dir:" "$HOME/.zprofile" || printf '\nexport PATH="%s:$PATH"\n' "$dir" >> "$HOME/.zprofile"
       export PATH="$dir:$PATH"
-      echo "added $dir to your PATH in $HOME/.zprofile" ;;
+      echo "$dir is in your PATH from the next terminal on" ;;
   esac
   "$dir/pelta" init
   if [ $# -gt 0 ]; then "$dir/pelta" "$@"; fi
