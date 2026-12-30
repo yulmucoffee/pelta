@@ -6,7 +6,7 @@ You fix with one agent and test with another. Today you copy the test output fro
 into the other, wait, and do it again. With Pelta the fixing agent asks, the other one runs the tests,
 and the answer comes back by itself, round after round, until the tests pass.
 
-Pelta is one 2.7 MB program. No account, no server, nothing running in the background.
+Pelta is one 3.2 MB program. No account, no server, nothing running in the background.
 
 ## Try it
 
@@ -63,6 +63,38 @@ fetches nothing, and asks no model. Work that only exists elsewhere appears afte
 The page is served to this computer only, at an address made for that one time, and the program
 behind it ends when you close the page.
 
+## Who started whom
+
+An agent hands work on: to a subagent of its own, or to another agent it starts from its shell.
+Later you ask why a file was touched, and the answer is three programs deep. Pelta keeps the thread:
+
+```console
+$ pelta tree
+t1 claude, began 12m 4s ago
+  t2 claude subagent Explore, ran 41s
+    t3 claude, ran 1m 12s
+  t4 claude, ran 38s, for r3: pass
+  t5 codex, ran 20s, not connected
+
+$ pelta tree t3
+t3 claude, ran 1m 12s
+started by: t2 claude
+record: /home/you/.claude/projects/-home-you-app/5e8dc604-a46c-4609-b286-1984717e39a2.jsonl
+```
+
+- Each line is one run of an agent, under the run that started it: a session, a subagent, another
+  agent's program started from a shell, or the agent Pelta started for a request.
+- The link is not a guess. A command an agent runs carries the name of its session, and so does
+  every program that command starts. A connected agent reads that name as it begins.
+- `not connected` is an agent's program that Pelta knows only from the command that started it,
+  because that agent's hooks did not run.
+- Pelta keeps who, when, and where each agent keeps its own record of the run, for two weeks. It
+  keeps nothing that was asked or said there. None of it leaves this computer.
+
+Tried with Claude Code: a session, its subagent and the Claude Code that subagent started came out
+as one tree, each with its record. Codex tells Pelta the same through the same hooks, except for
+its subagents, and has not been run signed in yet.
+
 ## It stops by itself
 
 A loop between two agents must not run forever or run up a bill while you are away.
@@ -83,13 +115,14 @@ a loop of its own.
 
 ## Commands
 
-Three for agents:
+Four for agents:
 
 | Command | What it does |
 | --- | --- |
 | `pelta ask <agent> "<request>"` | Another agent checks it. Prints the answer, or how to keep waiting. |
 | `pelta wait <id>` | Keeps waiting for an answer that takes longer than a command may run. |
 | `pelta status` | What is open, and what waits on a person. |
+| `pelta tree` | Which agent started which in this project, in the last day. `pelta tree <id>` says where that one keeps its own record. |
 
 Four for you:
 
@@ -121,9 +154,9 @@ command, once per request:
 | anything else | `pelta runner set <name> <command...>` | |
 
 `pelta init` also connects Claude Code and Codex through their hooks, each where it is installed.
-That adds three things: a new session learns in one line that Pelta is installed, an answer that
-arrives after your agent moved on is handed to it before it stops, and a command that is yours is
-put to you when an agent runs it. Codex runs a hook only after you allowed it: type `/hooks` in
+That adds four things: a new session learns in one line that Pelta is installed, an answer that
+arrives after your agent moved on is handed to it before it stops, a command that is yours is
+put to you when an agent runs it, and each run is placed under the one that started it. Codex runs a hook only after you allowed it: type `/hooks` in
 Codex once.
 The Codex side is written from Codex's documentation and its command-line help, and has not been
 run in a signed-in Codex yet.
@@ -156,8 +189,8 @@ pelta runner reset claude
 
 Without `pelta init` an agent has whatever permissions you already gave it.
 
-What Pelta keeps (requests, answers, and what answering agents printed, for two weeks) is in
-`~/.pelta`, readable by your account only.
+What Pelta keeps (requests, answers, what answering agents printed and which agent started which,
+for two weeks) is in `~/.pelta`, readable by your account only.
 
 These rules stop accidents and the obvious next try. They are not a wall between you and your own
 agents: an agent you let run any command under your account can reach Pelta's files as it can reach
@@ -167,9 +200,9 @@ any other file of yours.
 
 | | |
 | --- | --- |
-| Added to each agent event, when connected | 0.3 ms of Pelta's own work on top of starting a process (1.6 ms in all on Linux) |
+| Added to each agent event, when connected | 0.3 ms of Pelta's own work on top of starting a process (1.6 ms in all on Linux). A session's start and a command that starts another agent each write one row: 4 ms. |
 | Added to what the agent reads, when connected | One line at the start of a session, the same every time |
-| Size | 3.1 MB, one file |
+| Size | 3.2 MB, one file |
 | Running in the background | Nothing. The screen's page is served only while it is open. |
 | A full round trip with two Claude Code sessions | 38 to 56 seconds for fail, fix, pass |
 

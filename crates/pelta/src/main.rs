@@ -5,7 +5,7 @@ mod core;
 mod screen;
 
 use crate::core::ask::{self, Outcome};
-use crate::core::{hook, init, person, run, store};
+use crate::core::{hook, init, person, run, store, tree};
 use std::process::ExitCode;
 
 const HELP: &str = "\
@@ -15,6 +15,8 @@ pelta: agents asking each other, without a person in between
                                    e.g. pelta ask claude \"run the tests and report what fails\"
   pelta wait <id>                  keep waiting for an answer
   pelta status                     what is open, and what waits on a person
+  pelta tree [<id>]                which agent started which here, in the last day
+                                   with an id: where that one keeps its own record
 
   pelta show                       open the screen in the browser, for your person
 
@@ -51,6 +53,8 @@ fn main() -> ExitCode {
         ["ask", rest @ ..] => command_ask(rest),
         ["wait", rest @ ..] => command_wait(rest),
         ["status"] => with_store(|db, cwd| ask::status(db, cwd)),
+        ["tree"] => with_store(|db, cwd| tree::tree(db, cwd)),
+        ["tree", id] => with_store(|db, _| tree::one(db, id)),
         ["resume"] => with_store(|db, cwd| ask::resume(db, cwd, None)),
         ["resume", id] => match ask::parse_id(id) {
             Some(id) => with_store(|db, cwd| ask::resume(db, cwd, Some(id))),

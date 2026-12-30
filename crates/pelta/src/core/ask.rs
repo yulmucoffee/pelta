@@ -380,6 +380,7 @@ pub fn settle(db: &mut Connection, id: i64, state: &str, note: Option<&str>, ans
     if changed == 0 {
         return false;
     }
+    super::tree::answered(&tx, id);
     let (chain, round, project, agent): (i64, i64, String, String) = match tx.query_row(
         "SELECT c.id, r.round, c.project, c.agent FROM requests r JOIN chains c ON c.id = r.chain WHERE r.id = ?1",
         [id],
