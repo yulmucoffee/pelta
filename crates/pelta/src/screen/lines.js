@@ -1,7 +1,9 @@
 // What the timeline draws, worked out from the records: lines, the rows they sit on, and the time scales.
 const MINUTE = 60, HOUR = 60 * MINUTE, DAY = 24 * HOUR, WEEK = 7 * DAY;
 const LIVE = 20 * MINUTE, REST = 2 * HOUR, LONG_REST = 2 * WEEK;
-const TODAY = 0, YEAR = 3;
+const TODAY = 0, MONTH = 3, YEAR = 4;
+/** How many days each span is, short of the year. */
+const SPANS = [1, 3, 7, 30];
 
 const clamp = (value, low, high) => Math.min(Math.max(value, low), high);
 const mix = (a, b, k) => a + (b - a) * k;
@@ -14,15 +16,15 @@ function dayOf(t, days = 0, hours = 0) {
 /** Evening work belongs to the next day, so today begins the evening before. */
 const todayFrom = (now) => dayOf(now, -1, new Date(now * 1000).getHours() < 12 ? 12 : 18);
 
-/** One line is one goal. A line is live while its last commit is minutes old. */
+/** One line is one goal. A line is live while its last commit is minutes old, and waits for nothing more once it was left for a week. */
 function linesOf(project, now) {
   const work = project.work || { lines: [], releases: [] };
   const lines = work.lines.map((line, i) => {
-    const last = line.parts.at(-1)[1], live = line.state !== 'merged' && now - last <= LIVE;
+    const last = line.parts.at(-1)[1], left = line.state === 'open' && last < weekFrom(now), state = left ? 'direct' : line.state, live = line.state !== 'merged' && now - last <= LIVE;
     return {
-      id: `${project.folder}|${i}`, project, agent: line.agent, title: line.title, state: line.state, tasks: line.tasks,
+      id: `${project.folder}|${i}`, project, agent: line.agent, title: line.title, state, tasks: line.tasks,
       parts: live ? [...line.parts.slice(0, -1), [line.parts.at(-1)[0], now]] : line.parts,
-      last, live, end: live || line.state === 'open' ? now : last, marks: [],
+      last, live, end: live || state === 'open' ? now : last, marks: [],
     };
   });
   work.lines.forEach((line, i) => {
@@ -64,11 +66,11 @@ function rowsOf(lines, now) {
 const rowsIn = (parts) => ({ rows: parts.flat(), newest: parts.map(([first]) => first) });
 const newest = (lines) => Math.max(0, ...lines.map((line) => line.last));
 
-/** The goals of the last week, by project or by agent. */
+/** The goals as far back as there are lines, by project or by agent. */
 function groupsOf(projects, by, now) {
   const groups = new Map();
   for (const project of projects) {
-    const lines = linesOf(project, now).filter((line) => line.end >= weekFrom(now));
+    const lines = linesOf(project, now).filter((line) => line.end >= farFrom(now));
     const keys = by === 'project' ? [project.folder] : [...new Set(lines.map((line) => line.agent))];
     for (const key of keys) {
       const some = by === 'project' ? lines : lines.filter((line) => line.agent === key);
@@ -118,8 +120,9 @@ function yearFrom(now) {
   return new Date(at.getFullYear(), at.getMonth() - 11, 1).getTime() / 1000;
 }
 
-/** The first day there is anything to show of, short of the year. */
 const weekFrom = (now) => dayOf(now, -6);
+/** The first day the timeline can be moved to. */
+const farFrom = (now) => dayOf(now, -90);
 
 function workedHours(projects) {
   const worked = new Set();
@@ -142,7 +145,7 @@ function nightOf(now, projects) {
  * It reaches back past the edge, by the same measure, for as long as the timeline can be moved.
  */
 function todayScale(now, projects) {
-  const first = weekFrom(now), evening = todayFrom(now), midnight = dayOf(now), worked = workedHours(projects);
+  const first = farFrom(now), evening = todayFrom(now), midnight = dayOf(now), worked = workedHours(projects);
   const edges = [first], sums = [0];
   for (let at = first; at < now; at += HOUR) {
     const until = Math.min(at + HOUR, now);
@@ -161,5 +164,5 @@ function todayScale(now, projects) {
 const evenScale = (from, now) => (t) => Math.min((t - from) / (now - from), 1);
 
 const scalesOf = (now, projects) => [
-  todayScale(now, projects), evenScale(dayOf(now, -2), now), evenScale(weekFrom(now), now), evenScale(yearFrom(now), now),
+  todayScale(now, projects), evenScale(dayOf(now, -2), now), evenScale(weekFrom(now), now), evenScale(dayOf(now, 1 - SPANS[MONTH]), now), evenScale(yearFrom(now), now),
 ];

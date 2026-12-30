@@ -9,6 +9,8 @@ const TONES = { done: 'var(--green)', ship: 'var(--dim)' };
 const ICONS = {
   done: 'M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0M8.4 12.2l2.5 2.5 4.9-5',
   ship: 'M8.6 14.8C9.2 9 13 4.3 20.4 3.6C19.7 11 15 14.8 9.2 15.4ZM8.8 11.3L5 11.8L7.6 8.3L11 7.8M12.7 15.2L12.2 19L15.7 16.4L16.2 13M7 16.5C5.2 17 4.4 18.5 4 20C5.5 19.6 7 18.8 7.5 17M15 9v.01',
+  before: 'M14 6l-6 6 6 6',
+  after: 'M10 6l6 6-6 6',
   back: 'M19 12H5M11 6l-6 6 6 6',
   gear: 'M10.2 5.3L10.4 2.9L13.6 2.9L13.8 5.3L15.4 6L17.3 4.5L19.5 6.7L18 8.6L18.7 10.2L21.1 10.4L21.1 13.6L18.7 13.8L18 15.4L19.5 17.3L17.3 19.5L15.4 18L13.8 18.7L13.6 21.1L10.4 21.1L10.2 18.7L8.6 18L6.7 19.5L4.5 17.3L6 15.4L5.3 13.8L2.9 13.6L2.9 10.4L5.3 10.2L6 8.6L4.5 6.7L6.7 4.5L8.6 6ZM15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0',
 };
@@ -21,11 +23,12 @@ const PROJECTS = 5, ROWS = 3, ROWS_OPEN = 6, YEARS = 12, ENTRIES = 8;
 const STILL = 160;
 /** How near an edge the upright line begins to take the timeline along. */
 const EDGE = 16;
+const ABSENT = 0.35;
 const HOME = { open: null, settings: false };
 
 const $ = (id) => document.getElementById(id);
-/** `end` is the time that stands where now does while the timeline has not been moved. `head` is the time the upright line was put on. */
-const state = { ...HOME, span: TODAY, end: null, head: null, by: 'project', all: false, whole: false, row: null, hover: null };
+/** `end` is the time that stands where now does while the timeline has not been moved. `head` is the time the upright line was put on. `near` is the span before the year, which has no other time to show. */
+const state = { ...HOME, span: TODAY, near: TODAY, end: null, head: null, by: 'project', all: false, whole: false, row: null, hover: null };
 let D = null, scene = null;
 
 function h(tag, props, ...kids) {
@@ -98,11 +101,16 @@ function headline() {
   return { say: T.connected, sub: `${T.first}: ${T.sentence}`, act: [T.copy, (button) => navigator.clipboard.writeText(T.sentence).then(() => { button.textContent = T.copied; })] };
 }
 
+const endNow = (now) => (state.span === YEAR ? now : state.end ?? now);
+
 /** Where each thing belongs now. What moves there and how is `move`'s part. */
 function place() {
   const now = Date.now() / 1000, narrow = matchMedia('(max-width: 760px)').matches;
   const week = groupsOf(D.projects, state.by, now), year = yearsOf(D.projects, state.by, now), isYear = state.span === YEAR;
-  const groups = isYear ? year : week;
+  const scales = scalesOf(now, D.projects), scale = scales[state.span], left = scale(endNow(now)) - 1, right = left + 1 / nowAt(narrow);
+  // What is older than a week has a place only while it is in view.
+  const has = (row) => row.some((line) => line.year || line.end >= weekFrom(now) || line.parts.some(([from, to]) => scale(to) > left && scale(from) < right));
+  const groups = (isYear ? year : week.map((group) => ({ ...group, rows: group.rows.filter(has), newest: group.newest.filter(has) }))).filter((group) => group.rows.length);
   const opened = state.open && (groups.find((group) => group.key === state.open) || [...week, ...year].find((group) => group.key === state.open));
   if (state.open && !opened) state.open = null;
   const at = new Map(), labels = [], boxes = [];
@@ -138,7 +146,7 @@ function place() {
   at.set('end', { y: height + (hidden ? 40 : 0), o: 1 });
   const lines = labels.flatMap((label) => label.row);
   const sharing = new Map(labels.flatMap((label) => label.row.map((line) => [line.id, label.key])));
-  return { now, narrow, opened, at, labels, boxes, lines, sharing, hidden, scales: scalesOf(now, D.projects), empty: !groups.length };
+  return { now, narrow, opened, at, labels, boxes, lines, sharing, hidden, scales, empty: !groups.length };
 }
 
 const seen = { at: new Map(), lines: new Map(), labels: new Map(), boxes: new Map(), span: TODAY, end: null };
@@ -157,7 +165,7 @@ function move(ms) {
   for (const label of scene.labels) seen.labels.set(label.key, label);
   for (const box of scene.boxes) seen.boxes.set(box.key, box);
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  course = { from, to, span: [seen.span, state.span], end: [seen.end ?? scene.now, state.end ?? scene.now], start: performance.now(), ms: still ? 0 : ms };
+  course = { from, to, span: [seen.span, state.span], end: [seen.end ?? scene.now, endNow(scene.now)], start: performance.now(), ms: still ? 0 : ms };
   cancelAnimationFrame(frame);
   step(performance.now());
 }
@@ -178,7 +186,8 @@ function step(time) {
 }
 
 const widthOf = () => $('axis').clientWidth;
-const nowX = () => widthOf() * (scene.narrow ? NOW_AT_NARROW : NOW_AT);
+const nowAt = (narrow) => (narrow ? NOW_AT_NARROW : NOW_AT);
+const nowX = () => widthOf() * nowAt(scene.narrow);
 function scaled(t, span = seen.span) {
   const i = Math.min(Math.floor(span), YEAR - 1);
   return mix(scene.scales[i](t), scene.scales[i + 1](t), span - i);
@@ -187,7 +196,7 @@ const X = (t) => nowX() * (1 + scaled(t) - scaled(seen.end));
 
 /** The time that is `value` along, between the first day and now. */
 function timeOf(value, span) {
-  let low = weekFrom(scene.now), high = scene.now;
+  let low = farFrom(scene.now), high = scene.now;
   for (let i = 0; i < 32; i++) {
     const middle = (low + high) / 2;
     if (scaled(middle, span) < value) low = middle; else high = middle;
@@ -197,7 +206,7 @@ function timeOf(value, span) {
 const timeAt = (x) => timeOf(scaled(seen.end) - 1 + x / nowX());
 /** The `end` that brings a time to a place on the screen, as far as the timeline goes. Nothing means now. */
 function endFor(t, x, span = seen.span) {
-  const least = scaled(weekFrom(scene.now), span) + 1, value = scaled(t, span) + 1 - x / nowX();
+  const least = scaled(farFrom(scene.now), span) + 1, value = scaled(t, span) + 1 - x / nowX();
   return value >= 1 || least >= 1 ? null : timeOf(Math.max(value, least), span);
 }
 /** What fades where the edge of the screen comes near. */
@@ -255,19 +264,20 @@ function draw() {
   keep($('svg'), lines.flatMap((line) => pathsOf(line, at, marks)), () => s('path', {}), (el, path) => {
     el.setAttribute('d', path.d);
     el.setAttribute('class', path.rest ? 'rest' : path.next ? 'next' : '');
-    el.style.stroke = colorOf(path.agent ?? path.line.agent);
+    el.style.stroke = isUnder(path.line) ? colorOf(path.line.agent) : 'var(--rest)';
     el.style.opacity = path.o * dim(path.line);
   });
   keep($('marks'), marks.map((mark) => ({ ...mark, key: `${mark.line.id} ${mark.kind} ${mark.at}` })), (mark) => h('div', { class: 'mark' }, icon(mark.kind, TONES[mark.kind])), (el, mark) => {
     const { y, o } = at.get(mark.line.id);
     el.style.cssText = `left:${mark.x}px;top:${y}px;opacity:${o}`;
     el.firstChild.style.opacity = dim(mark.line);
+    el.firstChild.style.color = isUnder(mark.line) ? TONES[mark.kind] : 'var(--rest)';
   });
   const heads = lines.filter((line) => !line.year && (line.live || line.state === 'open'));
   keep($('heads'), heads.map((line) => ({ key: line.id, line })), () => h('div', {}, h('i'), h('span')), (el, { line }) => {
     const { y, o } = at.get(line.id);
     el.className = line.live ? 'live' : 'idle';
-    el.style.cssText = `left:${nowLine}px;top:${y}px;opacity:${o * dim(line) * roomFor(0)};--own:${colorOf(line.agent)}`;
+    el.style.cssText = `left:${nowLine}px;top:${y}px;opacity:${o * dim(line) * roomFor(0)};--own:${isUnder(line) ? colorOf(line.agent) : 'var(--rest)'}`;
     el.lastChild.style.opacity = roomFor(NEXT + 40);
     el.lastChild.textContent = line.state === 'open' && roomFor(NEXT + 40) ? T.merge : '';
   });
@@ -275,12 +285,13 @@ function draw() {
   keep($('boxes'), [...seen.boxes.values()], (box) => h('button', { class: 'box', 'data-key': box.key }, h('span', { class: 'name cut' })), (el, box) => {
     const { y, o } = at.get(`box ${box.key}`);
     el.style.cssText = `top:${y}px;height:${box.tall}px;opacity:${o}`;
+    el.firstChild.style.opacity = isThere(box.group.project) ? 1 : ABSENT;
     el.firstChild.textContent = box.group.project?.name || nameOf(box.group.agent);
     el.inert = !scene.at.has(`box ${box.key}`);
   });
   keep($('names'), [...seen.labels.values()], (label) => h('button', { class: 'row', 'data-key': label.key }), (el, label) => {
     const { y, o } = at.get(`label ${label.key}`), line = label.row[0];
-    el.style.cssText = `top:${y}px;opacity:${o * dim(line)}`;
+    el.style.cssText = `top:${y}px;opacity:${o * dim(line) * (isThere(line.project) ? 1 : ABSENT)}`;
     el.className = `row${line.live ? ' live' : ''}${line.year ? ' year' : ''}`;
     el.inert = !scene.at.has(`label ${label.key}`);
     el.setAttribute('aria-pressed', String(Boolean(scene.opened) && state.row === label.key));
@@ -292,7 +303,7 @@ function draw() {
     el.title = line.year ? '' : line.title;
   });
   $('now').style.cssText = `left:${nowLine}px;opacity:${roomFor(0)}`;
-  $('head').hidden = !state.head;
+  $('head').hidden = !state.head || state.span === YEAR;
   if (state.head) $('head').style.cssText = `left:${X(state.head)}px;opacity:${isSeen(X(state.head)) ? 1 : 0}`;
   $('time').classList.toggle('year', state.span === YEAR);
   $('area').style.height = `${at.get('end').y}px`;
@@ -300,7 +311,11 @@ function draw() {
   axis(heads.some((line) => line.state === 'open' && scene.at.has(line.id)));
 }
 
-const canMove = () => scaled(weekFrom(scene.now)) < -0.01;
+const canMove = () => state.span !== YEAR;
+/** With the upright line in place, only what it crosses keeps its colour, and a project not yet begun is faint. */
+const isPointing = () => state.head && state.span !== YEAR;
+const isUnder = (line) => !isPointing() || (line.start <= state.head && state.head <= line.end);
+const isThere = (project) => !isPointing() || !project || project.work.hours.some(([hour]) => hour * HOUR <= state.head);
 const isSeen = (x) => x >= -1 && x <= widthOf() + 1;
 function labelOf({ row: [line], group, two }) {
   if (line.year) {
@@ -322,19 +337,23 @@ function axis(hasNext) {
     if (o > 0) labels.push({ key: `${span} ${text} ${Math.round(t)}`, x: X(t), text, span, ...more, o });
   };
   const midnight = dayOf(scene.now), from = timeAt(0), edge = Math.round(from / (10 * MINUTE)) * 10 * MINUTE;
-  const days = Array.from({ length: 7 }, (_, i) => dayOf(scene.now, i - 6)), night = nightOf(scene.now, D.projects);
+  const days = [], night = nightOf(scene.now, D.projects);
+  for (let day = dayOf(from); day < timeAt(wide); day = dayOf(day, 1)) days.push(day);
   // The evening shows its hours only once the timeline is moved: before that, it is what leads up to today.
   const moved = clamp((1 - scaled(seen.end)) * 4, 0, 1);
   add(TODAY, from, moment(edge), { key: 'edge', x: 0, start: true });
   if (night) add(TODAY, night, T.night);
-  for (const day of days.slice(0, -1)) add(TODAY, day, weekday(day));
+  for (const day of days) if (day < midnight) add(TODAY, day, weekday(day));
   for (const day of days) {
     for (let hour = 3; hour < 24; hour += 3) {
       const t = dayOf(day, 0, hour);
       if (t < scene.now) add(TODAY, t, clock(t), { o: t < midnight && t > todayFrom(scene.now) ? moved : 1 });
     }
   }
-  for (const span of [1, 2]) for (const day of days) add(span, dayOf(day, 0, 12), weekday(day));
+  for (const day of days) {
+    for (const span of [1, 2]) add(span, dayOf(day, 0, 12), weekday(day));
+    if (new Date(day * 1000).getDay() === 1) add(MONTH, day, monthDay(day));
+  }
   const first = new Date(yearFrom(scene.now) * 1000);
   for (let i = 0; i < 12; i++) {
     const start = new Date(first.getFullYear(), first.getMonth() + i, 1) / 1000, until = new Date(first.getFullYear(), first.getMonth() + i + 1, 1) / 1000;
@@ -409,9 +428,12 @@ function header() {
   $('gear').style.visibility = state.settings ? 'hidden' : '';
   $('bys').style.visibility = scene.opened ? 'hidden' : '';
   document.querySelector('.tabs').style.visibility = state.settings ? 'hidden' : '';
-  for (const [parent, names, chosen] of [[$('bys'), Object.entries(T.by), state.by], [$('spans'), T.spans.map((name, i) => [i, name]), state.span]]) {
-    keep(parent, names.map(([key, name]) => ({ key, name })), ({ key, name }) => h('button', { 'data-key': key, 'data-name': name }, name), (el, { key }) => el.setAttribute('aria-pressed', String(key === chosen)));
-  }
+  keep($('bys'), Object.entries(T.by).map(([key, name]) => ({ key, name })), ({ key, name }) => h('button', { 'data-key': key, 'data-name': name }, name), (el, { key }) => el.setAttribute('aria-pressed', String(key === state.by)));
+  $('span').value = state.span;
+  const still = state.span === YEAR;
+  $('before').disabled = still || scaled(endNow(scene.now), state.span) <= scaled(farFrom(scene.now), state.span) + 1.001;
+  $('after').disabled = still || !state.end;
+  $('today').disabled = still || !(state.end || state.head);
 }
 
 function render(ms = 0) {
@@ -501,7 +523,7 @@ const settle = (change = {}) => { settling = setTimeout(() => choose(change, 320
 
 /** Puts the upright line on a time. On now, it is gone. */
 function point(t) {
-  state.head = t && X(scene.now) - X(t) > 6 ? Math.max(t, weekFrom(scene.now)) : null;
+  state.head = t && X(scene.now) - X(t) > 6 ? Math.max(t, farFrom(scene.now)) : null;
   draw();
 }
 /** The `end` that keeps the upright line in view, which is the one there is unless the line would be lost. */
@@ -510,14 +532,32 @@ function endWith(head, span, end) {
   const x = nowX() * (1 + scaled(head, span) - scaled(end ?? scene.now, span));
   return isSeen(x) ? end : endFor(head, nowX() / 2, span);
 }
+/** The last day in view. */
+function lastDay() {
+  const span = state.span === YEAR ? state.near : state.span;
+  return dayOf(state.end ? timeOf(scaled(state.end, span) - 1 + widthOf() / nowX(), span) - MINUTE : scene.now);
+}
+const endOn = (day, span) => (day >= dayOf(scene.now) ? null : endFor(dayOf(day, 1), widthOf(), span));
+
+/** Another span of the same days. */
+function look(span) {
+  if (span === YEAR) return choose({ span, all: false, whole: false, row: null }, 800);
+  const { head } = state, held = head && state.span !== YEAR && isSeen(X(head));
+  const end = !state.end ? endWith(head, span, null) : held ? endFor(head, X(head), span) : endOn(lastDay(), span);
+  choose({ span, near: span, end, all: false, whole: false, row: null }, 560 + 80 * Math.abs(span - state.span));
+}
+/** As many days earlier or later as are in view. */
+const page = (way) => choose({ end: endOn(dayOf(lastDay(), way * SPANS[state.span]), state.span) });
+
 function zoom(by, x) {
   if (state.span === YEAR) {
-    if (by < 0) choose({ span: YEAR - 1 });
+    if (by < 0) choose({ span: MONTH, near: MONTH });
     return;
   }
-  const t = timeAt(x), span = clamp(seen.span + by, TODAY, YEAR - 0.6), next = span > YEAR - 0.8 ? YEAR : Math.min(Math.round(span), YEAR - 1);
+  const t = timeAt(x), span = clamp(seen.span + by, TODAY, YEAR - 0.6), next = span > YEAR - 0.8 ? YEAR : Math.min(Math.round(span), MONTH);
   hold(span, endFor(t, x, span));
-  settle({ span: next, head: next === YEAR ? null : state.head, end: next === YEAR ? null : endFor(t, x, next) });
+  const near = Math.min(next, MONTH);
+  settle({ span: next, near, end: endFor(t, x, near) });
 }
 
 function choose(change, ms = 560) {
@@ -543,11 +583,19 @@ $('back').append(icon('back'));
 $('back').setAttribute('aria-label', T.back);
 $('back').onclick = () => history.back();
 $('bys').onclick = ({ target }) => target.dataset.key && choose({ by: target.dataset.key, all: false });
-$('spans').onclick = ({ target }) => {
-  if (!target.dataset.key) return;
-  const span = Number(target.dataset.key), head = span === TODAY || span === YEAR ? null : state.head;
-  choose({ span, head, end: endWith(head, span, null), all: false, whole: false, row: null }, 560 + 80 * Math.abs(span - state.span));
+$('span').append(...T.spans.map((name, i) => h('option', { value: i }, name)));
+$('span').setAttribute('aria-label', T.span);
+$('span').onchange = ({ target }) => {
+  target.blur();
+  look(Number(target.value));
 };
+for (const [id, way] of [['before', -1], ['after', 1]]) {
+  $(id).append(icon(id));
+  $(id).setAttribute('aria-label', T[id]);
+  $(id).onclick = () => page(way);
+}
+$('today').textContent = T.today;
+$('today').onclick = () => choose({ end: null, head: null });
 $('boxes').onclick = ({ target }) => { const box = target.closest('.box'); if (box) visit({ open: box.dataset.key }); };
 $('names').onclick = ({ target }) => {
   const label = scene.labels.find(({ key }) => key === target.closest('.row')?.dataset.key);
@@ -630,12 +678,12 @@ $('time').addEventListener('wheel', (event) => {
 $('area').onpointermove = (event) => { if (scene && !held?.moved && event.pointerType === 'mouse') hover(hoverAt(event)); };
 $('area').onpointerleave = () => { if (scene && state.hover) hover(null); };
 addEventListener('popstate', ({ state: place }) => arrive(place));
-addEventListener('keydown', ({ key, altKey, ctrlKey, metaKey }) => {
-  if (!scene || altKey || ctrlKey || metaKey) return;
-  if (key === 'Escape') { if (state.head) choose({ head: null, end: null }); else if (state.open || state.settings) history.back(); }
+addEventListener('keydown', ({ key, altKey, ctrlKey, metaKey, target }) => {
+  if (!scene || target === $('span') || altKey || ctrlKey || metaKey) return;
+  if (key === 'Escape') { if (state.head) choose({ head: null }, 0); else if (state.open || state.settings) history.back(); }
   const way = { ArrowLeft: -1, ArrowRight: 1 }[key];
   if (!way || state.settings || state.span === YEAR) return;
-  const t = Math.max((state.head ?? scene.now) + way * (state.span === TODAY ? HOUR : DAY / 4), weekFrom(scene.now));
+  const t = Math.max((state.head ?? scene.now) + way * SPANS[state.span] * HOUR, farFrom(scene.now));
   const head = t < scene.now ? t : null;
   choose({ head, end: endWith(head ?? scene.now, state.span, state.end) }, 240);
 });

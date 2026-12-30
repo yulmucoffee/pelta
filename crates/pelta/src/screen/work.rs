@@ -12,8 +12,8 @@ use std::path::Path;
 const MINUTE: i64 = 60;
 const HOUR: i64 = 60 * MINUTE;
 const DAY: i64 = 24 * HOUR;
-/// Lines go back a week. A little more is read, for what the first day started from.
-const LINES: i64 = 8 * DAY;
+/// Lines go back three months. A little more is read, for what the first day started from.
+const LINES: i64 = 93 * DAY;
 const YEAR: i64 = 366 * DAY;
 /// A longer pause between two commits is a rest, and work begun after one is another goal.
 const REST: i64 = 2 * HOUR;
@@ -699,7 +699,7 @@ mod tests {
             std::fs::create_dir_all(&folder).unwrap();
             let repo = Repo(folder);
             repo.git(0, &["init", "-qb", "main"]);
-            repo.commit(20 * DAY / MINUTE, "Start", None);
+            repo.commit(100 * DAY / MINUTE, "Start", None);
             repo
         }
 
