@@ -53,7 +53,7 @@ repository can see:
 
 They never see what you type, what the agent answers or what is in the files. Before a line leaves,
 Pelta takes out what looks like a key, a password, an email address or a folder on your computer, and
-every value in the project's own `.env` files. That catches the usual forms, not every secret there can be.
+what looks like one in the project's own `.env` files. That catches the usual forms, not every secret there can be.
 
 In a public repository that would be everyone, so Pelta refuses there until you say you want it.
 `pelta sync off` stops it and takes down what was shared.
