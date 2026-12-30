@@ -129,11 +129,12 @@ Once per teammate, however many projects you share. Tell your agent who, and the
 
 ```console
 $ pelta invite mina --github mina-dev
-curl -fsSL https://raw.githubusercontent.com/yulmucoffee/pelta/main/install.sh | sh -s -- join 5f1c…e2 --hub https://github.com/yuna/pelta-team.git
-Send mina that line, to paste into a terminal: it installs Pelta and joins. It lets one person in, once, within 24 hours.
-GitHub has asked mina-dev into yuna/pelta-team, the private repository that keeps this team's records. The line says yes to that when they have `gh`; without it, it tells them where to.
+mina is invited.
+GitHub has asked mina-dev into yuna/pelta-team, the private repository that keeps this team's records. GitHub's mail about it needs no answer: the line below says yes when they have `gh`, and without it tells them where to.
 Whoever can read that repository sees how many are in the team and when they are active, never names or words.
-next: pelta status
+next: send mina this whole line in a private message. They paste it into a terminal, and it installs Pelta and joins. It lets one person in, once, within 24 hours:
+
+curl -fsSL https://raw.githubusercontent.com/yulmucoffee/pelta/main/install.sh | sh -s -- join 5f1c…e2 --hub https://github.com/yuna/pelta-team.git
 ```
 
 You are asked once, and the question says what a yes does. The first invite makes a small private

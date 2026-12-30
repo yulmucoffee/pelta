@@ -174,6 +174,14 @@ impl GitHub {
             })
     }
 
+    /// Whether this person's account may see the repository.
+    pub fn shows(&self, repository: &Repository) -> bool {
+        matches!(
+            self.ask("GET", &format!("repos/{repository}"), &[]),
+            Ok((200, _))
+        )
+    }
+
     /// One question to GitHub. Every field is one Pelta wrote: `gh` reads a file for a value
     /// that starts with `@`.
     fn ask(&self, method: &str, path: &str, fields: &[&str]) -> Result<(u16, Value), Trouble> {

@@ -61,13 +61,15 @@ main() {
       ;;
   esac
 
-  if [ -n "$had" ]; then
+  if [ $# -gt 0 ]; then
+    # Of what `init` says, only which agents it connected: what matters here is the join.
+    "$dir/pelta" init | grep '^[A-Z]' || true
+    "$dir/pelta" "$@"
+  elif [ -n "$had" ]; then
     echo "it replaces $had. Your agents stay connected. To connect one you installed since, run: pelta init"
   else
     "$dir/pelta" init
   fi
-
-  if [ $# -gt 0 ]; then "$dir/pelta" "$@"; fi
 }
 
 main "$@"

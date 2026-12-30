@@ -167,10 +167,10 @@ pub fn invite(db: &Connection, args: &[&str]) -> Outcome {
         );
     }
     done(format!(
-        "curl -fsSL {INSTALL} | sh -s -- join {} --hub {address}\n\
-         Send {name} that line, to paste into a terminal: it installs Pelta and joins. It lets one person in, once, within 24 hours.{access}\n\
+        "{name} is invited.{access}\n\
          Whoever can read that repository sees how many are in the team and when they are active, never names or words.\n\
-         next: pelta status",
+         next: send {name} this whole line in a private message. They paste it into a terminal, and it installs Pelta and joins. It lets one person in, once, within 24 hours:\n\n\
+         curl -fsSL {INSTALL} | sh -s -- join {} --hub {address}",
         invite.code()
     ))
 }
@@ -266,7 +266,7 @@ fn share(github: &GitHub, address: &Address, account: &str) -> Result<String, Ou
     };
     match github.shares(&repository, account) {
         Ok(true) => Ok(format!(
-            "GitHub has asked {account} into {repository}, the private repository that keeps this team's records. The line says yes to that when they have `gh`; without it, it tells them where to."
+            "GitHub has asked {account} into {repository}, the private repository that keeps this team's records. GitHub's mail about it needs no answer: the line below says yes when they have `gh`, and without it tells them where to."
         )),
         Ok(false) => Ok(format!(
             "{account} can already read and write {repository}, the private repository that keeps this team's records."
@@ -463,10 +463,13 @@ fn to_be_let_in(hub: &str) -> String {
     let Some(repository) = Address::read(hub).as_ref().and_then(Repository::of) else {
         return "accept the invitation to that repository".to_string();
     };
-    match GitHub::here().map(|github| github.me()) {
-        None => format!("accept the invitation at https://github.com/{repository}/invitations (if you have, install `gh` from https://cli.github.com and run `gh auth login`)"),
-        Some(Ok(me)) => format!("run `gh auth setup-git` (if {me} is not the account that was invited, `gh auth login` with that one first)"),
-        Some(Err(_)) => "run `gh auth login`".to_string(),
+    let Some(github) = GitHub::here() else {
+        return format!("accept the invitation at https://github.com/{repository}/invitations, signed in there as the account that was invited (if you have, install `gh` from https://cli.github.com and run `gh auth login`)");
+    };
+    match github.me() {
+        Err(_) => "run `gh auth login`".to_string(),
+        Ok(_) if github.shows(&repository) => "run `gh auth setup-git`".to_string(),
+        Ok(me) => format!("`gh` is signed in to GitHub as {me}, which is not in {repository}: run `gh auth login` with the account that was invited"),
     }
 }
 

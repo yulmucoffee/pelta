@@ -363,7 +363,7 @@ fn path_without_real_agents() -> std::ffi::OsString {
 }
 
 fn code(invite: &str) -> String {
-    let line = invite.lines().next().unwrap_or_default();
+    let line = invite.lines().last().unwrap_or_default();
     let installs = "curl -fsSL https://raw.githubusercontent.com/yulmucoffee/pelta/main/install.sh | sh -s -- join ";
     let rest = line.strip_prefix(installs).expect(invite);
     rest.split(' ').next().unwrap().to_string()
@@ -381,10 +381,10 @@ fn the_first_invite_makes_the_team_and_its_line_lets_one_person_in() {
     assert_eq!(
         made.out,
         format!(
-            "curl -fsSL https://raw.githubusercontent.com/yulmucoffee/pelta/main/install.sh | sh -s -- join {code} --hub {hub}\n\
-             Send mina that line, to paste into a terminal: it installs Pelta and joins. It lets one person in, once, within 24 hours. They need to read and write {hub} too.\n\
+            "mina is invited. They need to read and write {hub} too.\n\
              Whoever can read that repository sees how many are in the team and when they are active, never names or words.\n\
-             next: pelta status"
+             next: send mina this whole line in a private message. They paste it into a terminal, and it installs Pelta and joins. It lets one person in, once, within 24 hours:\n\n\
+             curl -fsSL https://raw.githubusercontent.com/yulmucoffee/pelta/main/install.sh | sh -s -- join {code} --hub {hub}"
         )
     );
     assert_eq!(
@@ -1771,11 +1771,11 @@ fn one_line_makes_the_teams_repository_on_github_and_lets_the_teammate_into_it()
     assert_eq!(
         made.out,
         format!(
-            "curl -fsSL https://raw.githubusercontent.com/yulmucoffee/pelta/main/install.sh | sh -s -- join {line} --hub {hub}\n\
-             Send mina that line, to paste into a terminal: it installs Pelta and joins. It lets one person in, once, within 24 hours.\n\
-             GitHub has asked Mina-Dev into Yuna-K/pelta-team, the private repository that keeps this team's records. The line says yes to that when they have `gh`; without it, it tells them where to.\n\
+            "mina is invited.\n\
+             GitHub has asked Mina-Dev into Yuna-K/pelta-team, the private repository that keeps this team's records. GitHub's mail about it needs no answer: the line below says yes when they have `gh`, and without it tells them where to.\n\
              Whoever can read that repository sees how many are in the team and when they are active, never names or words.\n\
-             next: pelta status"
+             next: send mina this whole line in a private message. They paste it into a terminal, and it installs Pelta and joins. It lets one person in, once, within 24 hours:\n\n\
+             curl -fsSL https://raw.githubusercontent.com/yulmucoffee/pelta/main/install.sh | sh -s -- join {line} --hub {hub}"
         )
     );
     assert_eq!(
@@ -1825,7 +1825,7 @@ fn one_line_makes_the_teams_repository_on_github_and_lets_the_teammate_into_it()
         &["invite", "mina2", "--github", "mina-dev"],
     );
     assert_eq!(
-        again.out.lines().nth(2),
+        again.out.lines().nth(1),
         Some("mina-dev can already read and write Yuna-K/pelta-team, the private repository that keeps this team's records.")
     );
     let third = github.pelta(
@@ -1927,12 +1927,12 @@ fn a_repository_that_was_there_is_used_and_said_to_be() {
     );
     assert_eq!(made.err, "");
     assert_eq!(
-        made.out.lines().skip(2).collect::<Vec<_>>(),
+        made.out.lines().skip(1).take(4).collect::<Vec<_>>(),
         [
-            "GitHub has asked mina-dev into Yuna-K/pelta-team, the private repository that keeps this team's records. The line says yes to that when they have `gh`; without it, it tells them where to.",
+            "GitHub has asked mina-dev into Yuna-K/pelta-team, the private repository that keeps this team's records. GitHub's mail about it needs no answer: the line below says yes when they have `gh`, and without it tells them where to.",
             "Yuna-K/pelta-team was yours already and is used as it is: whoever could read or write it before still can.",
             "Whoever can read that repository sees how many are in the team and when they are active, never names or words.",
-            "next: pelta status",
+            "next: send mina this whole line in a private message. They paste it into a terminal, and it installs Pelta and joins. It lets one person in, once, within 24 hours:",
         ]
     );
     assert!(!github.asked().join("\n").contains("POST "));
@@ -1990,14 +1990,22 @@ fn a_join_kept_out_of_the_repository_names_what_lets_it_in_and_works_when_run_ag
     };
     assert_eq!(
         kept_out("", &[("PELTA_TEST_GH", "/nowhere")]),
-        "next: accept the invitation at https://github.com/Yuna-K/pelta-team/invitations (if you have, install `gh` from https://cli.github.com and run `gh auth login`)"
+        "next: accept the invitation at https://github.com/Yuna-K/pelta-team/invitations, signed in there as the account that was invited (if you have, install `gh` from https://cli.github.com and run `gh auth login`)"
     );
     assert_eq!(kept_out("", &[]), "next: run `gh auth login`");
     assert_eq!(
         kept_out("mina-dev", &[]),
-        "next: run `gh auth setup-git` (if mina-dev is not the account that was invited, `gh auth login` with that one first)"
+        "next: `gh` is signed in to GitHub as mina-dev, which is not in Yuna-K/pelta-team: run `gh auth login` with the account that was invited"
     );
 
+    std::fs::create_dir(&kept).unwrap();
+    assert_eq!(
+        kept_out("mina-dev", &[]),
+        "next: run `gh auth setup-git`",
+        "GitHub shows the repository to this account, and git does not reach it"
+    );
+
+    std::fs::remove_dir(&kept).unwrap();
     std::fs::rename(&away, &kept).unwrap();
     let joined = github.pelta(&world, "mina", "mina-dev", &join);
     assert!(joined.out.starts_with("asked to join."), "{}", joined.err);
