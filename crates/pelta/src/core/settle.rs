@@ -4,6 +4,7 @@
 use super::checkout::Checkout;
 use super::git::{self, Pending};
 use super::ledger::{Ledger, TURN};
+use super::wire::Progress;
 use super::work::{State, Work};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -16,6 +17,8 @@ const DAY: i64 = 24 * 60 * 60;
 const AT_HAND: i64 = 3 * DAY;
 const PAST: i64 = 90 * DAY;
 const UNUSED_NOTE: i64 = 90 * DAY;
+/// Longer than a request is shown to whoever was asked.
+const REPLY: i64 = 31 * DAY;
 const SESSION: i64 = 14 * DAY;
 const MOST_FILES: usize = 200;
 
@@ -90,10 +93,23 @@ pub fn settle(ledger: &mut Ledger, now: i64) -> Vec<Work> {
         }
     }
 
+    for reply in ledger.replies.values_mut() {
+        let mut done = ledger.work.iter().filter(|work| work.state == State::Done);
+        // The session may have been at the work before it took this on as well.
+        let is_what_was_asked = |work: &Work| work.touched.values().any(|since| *since >= reply.at);
+        if let Some(work) = done.find(|work| work.id == reply.work) {
+            if reply.stage == Progress::Taken && is_what_was_asked(work) {
+                reply.stage = Progress::Answered;
+                reply.at = work.ended;
+            }
+        }
+    }
+
     let (away, here) = std::mem::take(&mut ledger.work)
         .into_iter()
         .partition(|work| work.state.is_over() && now - work.ended >= AT_HAND);
     ledger.work = here;
+    ledger.replies.retain(|_, reply| now - reply.at < REPLY);
     ledger.notes.retain(|note| now - note.used < UNUSED_NOTE);
     ledger
         .sessions

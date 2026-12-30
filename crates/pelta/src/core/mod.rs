@@ -10,6 +10,7 @@ pub mod apart;
 pub mod check;
 pub mod checkout;
 pub mod commands;
+pub mod courier;
 pub mod desk;
 pub mod git;
 pub mod guide;
@@ -17,12 +18,18 @@ pub mod hook;
 pub mod init;
 pub mod journal;
 pub mod ledger;
+pub mod notes;
 pub mod say;
 pub mod scrub;
 pub mod settle;
+pub mod share;
 pub mod shell;
+pub mod team;
 pub mod tend;
 pub mod text;
+pub mod together;
+pub mod wait;
+pub mod wire;
 pub mod work;
 
 /// What a command prints, and the code it ends with.
