@@ -74,6 +74,9 @@ pub enum What {
     Answered {
         id: String,
         answer: String,
+        /// The teammate it came from, where one was asked.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        by: String,
     },
     /// Not to be done after all.
     Crossed(String),

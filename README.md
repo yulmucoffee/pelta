@@ -7,7 +7,7 @@ memory: what each is working on, where it left off, and what it learned.
 > [0.2.2](https://github.com/yulmucoffee/pelta/tree/v0.2.2), which works in another way.
 
 You keep using Claude Code, Codex and Grok as you do now. There is no account, no server, nothing running
-in the background, and no model that Pelta calls. It is one program of 1.4 MB.
+in the background, and no model that Pelta calls. It is one program of 1.5 MB.
 
 ## What changes for you
 

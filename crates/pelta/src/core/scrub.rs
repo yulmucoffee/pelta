@@ -2,6 +2,8 @@
 //! and the project's own `.env` files, not every secret a sentence can hold.
 
 use super::journal::What;
+use super::text::one_line;
+use super::work::{GOAL, LAST_WORDS, LINE, TOPIC};
 use std::path::Path;
 
 const HIDDEN: &str = "[hidden]";
@@ -47,6 +49,8 @@ const NAMES_A_SECRET: &[&str] = &[
 const MAY_NAME_A_SECRET: &[&str] = &["key", "auth", "pass"];
 /// These only sound like one of the names above.
 const NO_SECRET: &[&str] = &["암호화", "토큰화", "tokeniz"];
+/// After one of these, `-p` is a password. Elsewhere it is a port, a package or a folder.
+const SIGNS_IN: &[&str] = &["login", "sshpass", "-u", "--user", "--username"];
 const LONGEST_ENV: u64 = 64 * 1024;
 /// A shorter value is likely to be an everyday word.
 const SHORTEST_VALUE: usize = 8;
@@ -87,10 +91,15 @@ impl Secrets {
             .iter()
             .fold(text.to_string(), |text, value| text.replace(value, HIDDEN));
         let mut before = Before::Nothing;
+        let mut is_signing_in = false;
         text.split_whitespace()
             .map(|word| {
-                let (shown, now) = one(word, &before);
+                let (shown, now) = match before {
+                    Before::Value => one(word, &before),
+                    _ => flag(word, is_signing_in).unwrap_or_else(|| one(word, &before)),
+                };
                 before = now;
+                is_signing_in |= SIGNS_IN.contains(&word);
                 shown
             })
             .collect::<Vec<_>>()
@@ -169,6 +178,21 @@ enum Before {
     Value,
     /// The value comes now, or the sentence just goes on.
     MaybeValue,
+}
+
+/// A flag of a command whose value is a secret. `None` for any other word.
+fn flag(word: &str, is_signing_in: bool) -> Option<(&str, Before)> {
+    if is_signing_in && !word.starts_with("--") {
+        match word.strip_prefix("-p") {
+            Some("") => return Some((word, Before::Value)),
+            Some(_) => return Some((HIDDEN, Before::Nothing)),
+            None => {}
+        }
+    }
+    let takes_a_secret = word.starts_with('-')
+        && !word.contains(['=', ':'])
+        && (names_one(word) || may_name_one(word));
+    takes_a_secret.then_some((word, Before::Value))
 }
 
 fn one<'a>(word: &'a str, before: &Before) -> (&'a str, Before) {
@@ -269,10 +293,12 @@ fn without_folders<'a>(word: &'a str, bare: &'a str) -> &'a str {
         .unwrap_or(word)
 }
 
-/// What is about to be written down, without the secrets of the project it is about.
+/// What is about to be written down, without the secrets of the project it is about, and only then
+/// cut to its length: a part of a secret is not known for one.
 pub fn clean(what: What, folder: &Path) -> What {
     let secrets = Secrets::of(folder);
     let hide = |text: String| secrets.hide(&text);
+    let brief = |text: String, most: usize| one_line(&secrets.hide(&text), most);
     match what {
         What::Ran {
             command,
@@ -283,20 +309,20 @@ pub fn clean(what: What, folder: &Path) -> What {
             passed,
             error: hide(error),
         },
-        What::Ended(words) => What::Ended(hide(words)),
+        What::Ended(words) => What::Ended(brief(words, LAST_WORDS)),
         What::Goal {
             goal,
             topic,
             blocked,
         } => What::Goal {
-            goal: hide(goal),
-            topic: hide(topic),
-            blocked: blocked.map(hide),
+            goal: brief(goal, GOAL),
+            topic: brief(topic, TOPIC),
+            blocked: blocked.map(|why| brief(why, GOAL)),
         },
         What::Learned { id, kind, line } => What::Learned {
             id,
             kind,
-            line: hide(line),
+            line: brief(line, LINE),
         },
         What::Kept {
             id,
@@ -307,15 +333,16 @@ pub fn clean(what: What, folder: &Path) -> What {
             hands_over,
         } => What::Kept {
             id,
-            goal: hide(goal),
+            goal: brief(goal, if to.is_empty() { GOAL } else { LINE }),
             after,
             to,
             person,
             hands_over,
         },
-        What::Answered { id, answer } => What::Answered {
+        What::Answered { id, answer, by } => What::Answered {
             id,
-            answer: hide(answer),
+            by,
+            answer: brief(answer, LINE),
         },
         What::Told
         | What::Prompted
@@ -337,6 +364,19 @@ mod tests {
                 "Use sk-ant-api03-abcdef for billing",
                 "Use [hidden] for billing",
             ),
+            (
+                "seed --password hunter2 now",
+                "seed --password [hidden] now",
+            ),
+            (
+                "docker login -u kim -p hunter2 reg",
+                "docker login -u kim -p [hidden] reg",
+            ),
+            (
+                "mysql -u root -phunter2 shop",
+                "mysql -u root [hidden] shop",
+            ),
+            ("cargo test -p pelta", "cargo test -p pelta"),
             ("set PASSWORD=hunter2 first", "set [hidden] first"),
             ("비밀번호: 1234 로 로그인", "비밀번호: [hidden] 로 로그인"),
             ("비밀번호는 qwer1234 입니다", "비밀번호는 [hidden] 입니다"),

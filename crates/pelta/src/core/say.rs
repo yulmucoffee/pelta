@@ -15,9 +15,6 @@ const TOPICS: usize = 6;
 /// How many things from teammates the person sees at once, and how much of each.
 const MOST_NEWS: usize = 3;
 const BRIEF: usize = 160;
-/// How long ago a question whether to share may have been, for the command that follows it.
-const JUST_ASKED: i64 = 10 * 60;
-const ASKED_TO_SHARE: &str = "share asked ";
 
 /// How the key of what came from teammates begins.
 pub const NEWS: &str = "news ";
@@ -315,6 +312,16 @@ pub fn a_teammate_is_named() -> Word {
     }
 }
 
+/// Noted of a session so that a request to this teammate needs no question. Nobody is told.
+pub fn named_by_the_person(teammate: String) -> String {
+    format!("named {teammate}")
+}
+
+/// Noted of a session that was shown the request of this number.
+pub fn saw(number: String) -> String {
+    format!("saw {number}")
+}
+
 /// A teammate was at this file first, and `more` others are at it too.
 pub fn held_by_a_teammate(file: &str, name: &str, work: &Shared, more: usize, now: i64) -> Word {
     let what = match work.goal.as_str() {
@@ -359,21 +366,6 @@ pub fn sharing(others: &Others) -> Word {
         agent: String::new(),
         person,
     }
-}
-
-/// What a hook leaves for the command that runs once the person said yes.
-pub fn asked_to_share(now: i64) -> String {
-    format!("{ASKED_TO_SHARE}{now}")
-}
-
-pub fn was_asked_to_share(ledger: &Ledger, now: i64) -> bool {
-    let mut told = ledger.sessions.values().flat_map(|session| &session.told);
-    told.any(|told| {
-        let at = told
-            .strip_prefix(ASKED_TO_SHARE)
-            .and_then(|at| at.parse().ok());
-        at.is_some_and(|at: i64| (0..=JUST_ASKED).contains(&(now - at)))
-    })
 }
 
 pub fn named(work: &Work) -> String {

@@ -223,7 +223,11 @@ pub enum Readers {
 /// for it without the person's sign-in. `nowhere` is a folder with no settings of theirs in it.
 pub fn readers(address: &str, nowhere: &Path) -> Readers {
     let Some(place) = place(address) else {
-        return Readers::Some;
+        let is_a_folder = address.starts_with("file://") || !address.contains("://");
+        return match is_a_folder {
+            true => Readers::Some,
+            false => Readers::Unknown,
+        };
     };
     let Some((web, is_sure)) = place.on_the_web() else {
         return Readers::Unknown;
@@ -458,6 +462,14 @@ mod tests {
         assert_eq!(place("/srv/shop.git"), None);
         assert_eq!(place("file:///srv/shop.git"), None);
         assert_eq!(place(r"C:\srv\shop.git"), None);
+    }
+
+    #[test]
+    fn an_address_that_cannot_be_asked_for_is_not_taken_for_a_private_one() {
+        let of = |address| readers(address, &std::env::temp_dir());
+        assert_eq!(of("https://git.laf.com"), Readers::Unknown);
+        assert_eq!(of("/srv/shop.git"), Readers::Some);
+        assert_eq!(of("file:///srv/shop.git"), Readers::Some);
     }
 
     #[test]
