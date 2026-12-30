@@ -7,6 +7,7 @@ use super::told::{self, Job, Mate, Records, Stage, Told};
 use super::topics;
 use crate::core::agent;
 use crate::core::git;
+use crate::core::pulls::Fate;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
@@ -16,6 +17,8 @@ const DAY: i64 = 24 * HOUR;
 /// Tasks go back three months, and a little more for what the first day began with.
 const TASKS: i64 = 93 * DAY;
 const YEAR: i64 = 366 * DAY;
+/// The page has nothing wait for longer than this.
+const WAITS: i64 = 7 * DAY;
 /// A longer pause between two commits is a rest.
 const REST: i64 = 2 * HOUR;
 /// How much of what a commit left behind has to be a branch's own for it to be that branch, landed.
@@ -125,12 +128,27 @@ struct Task {
     at: Vec<i64>,
     /// The commit that brought it to the main branch.
     landed: Option<String>,
+    /// The last commit of its branch, while that is not in the main branch.
+    tip: Option<String>,
+    /// The last commit of a branch whose pull request is over.
+    ended: Option<String>,
     commits: Vec<String>,
     files: Vec<String>,
     topic: Option<String>,
     is_working: Option<bool>,
     why: String,
     job: Option<String>,
+}
+
+impl Task {
+    /// Adds the branch this was made from.
+    fn take_in(&mut self, branch: Task) {
+        self.at.extend(branch.at);
+        self.at.sort_unstable();
+        self.agent = self.agent.take().or(branch.agent);
+        // Its own commits say more of it than the one they became, which its files still need.
+        self.commits.extend(branch.commits);
+    }
 }
 
 type Commits = HashMap<String, Commit>;
@@ -190,9 +208,67 @@ impl History {
         })
     }
 
+    /// The branches that are not in the main branch and that others can see, each with its last
+    /// commit: those of the last days, latest first.
+    pub fn waiting(&self, now: i64) -> Vec<(&str, &str)> {
+        let mut tips: Vec<(i64, &str)> = self
+            .tasks
+            .iter()
+            .filter(|task| task.state == State::Open)
+            .filter_map(|task| Some((*task.at.last()?, task.tip.as_deref()?)))
+            .filter(|(at, _)| now - at < WAITS)
+            .collect();
+        tips.sort_unstable_by(|a, b| b.cmp(a));
+        tips.into_iter()
+            .filter_map(|(_, tip)| Some((self.branches.at(tip)?, tip)))
+            .collect()
+    }
+
+    /// Ends what waits only as far as git can tell: its pull request was closed, or went in another
+    /// way.
+    fn end(&self, tasks: &mut Vec<Task>, fate: impl Fn(&str, &str) -> Fate) {
+        let mut landed = Vec::new();
+        tasks.retain_mut(|task| {
+            let Some(tip) = task.tip.clone().filter(|_| task.state == State::Open) else {
+                return true;
+            };
+            let Some(branch) = self.branches.at(&tip) else {
+                return true;
+            };
+            let (at, number) = match fate(branch, &tip) {
+                Fate::Open => return true,
+                Fate::Closed { at } => (at, None),
+                Fate::Merged { at, number } => (at, Some(number)),
+            };
+            task.state = match number {
+                Some(_) => State::Merged,
+                None => State::Dropped,
+            };
+            task.at.push(at);
+            task.at.sort_unstable();
+            task.ended = Some(tip);
+            if let Some(number) = number {
+                landed.push((number, std::mem::take(task)));
+            }
+            number.is_none()
+        });
+        for (number, task) in landed {
+            let is_it = |id: &String| self.commits[id].number() == Some(number);
+            let mut others = tasks.iter_mut();
+            match others.find(|other| other.landed.as_ref().is_some_and(is_it)) {
+                Some(other) => {
+                    other.ended.clone_from(&task.ended);
+                    other.take_in(task);
+                }
+                None => tasks.push(task),
+            }
+        }
+    }
+
     /// The work as git and the agents together tell of it.
-    pub fn with(&self, told: &Told) -> Work {
+    pub fn with(&self, told: &Told, fate: impl Fn(&str, &str) -> Fate) -> Work {
         let mut tasks = self.tasks.clone();
+        self.end(&mut tasks, fate);
         let mut mates = told.mates.clone();
         for job in mates.iter_mut().flat_map(|mate| &mut mate.records.work) {
             if let Some(tip) = self.branches.shared.get(&job.branch) {
@@ -265,12 +341,18 @@ struct Branches {
     main: Vec<String>,
     others: Vec<String>,
     /// The last commit of each branch where the project was cloned from.
-    shared: HashMap<String, String>,
+    shared: BTreeMap<String, String>,
     /// Commit, name and time.
     tags: Vec<(String, String, i64)>,
 }
 
 impl Branches {
+    /// The branch, where the project was cloned from, that ends with this commit.
+    fn at(&self, tip: &str) -> Option<&str> {
+        let mut named = self.shared.iter().filter(|(_, id)| *id == tip);
+        named.next().map(|(name, _)| name.as_str())
+    }
+
     fn parse(refs: &str) -> Branches {
         let mut heads: Vec<(&str, &str)> = Vec::new();
         let mut tags = Vec::new();
@@ -403,21 +485,16 @@ fn tasks(
         .collect();
     for own in open {
         let author = author(commits, &own, &commits[own[0]]);
-        let Some(branch) = task(commits, &own, State::Open, None, author) else {
+        let Some(mut branch) = task(commits, &own, State::Open, None, author) else {
             continue;
         };
+        branch.tip = Some(own[0].to_string());
         let landed = tasks
             .iter_mut()
             .filter(|task| task.landed.is_some())
             .find(|task| is_landing_of(commits, task, &own, left));
         match landed {
-            Some(task) => {
-                task.at.extend(branch.at);
-                task.at.sort_unstable();
-                task.agent = task.agent.take().or(branch.agent);
-                // Its own commits say more of it than the one they became, which its files still need.
-                task.commits.extend(branch.commits);
-            }
+            Some(task) => task.take_in(branch),
             None => tasks.push(branch),
         }
     }
@@ -555,6 +632,21 @@ fn titles(bodies: &str) -> HashMap<String, String> {
 }
 
 /// The number a hosting site adds to the subject of a squashed pull request, and where it starts.
+impl Commit {
+    /// Of the pull request that this commit brought in.
+    fn number(&self) -> Option<u64> {
+        let subject = &self.subject;
+        let number = match pull_request(subject) {
+            Some(at) => subject[at + 3..].strip_suffix(')')?,
+            None => subject
+                .strip_prefix("Merge pull request #")?
+                .split(' ')
+                .next()?,
+        };
+        number.parse().ok()
+    }
+}
+
 fn pull_request(subject: &str) -> Option<usize> {
     let at = subject.rfind(" (#")?;
     let number = subject[at + 3..].strip_suffix(')')?;
@@ -725,14 +817,22 @@ fn tell(tasks: &mut Vec<Task>, told: &Records, person: Option<&str>, since: i64)
         // Before its first commit, the last one of its branch is still that of other work.
         let is_open = |at: &&usize| tasks[**at].state == State::Open;
         let landed = of_commit.get(&job.landed);
-        let known = landed.or_else(|| of_commit.get(&job.tip).filter(is_open));
+        let has_ended = |at: &&usize| {
+            let is_left = job.uncommitted == 0 && job.state != Stage::Working;
+            is_left && tasks[**at].ended.as_ref() == Some(&job.tip)
+        };
+        let known = landed.or_else(|| {
+            let of_tip = of_commit.get(&job.tip);
+            of_tip.filter(|at| is_open(at) || has_ended(at))
+        });
         match known.copied() {
             Some(at) => {
                 let task = &mut tasks[at];
+                let is_own = task.state == State::Open || task.landed.is_none();
+                if is_own && !job.goal.is_empty() {
+                    task.title.clone_from(&job.goal);
+                }
                 if task.state == State::Open {
-                    if !job.goal.is_empty() {
-                        task.title.clone_from(&job.goal);
-                    }
                     match job.state {
                         Stage::Done => task.state = State::Merged,
                         Stage::Dropped => task.state = State::Dropped,
@@ -940,7 +1040,7 @@ mod tests {
             let is_shared = !told.mates.is_empty();
             History::read(&self.0, &refs, is_shared, NOW)
                 .unwrap()
-                .with(&told)
+                .with(&told, |_, _| Fate::Open)
         }
     }
 

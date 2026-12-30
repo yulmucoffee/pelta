@@ -8,7 +8,7 @@ memory: what each is working on, where it left off, and what it learned.
 > priorities and GitHub issues.
 
 You keep using Claude Code, Codex and Grok as you do now. There is no account, no server, nothing running
-in the background, and no model that Pelta calls. It is one program of 1.7 MB.
+in the background, and no model that Pelta calls. It is one program of 1.8 MB.
 
 ## What changes for you
 
@@ -101,6 +101,9 @@ only when you agree. Codex runs a hook only after you allowed it: type
 
 Everything is in `~/.pelta`, readable by your account only. None of it leaves this computer unless you share a
 project, or have a task put on GitHub, which goes there through the `gh` you are signed in with.
+
+While the page is open, that `gh` is also asked whether the pull requests of branches GitHub already has are
+over, so that one closed without being merged does not seem to wait. `pelta issues off` stops that too.
 
 | | |
 | --- | --- |
