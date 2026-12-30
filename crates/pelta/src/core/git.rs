@@ -345,7 +345,6 @@ pub fn is_tracked(cwd: &Path, file: &str) -> bool {
 /// A commit in the main branch.
 pub struct Landed {
     pub at: i64,
-    pub name: String,
     pub email: String,
     pub subject: String,
 }
@@ -354,7 +353,7 @@ pub struct Landed {
 pub fn landed_since(cwd: &Path, since: i64) -> Vec<Landed> {
     let main = main_branch(cwd, "").unwrap_or_else(|| "HEAD".to_string());
     let since = format!("--since={since}");
-    let format = "--format=%ct%x09%an%x09%ae%x09%s";
+    let format = "--format=%ct%x09%ae%x09%s";
     let args = [
         "log",
         "--first-parent",
@@ -366,12 +365,11 @@ pub fn landed_since(cwd: &Path, since: i64) -> Vec<Landed> {
     ];
     let found = text(cwd, &args).unwrap_or_default();
     let landed = found.lines().filter_map(|line| {
-        let mut parts = line.splitn(4, '\t');
+        let mut parts = line.splitn(3, '\t');
         let at = parts.next()?.parse().ok()?;
         let mut next = || parts.next().map(str::to_string);
         Some(Landed {
             at,
-            name: next()?,
             email: next()?,
             subject: next()?,
         })

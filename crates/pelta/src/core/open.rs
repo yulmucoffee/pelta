@@ -209,10 +209,12 @@ fn exchange(desk: &Desk, every: i64, is_all_wanted: bool) -> Option<()> {
             }
         });
     }
+    let written = desk::write(&desk.at.join("open.json"), &open).ok();
+    // The person may have turned it off while GitHub was asked.
     if !is_wanted(desk) {
-        return None;
+        forget(desk);
     }
-    desk::write(&desk.at.join("open.json"), &open).ok()
+    written
 }
 
 impl Open {
@@ -235,8 +237,10 @@ impl Open {
         self.pulls = found
             .iter()
             .filter_map(|pull| read(pull, &self.me, &hub.place))
+            .filter(|pull| pull.is_of_the_project || pull.is_put_to_me)
             .map(|mut pull| {
-                if let Some(known) = before.iter().find(|known| known.number == pull.number) {
+                let known = before.iter().find(|known| known.number == pull.number);
+                if let Some(known) = known.filter(|_| pull.is_of_the_project) {
                     pull.files = known.files.clone();
                     pull.looked_into = known.looked_into.clone();
                     if known.tip == pull.tip {
@@ -247,7 +251,8 @@ impl Open {
             })
             .collect();
         for gone in before {
-            if self.pulls.iter().all(|pull| pull.number != gone.number) {
+            let is_it = |pull: &Pull| pull.number == gone.number && pull.is_of_the_project;
+            if !self.pulls.iter().any(is_it) {
                 let _ = std::fs::remove_file(patches(desk, gone.number));
             }
         }

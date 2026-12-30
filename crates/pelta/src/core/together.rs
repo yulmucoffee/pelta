@@ -220,7 +220,10 @@ pub fn at_file(desk: &Desk, file: &str, branch: &str) -> Vec<String> {
         pull.files.iter().any(|name| name == file) && is_elsewhere
     };
     let pulls: Vec<&Pull> = open.pulls.iter().filter(at_it).collect();
-    let mut lines = Vec::new();
+    if pulls.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = vec![THEIRS.to_string()];
     for one in pulls.iter().take(PATCHES) {
         lines.push(pull(one, ""));
         let whole = format!("`gh pr diff {}` has all of it", one.number);
@@ -236,9 +239,6 @@ pub fn at_file(desk: &Desk, file: &str, branch: &str) -> Vec<String> {
     }
     if pulls.len() > PATCHES {
         lines.push(format!("and {} more", pulls.len() - PATCHES));
-    }
-    if !lines.is_empty() {
-        lines.push(THEIRS.to_string());
     }
     lines
 }

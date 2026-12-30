@@ -1095,10 +1095,10 @@ fn before_pelta(desk: &Desk, ledger: &Ledger, over: &[Work], since: i64) -> Vec<
         return Vec::new();
     };
     let open = Open::of(desk);
-    let (name, email) = git::signature(&checkout.folder);
+    let (_, email) = git::signature(&checkout.folder);
     let landed = git::landed_since(&checkout.folder, since).into_iter();
     let mine = landed.filter(|one| {
-        let is_mine = one.name == name || one.email.eq_ignore_ascii_case(&email);
+        let is_mine = one.email.eq_ignore_ascii_case(&email);
         one.at < first && (is_mine || open.is_me(&one.email))
     });
     mine.map(|one| format!("  {}", one_line(&one.subject, GOAL)))
