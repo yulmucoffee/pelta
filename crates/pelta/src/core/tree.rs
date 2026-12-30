@@ -53,9 +53,9 @@ impl<'a> New<'a> {
     }
 }
 
-/// A record is a file's whole path, or it is not kept.
+/// A record is a file's path from the root down, or it is not kept.
 fn whole_path(record: Option<&str>) -> Option<&str> {
-    record.filter(|record| record.len() <= PATH_BYTES && Path::new(record).is_absolute())
+    record.filter(|record| record.len() <= PATH_BYTES && Path::new(record).has_root())
 }
 
 fn short(kind: &str) -> String {
