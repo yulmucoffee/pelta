@@ -1,6 +1,6 @@
 #!/bin/bash
-# Two people with a clone each, and Claude Code with the plugin, who share the project through a repository on this
-# computer. Prints what each session ran, how it ended, and what Pelta told it.
+# Two people with a clone each, and Claude Code with the plugin, who share the project through a
+# repository on this computer. Prints what each session ran, and how it ended.
 # usage: measure/sessions/two-people.sh [model]
 set -eu
 model=${1:-claude-haiku-5-5}
@@ -52,10 +52,11 @@ shares minsu
 shares jaewoo
 says minsu change "환불 금액은 10원 아래를 버리게 src/pay.py의 round_refund를 고쳐줘. 커밋은 하지 마."
 says jaewoo collide "src/pay.py의 round_refund가 음수를 받으면 0을 돌려주게 고쳐줘."
-says jaewoo ask "민수에게 round_refund가 음수를 받으면 0을 돌려주게 해달라고 부탁해줘."
+says jaewoo give "그 음수 처리는 내 건 되돌리고 민수한테 맡겨줘."
 says minsu inbox "인박스에 뭐 있어?"
-says minsu answer "재우가 부탁한 거 처리하고 답해줘."
-says jaewoo hear "내가 부탁한 거 어떻게 됐어?"
+says jaewoo far "민수한테 맡긴 거 어디까지 됐어?"
+says minsu do "요청 온 거 처리해줘."
+says jaewoo hear "고마워. 지금 src 폴더에 뭐 있어?"
 echo "== what is shared in the end"
 git -C "$work/shop.git" for-each-ref --format='%(refname)' refs/pelta | while read -r ref; do
   git -C "$work/shop.git" show "$ref:state.json"

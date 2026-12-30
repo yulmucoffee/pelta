@@ -55,8 +55,8 @@ pub struct Event<'a> {
 #[derive(Debug, PartialEq)]
 pub enum Moment<'a> {
     Started,
-    /// The person sent something.
-    Prompted,
+    /// The person sent this.
+    Prompted(&'a str),
     /// The agent is about to run this shell command. `can_ask` where its person answers questions
     /// about commands, and did not turn those off.
     Command {

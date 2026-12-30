@@ -4,6 +4,7 @@
 use super::checkout::Checkout;
 use super::git::{self, Pending};
 use super::ledger::{Ledger, TURN};
+use super::wire::Progress;
 use super::work::{State, Work};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -89,6 +90,18 @@ pub fn settle(ledger: &mut Ledger, now: i64) -> Vec<Work> {
             && (over.contains(&work.after) || !known.contains(&work.after))
         {
             work.state = State::Later;
+        }
+    }
+
+    for reply in ledger.replies.values_mut() {
+        let mut done = ledger.work.iter().filter(|work| work.state == State::Done);
+        // The session may have been at the work before it took this on as well.
+        let is_what_was_asked = |work: &Work| work.touched.values().any(|since| *since >= reply.at);
+        if let Some(work) = done.find(|work| work.id == reply.work) {
+            if reply.stage == Progress::Taken && is_what_was_asked(work) {
+                reply.stage = Progress::Answered;
+                reply.at = work.ended;
+            }
         }
     }
 

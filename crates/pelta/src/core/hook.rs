@@ -66,7 +66,7 @@ pub struct Hook<'a> {
 
 impl Hook<'_> {
     fn answer(&self, moment: Moment, event: &str) -> Option<serde_json::Value> {
-        let is_at_work = moment != Moment::Prompted;
+        let is_at_work = !matches!(moment, Moment::Prompted(_));
         let words = match moment {
             Moment::Started | Moment::Stepped => return None,
             Moment::Command { line, can_ask } => match self.command(line, can_ask, event) {
@@ -85,14 +85,14 @@ impl Hook<'_> {
                 words.extend(self.ran(line, failed, &output, took).unwrap_or_default());
                 words
             }
-            Moment::Prompted => self.news(true),
+            Moment::Prompted(words) => self.news(Some(words)),
             Moment::Ended(words) => {
                 self.ended(words);
                 return None;
             }
         };
         let words = match is_at_work && !self.agent.hears_at_a_prompt() {
-            true => [self.news(false), words].concat(),
+            true => [self.news(None), words].concat(),
             false => words,
         };
         let join = |part: fn(&Word) -> &str| {
@@ -323,8 +323,9 @@ impl Hook<'_> {
         Some(words)
     }
 
-    /// What came in for this session since it was last told.
-    fn news(&self, is_prompted: bool) -> Vec<Word> {
+    /// What came in for this session since it was last told, and what bears on what its person sent.
+    fn news(&self, prompt: Option<&str>) -> Vec<Word> {
+        let is_prompted = prompt.is_some();
         let can_hear = !is_prompted || self.agent.hears_at_a_prompt();
         let me = self.agent.name();
         let mut all = Vec::new();
@@ -367,6 +368,10 @@ impl Hook<'_> {
                 if let Some(work) = ledger.work_of(self.session) {
                     let files: Vec<String> = work.files.keys().cloned().collect();
                     words.extend(self.held_by_teammates(desk, &ledger, &files));
+                }
+                let names_one = |others: Others| others.is_one_named_in(prompt.unwrap_or_default());
+                if is_here && Others::of(desk).is_some_and(names_one) {
+                    words.extend(self.new_to_it(&ledger, vec![say::a_teammate_is_named()]));
                 }
             }
             if (is_known && is_prompted) || !words.is_empty() {

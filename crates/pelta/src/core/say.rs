@@ -233,15 +233,21 @@ pub fn news(
     project: &str,
     requests: &[(String, &str)],
     answers: &[(String, &str)],
+    started: &[(String, &str)],
 ) -> Word {
     let count = |of: usize, what: &str| match of {
         0 => None,
         1 => Some(format!("1 new {what}")),
         some => Some(format!("{some} new {what}s")),
     };
-    let both: Vec<String> = [
+    let taken_on = match started.len() {
+        0 => None,
+        some => Some(format!("{some} of their requests taken on")),
+    };
+    let all: Vec<String> = [
         count(requests.len(), "request"),
         count(answers.len(), "answer"),
+        taken_on,
     ]
     .into_iter()
     .flatten()
@@ -251,6 +257,7 @@ pub fn news(
     };
     let mut lines: Vec<String> = requests.iter().map(|one| line("←", one)).collect();
     lines.extend(answers.iter().map(|one| line("↩", one)));
+    lines.extend(started.iter().map(|one| line("▸", one)));
     let more = lines.len().saturating_sub(MOST_NEWS);
     if more > 0 {
         lines.truncate(MOST_NEWS);
@@ -260,9 +267,18 @@ pub fn news(
         key,
         agent: format!(
             "Pelta: {} for your person from teammates. Say so in one line at the start of your reply. `pelta inbox` shows what: run it when they want to know.",
-            both.join(" and ")
+            all.join(" and ")
         ),
         person: lines.join("\n"),
+    }
+}
+
+/// The person's own words named a teammate. The agent is to know that there is a way to them.
+pub fn a_teammate_is_named() -> Word {
+    Word {
+        key: "a teammate is named".to_string(),
+        agent: "Pelta: your person names a teammate who shares this project. `pelta status` shows what teammates work on and how far they are with what your person gave them. `pelta inbox` shows what they ask of your person, and how to do that. `pelta ask \"<name>\" \"<what>\"` gives them something to do.".to_string(),
+        person: String::new(),
     }
 }
 

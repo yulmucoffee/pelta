@@ -5,7 +5,7 @@ use super::desk::{self, now, Desk};
 use super::ledger::{Ledger, Reply};
 use super::say::{self, Word};
 use super::text::{one_line, short_name};
-use super::wire::{Answer, Ask, Shared, Stage, State, NAME};
+use super::wire::{Answer, Ask, Progress, Shared, Stage, State, NAME};
 use super::work::Work;
 use super::{cannot, Outcome};
 use serde::{Deserialize, Serialize};
@@ -21,6 +21,7 @@ const NEW: i64 = 14 * DAY;
 const MOST_FILES: usize = 3_000;
 const MOST_ASKED: usize = 200;
 const NUMBER: usize = 8;
+const SHORTEST_NAME: usize = 2;
 const NEWS: &str = "news ";
 
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
@@ -72,6 +73,8 @@ pub struct Asked<'a> {
     pub by: &'a str,
     pub name: String,
     pub ask: &'a Ask,
+    /// When this person's agent took it on.
+    pub taken: Option<i64>,
 }
 
 impl Asked<'_> {
@@ -135,6 +138,7 @@ impl Others {
                 by,
                 name: person.called(),
                 ask,
+                taken: None,
             })
         })
     }
@@ -144,33 +148,54 @@ impl Others {
         let mut asked: Vec<Asked> = self
             .all_asked()
             .filter(|asked| now() - asked.ask.at < UNANSWERED)
-            .filter(|asked| !replies.contains_key(&asked.number()))
+            .filter_map(|asked| match replies.get(&asked.number()) {
+                Some(reply) if reply.stage == Progress::Answered => None,
+                reply => Some(Asked {
+                    taken: reply.map(|reply| reply.at),
+                    ..asked
+                }),
+            })
             .collect();
         asked.sort_by_key(|asked| asked.ask.at);
         asked
     }
 
-    pub fn answers(&self, replies: &BTreeMap<String, Reply>) -> Vec<Answer> {
+    /// What whoever asked is told of it.
+    pub fn answers(&self, ledger: &Ledger) -> Vec<Answer> {
+        let heard = self.heard_in(ledger);
+        let seen = |number: &str| {
+            let came = self.arrived.get(&key_of_request(number))?;
+            (*came <= heard).then(|| Reply {
+                stage: Progress::Seen,
+                ..Reply::default()
+            })
+        };
         self.all_asked()
             .filter_map(|asked| {
-                let reply = replies.get(&asked.number())?;
+                let number = asked.number();
+                let reply = ledger.replies.get(&number).cloned();
+                let reply = reply.or_else(|| seen(&number))?;
                 Some(Answer {
                     to: asked.by.to_string(),
                     id: asked.ask.id.clone(),
                     asked: asked.ask.at,
-                    what: reply.answer.clone(),
+                    stage: reply.stage,
+                    what: reply.answer,
                     at: reply.at,
                 })
             })
             .collect()
     }
 
-    /// The answer to something this person asked. Only those it was put to can give one.
+    /// What was last said of something this person asked. Only those it was put to can give one.
     pub fn answer_to(&self, work: &Work) -> Option<&Answer> {
-        work.person.iter().find_map(|id| {
-            let mut answers = self.people.get(id)?.state.answers.iter();
-            answers.rfind(|answer| answer.id == work.id && answer.asked == work.began)
-        })
+        let of_each_computer = work.person.iter().filter_map(|id| {
+            let answers = self.people.get(id)?.state.answers.iter();
+            answers
+                .filter(|answer| answer.id == work.id && answer.asked == work.began)
+                .max_by_key(|answer| answer.stage)
+        });
+        of_each_computer.max_by_key(|answer| answer.stage)
     }
 
     /// Numbers what came since the last time, and lets go of what is not there any more.
@@ -178,9 +203,10 @@ impl Others {
         let asked = self.asked(&ledger.replies);
         let mut there: Vec<String> = asked
             .iter()
-            .map(|asked| format!("ask {}", asked.number()))
+            .map(|asked| key_of_request(&asked.number()))
             .collect();
         there.extend(answered(ledger).map(key_of_answer));
+        there.extend(self.taken_on(ledger).map(key_of_start));
         self.heard = self.heard_in(ledger);
         self.arrived.retain(|key, _| there.contains(key));
         let mut last = self.arrived.values().copied().max().unwrap_or_default();
@@ -208,22 +234,48 @@ impl Others {
         let asked = self.asked(&ledger.replies);
         let requests: Vec<(String, &str)> = asked
             .iter()
-            .filter(|asked| is_new(&format!("ask {}", asked.number())))
+            .filter(|asked| asked.taken.is_none() && is_new(&key_of_request(&asked.number())))
             .map(|asked| (asked.name.clone(), asked.ask.what.as_str()))
             .collect();
         let answers: Vec<(String, &str)> = answered(ledger)
             .filter(|work| is_new(&key_of_answer(work)))
             .map(|work| (work.to.clone(), work.answer.as_str()))
             .collect();
+        let started: Vec<(String, &str)> = self
+            .taken_on(ledger)
+            .filter(|work| is_new(&key_of_start(work)))
+            .map(|work| (work.to.clone(), work.goal.as_str()))
+            .collect();
         let last = self.arrived.values().copied().max()?;
-        (requests.len() + answers.len() > 0).then(|| {
+        (requests.len() + answers.len() + started.len() > 0).then(|| {
             say::news(
                 format!("{NEWS}{last}"),
                 &one_line(&self.project, NAME),
                 &requests,
                 &answers,
+                &started,
             )
         })
+    }
+
+    /// What this person asked and a teammate is doing now.
+    fn taken_on<'a>(&'a self, ledger: &'a Ledger) -> impl Iterator<Item = &'a Work> {
+        let open = ledger
+            .work
+            .iter()
+            .filter(|work| work.is_open_with_a_person());
+        open.filter(|work| {
+            let answer = self.answer_to(work);
+            answer.is_some_and(|answer| answer.stage == Progress::Taken)
+        })
+    }
+
+    /// Whether what the person typed names a teammate, by all of the name or by a part people call
+    /// them by.
+    pub fn is_one_named_in(&self, text: &str) -> bool {
+        let text = text.to_lowercase();
+        let mut names = self.people.values().map(|person| &person.state.name);
+        names.any(|name| called_by(name).iter().any(|name| has_the_name(&text, name)))
     }
 
     /// Something said to the person once for the project, not once in each of their sessions.
@@ -329,6 +381,38 @@ fn answered(ledger: &Ledger) -> impl Iterator<Item = &Work> {
         .filter(|work| work.is_answered_by_a_person())
 }
 
+fn key_of_request(number: &str) -> String {
+    format!("ask {number}")
+}
+
+fn key_of_start(work: &Work) -> String {
+    format!("start {} {}", work.id, work.began)
+}
+
+/// `Kim Jaewoo` is Jaewoo too, and so is 김재우 to whoever leaves out the family name.
+fn called_by(name: &str) -> Vec<String> {
+    let name = name.to_lowercase();
+    let mut names: Vec<String> = name.split_whitespace().map(str::to_string).collect();
+    let is_hangul = |c: char| ('가'..='힣').contains(&c);
+    if name.chars().count() == 3 && name.chars().all(is_hangul) {
+        names.push(name.chars().skip(1).collect());
+    }
+    names.push(name);
+    names.retain(|name| name.chars().count() >= SHORTEST_NAME);
+    names
+}
+
+/// Letters of another script end a name, since a particle often follows one without a space.
+fn has_the_name(text: &str, name: &str) -> bool {
+    let is_letter = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
+    text.match_indices(name).any(|(at, _)| {
+        let (before, after) = (&text[..at], &text[at + name.len()..]);
+        let goes_on = is_letter(name.chars().last()) && is_letter(after.chars().next());
+        let began_before = is_letter(name.chars().next()) && is_letter(before.chars().last());
+        !goes_on && !began_before
+    })
+}
+
 fn key_of_answer(work: &Work) -> String {
     format!("answer {} {}", work.id, work.began)
 }
@@ -410,6 +494,7 @@ mod tests {
             asked,
             what: "fine".into(),
             at: 9,
+            ..Answer::default()
         };
         let mut all = others(&[("2", "Jaewoo"), ("3", "Minsu")]);
         all.people.get_mut("3").unwrap().state.answers = vec![answer(5)];
@@ -422,6 +507,22 @@ mod tests {
             .answers
             .push(answer(5));
         assert_eq!(all.answer_to(&work), Some(&answer(5)));
+    }
+
+    #[test]
+    fn a_teammate_is_named_by_what_people_call_them() {
+        let all = others(&[("1", "Kim Jaewoo"), ("2", "박민수"), ("3", "a")]);
+        for named in [
+            "ask JAEWOO to look",
+            "jaewoo한테 맡겨줘",
+            "민수 어디까지 했어?",
+            "박민수에게",
+        ] {
+            assert!(all.is_one_named_in(named), "{named}");
+        }
+        for not_named in ["", "jaewoos.rs", "a test", "xkim", "수박"] {
+            assert!(!all.is_one_named_in(not_named), "{not_named}");
+        }
     }
 
     #[test]

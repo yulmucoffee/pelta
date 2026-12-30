@@ -1,6 +1,6 @@
 ---
 name: pelta
-description: Your person installed Pelta, the memory their agents share about a project. Lines that begin with "Pelta:" come from it. Use this skill when they ask to install Pelta or mention it, ask what is in their inbox, where things were left, what got done, what a teammate is doing, to share this project with teammates, to ask a teammate something, to carry on from another agent, to have another agent look at something, or to keep something for later or as a rule.
+description: Your person installed Pelta, the memory their agents share about a project. Lines that begin with "Pelta:" come from it. Use this skill when they ask to install Pelta or mention it, ask what is in their inbox, where things were left, what got done, what a teammate is doing, to share this project with teammates, to give a teammate something to do or ask them, to do what a teammate asked, to carry on from another agent, to have another agent look at something, or to keep something for later or as a rule.
 ---
 
 Your person uses more than one agent, or more than one session. Pelta tells each what the others
@@ -14,8 +14,10 @@ it is told stays on this computer, unless your person shares the project with th
 | to know what got done | `pelta status week` |
 | something kept for later | `pelta later "<what>"` |
 | another agent to look at something | `pelta ask <agent> "<what, and how it can tell that it is done>"` |
-| something of a teammate, by name | `pelta ask <name> "<what>"`, with `--with <id>` to hand over work that `pelta status` lists |
-| to answer what a teammate asked | `pelta answer <id> "<what came of it>"`, with the id from `pelta inbox` |
+| something done or answered by a teammate | `pelta ask <name> "<what, and how they can tell that it is done>"`, with `--with <id>` to hand over work that `pelta status` lists |
+| to know how far a teammate is with it | `pelta status` |
+| what a teammate asked done | `pelta inbox` for its id, `pelta later start <id>` before you begin |
+| a teammate to know what came of it, or that it is turned down | `pelta answer <id> "<what came of it>"` |
 | teammates to see what goes on here, or no longer | `pelta share on`, `pelta share off` |
 | a rule kept for every agent | `pelta learned --rule "<the rule and why, in one line>"` |
 | to see it | `pelta show` |

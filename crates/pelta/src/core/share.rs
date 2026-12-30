@@ -9,7 +9,7 @@ use super::journal::{Line, What};
 use super::ledger::{Ledger, TURN};
 use super::scrub::Secrets;
 use super::team::{Others, Person, UNANSWERED};
-use super::wire::{Ask, HandedOver, Shared, Stage, State, MOST_WORK, VERSION};
+use super::wire::{Ask, HandedOver, Progress, Shared, Stage, State, MOST_WORK, VERSION};
 use super::work::{State as Of, Work};
 use super::{cannot, commands, done, git, notes, say, tend, Outcome};
 use serde::{Deserialize, Serialize};
@@ -34,9 +34,11 @@ const ONE_EXCHANGE: Duration = Duration::from_secs(120);
 const PATIENCE: Duration = Duration::from_secs(30);
 const FILE: Duration = Duration::from_secs(5);
 
+/// What came of a request nobody said more about.
+const MERGED: &str = "it is in the main branch";
 const ANYONE: &str = "--even-if-public";
 const AGREED: &str = "--agreed";
-const WHAT_THEY_SEE: &str = "They see your name, which agent works on which branch, what the change is for, which files are changed and since when, and what you ask, answer or hand over to them. They never see what you type, what the agent answers you, or what is in the files.";
+const WHAT_THEY_SEE: &str = "They see your name, which agent works on which branch, what the change is for, which files are changed and since when, what you ask, answer or hand over to them, and whether you saw what they asked and are at it. They never see what you type, what the agent answers you, or what is in the files.";
 
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
 #[serde(default)]
@@ -286,7 +288,7 @@ pub fn beside(moment: &Moment, at_hand: &[Desk]) {
         }
     };
     match moment {
-        Moment::Started | Moment::Prompted => {
+        Moment::Started | Moment::Prompted(_) => {
             exchange_where_due(&Desk::all(), here_or(SOON, FRESH), Duration::ZERO)
         }
         Moment::Ended(_) => exchange_where_due(at_hand, |_, _| 0, Duration::ZERO),
@@ -495,7 +497,7 @@ fn mine(ledger: &Ledger, sharing: &Sharing, others: &Others, name: String, at: i
         .work
         .iter()
         .filter(|work| work.is_put_to_a_person() && work.is_kept() && at - work.began < UNANSWERED);
-    let mut answers = others.answers(&ledger.replies);
+    let mut answers = others.answers(ledger);
     let here = Secrets::of(&sharing.folder);
     for answer in &mut answers {
         answer.what = here.hide(&answer.what);
@@ -634,14 +636,22 @@ fn read_the_others(
 /// Ends what was answered, and numbers what is news to the person.
 fn take_in(desk: &Desk, others: &mut Others) -> Result<(), String> {
     let ledger = desk.ledger();
-    let open = |work: &&Work| work.is_put_to_a_person() && work.is_kept();
-    for work in ledger.work.iter().filter(open) {
-        if let Some(answer) = others.answer_to(work) {
+    for work in ledger
+        .work
+        .iter()
+        .filter(|work| work.is_open_with_a_person())
+    {
+        let answer = others.answer_to(work);
+        if let Some(answer) = answer.filter(|answer| answer.stage == Progress::Answered) {
+            let came_of_it = match answer.what.as_str() {
+                "" => MERGED,
+                said => said,
+            };
             desk.add(&Line {
                 at: now(),
                 what: What::Answered {
                     id: work.id.clone(),
-                    answer: answer.what.clone(),
+                    answer: came_of_it.to_string(),
                 },
                 ..Line::default()
             })?;

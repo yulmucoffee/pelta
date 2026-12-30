@@ -96,7 +96,9 @@ fn learned(args: &[&str]) -> Result<What, Outcome> {
 
 fn later(args: &[&str]) -> Result<What, Outcome> {
     match args {
-        ["start", id] if is_id(id) => return Ok(What::Taken(id.to_string())),
+        ["start", id] if is_id(id) || team::is_number(id) => {
+            return Ok(What::Taken(id.to_string()))
+        }
         ["drop", id] if is_id(id) => return Ok(What::Crossed(id.to_string())),
         _ => {}
     }
@@ -205,6 +207,13 @@ pub fn addressed(checkout: &Checkout, said: What) -> Result<(Desk, What), Outcom
             Ok((desk, said))
         }
         What::Answered { ref id, .. } if team::is_number(id) => Ok((team::desk_asked(id)?, said)),
+        What::Taken(ref id) if team::is_number(id) => match team::desk_asked(id)? == desk {
+            true => Ok((desk, said)),
+            false => Err(cannot(
+                &format!("{id} was asked in another project"),
+                "cd into the project that `pelta inbox` names with it",
+            )),
+        },
         What::Answered { ref id, .. } => {
             let ledger = desk.ledger();
             let is_theirs = ledger.find(id).is_some_and(Work::is_put_to_a_person);
@@ -272,6 +281,7 @@ pub fn say(cwd: &Path, args: &[&str]) -> Outcome {
     let is_for_teammates = match &said {
         What::Kept { person, .. } => !person.is_empty(),
         What::Answered { id, .. } => team::is_number(id),
+        What::Taken(id) if team::is_number(id) => true,
         What::Crossed(id) | What::Taken(id) => {
             before.find(id).is_some_and(Work::is_put_to_a_person)
         }
@@ -301,6 +311,7 @@ fn is_in(ledger: &Ledger, session: &str, said: &What) -> bool {
         What::Learned { id, .. } => ledger.notes.iter().any(|note| note.id == *id),
         What::Unlearned(id) => ledger.notes.iter().all(|note| note.id != *id),
         What::Kept { id, .. } => ledger.find(id).is_some(),
+        What::Taken(id) if team::is_number(id) => ledger.replies.contains_key(id),
         What::Taken(id) => ledger.find(id).is_some_and(|work| work.is_on(session)),
         What::Answered { id, .. } if team::is_number(id) => ledger.replies.contains_key(id),
         What::Answered { id, .. } | What::Crossed(id) => {
@@ -354,7 +365,7 @@ fn report(said: &What, after: &Ledger, is_shared: bool) -> Outcome {
             let mut lines = vec![
                 format!("asked, as {id}:"),
                 format!("> {to}: {goal}"),
-                format!("They hear of it when they next speak to their agent, and the answer comes to your person by itself, so do not wait for it. `pelta later drop {id}` takes it back"),
+                format!("They hear of it when they next speak to their agent. That they are at it and what came of it reaches your person by itself, so do not wait for it. `pelta later drop {id}` takes it back"),
             ];
             lines.extend(after.find(hands_over).and_then(cannot_be_reached));
             done(lines.join("\n"))
@@ -364,6 +375,9 @@ fn report(said: &What, after: &Ledger, is_shared: bool) -> Outcome {
             title(to)
         )),
         What::Answered { id, .. } if team::is_number(id) => done(format!("answered {id}")),
+        What::Taken(id) if team::is_number(id) => done(format!(
+            "yours now, and whoever asked sees that. Once it is done or turned down: `pelta answer {id} \"<what came of it>\"`"
+        )),
         What::Taken(id) | What::Crossed(id) | What::Answered { id, .. } => {
             let Some(work) = after.find(id) else {
                 return no_such(id);

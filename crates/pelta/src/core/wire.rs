@@ -27,6 +27,7 @@ pub struct State {
     pub work: Vec<Shared>,
     /// What this person asks of others.
     pub asks: Vec<Ask>,
+    /// What became of what others asked of this person.
     pub answers: Vec<Answer>,
 }
 
@@ -92,8 +93,19 @@ pub struct Answer {
     pub to: String,
     pub id: String,
     pub asked: i64,
+    pub stage: Progress,
     pub what: String,
     pub at: i64,
+}
+
+/// How far someone is with what was asked of them.
+#[derive(Serialize, Deserialize, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum Progress {
+    Seen,
+    Taken,
+    #[default]
+    Answered,
 }
 
 fn is_id(id: &str, length: usize) -> bool {
@@ -169,7 +181,8 @@ impl State {
             .retain(|ask| is_id(&ask.id, ID_OF_ASK) && ask.to.iter().all(|to| is_id_of_state(to)));
         self.answers
             .retain(|answer| is_id(&answer.id, ID_OF_ASK) && is_id_of_state(&answer.to));
-        // The latest come last.
+        // The latest come last, and what matters most to whoever asked.
+        self.answers.sort_by_key(|answer| (answer.stage, answer.at));
         self.asks.drain(..self.asks.len().saturating_sub(MOST_ASKS));
         self.answers
             .drain(..self.answers.len().saturating_sub(MOST_ASKS));

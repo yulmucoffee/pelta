@@ -3,6 +3,7 @@
 
 use super::journal::{Line, What};
 use super::team::is_number;
+use super::wire::Progress;
 use super::work::{code_names, id_of, is_id, Check, Note, State, Work};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -27,15 +28,18 @@ pub struct Ledger {
     pub work: Vec<Work>,
     pub notes: Vec<Note>,
     pub sessions: BTreeMap<String, Session>,
-    /// What this person answered to teammates, by the number of the request.
+    /// What this person took on or answered of what teammates asked, by the number of the request.
     pub replies: BTreeMap<String, Reply>,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
 #[serde(default)]
 pub struct Reply {
+    pub stage: Progress,
     pub answer: String,
     pub at: i64,
+    /// The work that does what was asked.
+    pub work: String,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
@@ -263,6 +267,17 @@ impl Ledger {
                     });
                 }
             }
+            What::Taken(id) if is_number(id) => {
+                let work = self.begin(line).id.clone();
+                let reply = Reply {
+                    stage: Progress::Taken,
+                    at: line.at,
+                    work,
+                    ..Reply::default()
+                };
+                // Said a second time, it was still taken on the first.
+                self.replies.entry(id.clone()).or_insert(reply);
+            }
             What::Taken(id) => {
                 self.take(line, id);
                 // It said itself that it carries this on. A goal after that is one for this work.
@@ -274,6 +289,7 @@ impl Ledger {
                 let reply = Reply {
                     answer: answer.clone(),
                     at: line.at,
+                    ..Reply::default()
                 };
                 self.replies.insert(id.clone(), reply);
             }

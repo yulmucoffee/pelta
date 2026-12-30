@@ -106,6 +106,11 @@ impl Work {
         !self.person.is_empty()
     }
 
+    /// Whether a teammate was asked and has not said what came of it.
+    pub fn is_open_with_a_person(&self) -> bool {
+        self.is_put_to_a_person() && self.is_kept()
+    }
+
     pub fn is_answered_by_a_person(&self) -> bool {
         self.is_put_to_a_person() && self.state == State::Done && !self.answer.is_empty()
     }
