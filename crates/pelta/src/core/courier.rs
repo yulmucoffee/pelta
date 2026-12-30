@@ -364,6 +364,19 @@ pub fn shown(address: &str) -> String {
     }
 }
 
+/// The `owner/name` of a repository on GitHub, however its address is written.
+pub fn on_github(address: &str) -> Option<String> {
+    let (web, _) = place(address)?.on_the_web()?;
+    let path = web.strip_prefix("https://github.com/")?;
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    let is_plain = |part: &str| {
+        let is_plain = |b: u8| b.is_ascii_alphanumeric() || b"-_.".contains(&b);
+        !part.is_empty() && !part.starts_with('.') && part.bytes().all(is_plain)
+    };
+    let (owner, name) = path.split_once('/')?;
+    (is_plain(owner) && is_plain(name)).then(|| path.to_string())
+}
+
 /// There is no person to answer here, so git and what it starts must not wait for one.
 fn ask_nobody(command: &mut Command) -> &mut Command {
     command
@@ -374,13 +387,14 @@ fn ask_nobody(command: &mut Command) -> &mut Command {
         .env_remove("SSH_ASKPASS")
 }
 
-fn run(command: &mut Command, input: &[u8], limit: Duration) -> Result<Vec<u8>, String> {
+pub fn run(command: &mut Command, input: &[u8], limit: Duration) -> Result<Vec<u8>, String> {
+    let program = command.get_program().to_string_lossy().into_owned();
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("git did not start: {e}"))?;
+        .map_err(|e| format!("{program} did not start: {e}"))?;
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(input);
     }
@@ -462,6 +476,29 @@ mod tests {
         assert_eq!(place("/srv/shop.git"), None);
         assert_eq!(place("file:///srv/shop.git"), None);
         assert_eq!(place(r"C:\srv\shop.git"), None);
+    }
+
+    #[test]
+    fn a_repository_on_github_is_known_by_its_owner_and_name() {
+        for address in [
+            "https://kim:ghp_secret@github.com/laf/shop.git",
+            "git@github.com:laf/shop.git",
+            "ssh://git@ssh.github.com:443/laf/shop",
+        ] {
+            assert_eq!(
+                on_github(address),
+                Some("laf/shop".to_string()),
+                "{address}"
+            );
+        }
+        for address in [
+            "https://gitlab.com/laf/shop",
+            "https://github.com/laf",
+            "https://github.com/laf/../user",
+            "https://github.com/laf/shop/issues",
+        ] {
+            assert_eq!(on_github(address), None, "{address}");
+        }
     }
 
     #[test]

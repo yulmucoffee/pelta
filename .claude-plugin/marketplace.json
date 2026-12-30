@@ -1,0 +1,12 @@
+{
+  "name": "pelta",
+  "owner": { "name": "yulmucoffee" },
+  "description": "Pelta: one memory for all your coding agents.",
+  "plugins": [
+    {
+      "name": "pelta",
+      "source": "./plugin",
+      "description": "One memory for all your coding agents: what each works on in a project, where it left off, and what it learned."
+    }
+  ]
+}

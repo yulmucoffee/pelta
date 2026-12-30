@@ -280,6 +280,11 @@ fn still_there(sharing: &Sharing, why: &str) -> Outcome {
     }
 }
 
+/// The checkout it was turned on in.
+pub fn folder(desk: &Desk) -> Option<PathBuf> {
+    Sharing::of(desk).map(|sharing| sharing.folder)
+}
+
 pub fn is_on(desk: &Desk) -> bool {
     Sharing::of(desk).is_some_and(|sharing| sharing.is_on())
 }
@@ -526,6 +531,9 @@ fn mine(ledger: &Ledger, sharing: &Sharing, others: &Others, name: String, at: i
                 what: here.hide(&work.goal),
                 at: work.began,
                 work: handed_over(ledger, sharing, work),
+                priority: work.priority,
+                waiting: ledger.waiting_for(&work.id),
+                issue: work.issue,
             })
             .collect(),
         answers,
