@@ -909,6 +909,7 @@ fn only_a_plain_command_of_pelta_itself_runs_without_a_question() {
         "~/.local/bin/pelta status",
         "pelta goal \"Round refunds\"",
         "pelta goal \"Round; refunds\" 2>&1 && pelta learned --rule \"Round down\"; pelta status",
+        "pelta goal \"Round refunds\" 2>&1 | tail -3; pelta status | head -n 5",
     ] {
         assert_eq!(asked(line), let_run, "{line}");
     }
@@ -923,6 +924,9 @@ fn only_a_plain_command_of_pelta_itself_runs_without_a_question() {
         "x~/.local/bin/pelta status",
         "env pelta status",
         "pelta status | sh",
+        "pelta status | tail -3 > out.txt",
+        "pelta status | tail -3 .env",
+        "pelta status; head .env",
         "pelta goal \"Round up\" && ls",
         "pelta status & ls",
         "ls",
