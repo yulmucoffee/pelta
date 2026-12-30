@@ -42,9 +42,21 @@ const FELLOWS: hook::Fellows = hook::Fellows {
     stake: team::stake,
 };
 
+const NOT_IN_THIS_RUN: &str = "error: this run answers another person's request, and Pelta does nothing in it\nnext: reply with what you found; no Pelta command is needed";
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    // Nothing kept here is for a run that answers another person's request to read or to change.
+    // Its agent's hook still gets its silence, and the tests' stand-in for an agent still runs.
+    let is_let_through = match args.first() {
+        Some(&"hook") => true,
+        first => cfg!(feature = "dev-fake") && first == Some(&"fake"),
+    };
+    if ask::is_answering_for_another() && !is_let_through {
+        eprintln!("{NOT_IN_THIS_RUN}");
+        return ExitCode::from(2);
+    }
     let (args, has_read_it) = match asked_by_their_person(&args) {
         Ok(asked) => asked,
         Err(outcome) => {
