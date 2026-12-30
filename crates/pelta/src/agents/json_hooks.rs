@@ -4,9 +4,13 @@
 use crate::core::agent::{Event, Moment, Reply};
 use serde_json::{json, Map, Value};
 use std::path::Path;
+use std::time::Duration;
 
 /// How long an agent waits for a hook that hangs, in seconds. One that works takes a few milliseconds.
 const PATIENCE: u32 = 5;
+
+/// How long a command is taken to have run where the agent does not say.
+const UNTOLD: Duration = Duration::from_secs(2);
 
 /// One thing an agent runs at one of its events.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -127,6 +131,10 @@ pub fn read<'a>(event: &str, input: &'a Value) -> Option<Event<'a>> {
             line: command,
             failed: event == "PostToolUseFailure",
             output: output(input),
+            took: input
+                .get("duration_ms")
+                .and_then(Value::as_u64)
+                .map_or(UNTOLD, Duration::from_millis),
         },
         ("PostToolUse", _) => Moment::Stepped,
         ("Stop", _) => Moment::Ended(text("last_assistant_message").unwrap_or_default()),
@@ -419,7 +427,7 @@ mod tests {
         for (event, more, expected) in [
             (
                 "PostToolUse",
-                json!({"tool_response": {"stdout": "a", "stderr": "b"}}),
+                json!({"tool_response": {"stdout": "a", "stderr": "b"}, "duration_ms": 2000}),
                 "failed: false, output: \"a\\nb\"",
             ),
             (
@@ -433,7 +441,7 @@ mod tests {
                 "failed: true, output: \"Exit code 1\\nb\"",
             ),
         ] {
-            let expected = format!("Ran {{ line: \"make\", {expected} }}");
+            let expected = format!("Ran {{ line: \"make\", {expected}, took: 2s }}");
             assert_eq!(moment(event, &ran(more)).unwrap(), expected);
         }
     }

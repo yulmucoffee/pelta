@@ -14,13 +14,18 @@ use super::scrub;
 use super::shell;
 use super::text::one_line;
 use super::work::{code_names, error_in, Kind, Note, State, LAST_WORDS};
+use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// Larger than any file an agent writes in one go. More than this is not read.
 const INPUT_LIMIT: u64 = 16 << 20;
 const MOST_NOTES: usize = 3;
-const MOST_NAMED: usize = 20;
+/// How many words of a command are looked at. One may hold a whole program.
+const MOST_NAMED: usize = 400;
+/// Between the end of a command and what is run after it.
+const UNTIL_TOLD: Duration = Duration::from_millis(500);
 const MOST_HELD: usize = 1;
 /// Work that was dropped longer ago is not asked about.
 const DROPPED: i64 = 24 * 60 * 60;
@@ -51,10 +56,10 @@ pub fn hook(id: &str, event: &str) {
     }
 }
 
-struct Hook<'a> {
-    agent: &'static dyn Agent,
-    session: &'a str,
-    cwd: &'a Path,
+pub struct Hook<'a> {
+    pub agent: &'static dyn Agent,
+    pub session: &'a str,
+    pub cwd: &'a Path,
 }
 
 impl Hook<'_> {
@@ -71,7 +76,12 @@ impl Hook<'_> {
                 line,
                 failed,
                 output,
-            } => self.ran(line, failed, &output).unwrap_or_default(),
+                took,
+            } => {
+                let mut words = self.wrote(line, took);
+                words.extend(self.ran(line, failed, &output, took).unwrap_or_default());
+                words
+            }
             Moment::Prompted => self.prompted(),
             Moment::Ended(words) => {
                 self.ended(words);
@@ -98,7 +108,7 @@ impl Hook<'_> {
         })?
     }
 
-    fn line(&self, checkout: Option<&Checkout>, what: What) -> Line {
+    pub fn line(&self, checkout: Option<&Checkout>, what: What) -> Line {
         Line {
             at: now(),
             agent: self.agent.name().to_string(),
@@ -144,13 +154,7 @@ impl Hook<'_> {
                 note.files.iter().any(|file| names.contains(file)) || has_a_name_in(note, text)
             }));
             ledger.apply(&line);
-            if let Some(work) = ledger
-                .work_of(self.session)
-                .filter(|work| work.goal.is_empty())
-            {
-                let left_off = ledger.told_of(self.session, work);
-                words.push(say::no_goal(&ledger, work, left_off));
-            }
+            words.extend(ask_for_a_goal(&ledger, self.session));
             let words = self.new_to_it(&ledger, words);
             line.told = keys(&words);
             let _ = desk.add(&line);
@@ -237,7 +241,28 @@ impl Hook<'_> {
         words
     }
 
-    fn ran(&self, command: &str, failed: bool, output: &str) -> Option<Vec<Word>> {
+    /// What a change made through the shell brings, which is seen once it is made.
+    fn wrote(&self, command: &str, took: Duration) -> Vec<Word> {
+        let Some(checkout) = Checkout::around(self.cwd) else {
+            return Vec::new();
+        };
+        let (_, mut changed) = named_in(command, took, self.cwd, &checkout);
+        if let Some(desk) = Desk::of(&checkout).filter(|_| !changed.is_empty()) {
+            let ledger = desk.ledger();
+            changed.retain(|file| !ledger.may_be_of_another(self.session, file, now(), took));
+        }
+        if changed.is_empty() {
+            return Vec::new();
+        }
+        let paths: Vec<PathBuf> = changed
+            .iter()
+            .map(|name| checkout.folder.join(name))
+            .collect();
+        let paths: Vec<&str> = paths.iter().filter_map(|path| path.to_str()).collect();
+        self.editing(&paths, command)
+    }
+
+    fn ran(&self, command: &str, failed: bool, output: &str, took: Duration) -> Option<Vec<Word>> {
         let checkout = Checkout::around(self.cwd)?;
         let desk = Desk::of(&checkout).filter(|desk| desk.at.is_dir())?;
         let ledger = desk.ledger();
@@ -247,9 +272,10 @@ impl Hook<'_> {
         if let Some(work) = ledger.work_of(self.session) {
             let files: Vec<String> = work.files.keys().cloned().collect();
             words.extend(self.held(&ledger, &checkout, &files));
+            // Changes that no command named are found beside the agent, after the one that made them.
+            words.extend(ask_for_a_goal(&ledger, self.session));
         }
-        // Many an agent reads through its shell.
-        let files = files_in(command, self.cwd, &checkout);
+        let (files, _) = named_in(command, took, self.cwd, &checkout);
         let mut line = self.line(Some(&checkout), What::Told);
         words.extend(self.about(&ledger, &line, &files, command));
         line.what = checked(command, failed, output, &checkout.folder);
@@ -383,6 +409,13 @@ fn checked(command: &str, failed: bool, output: &str, folder: &Path) -> What {
     scrub::clean(ran, folder)
 }
 
+fn ask_for_a_goal(ledger: &Ledger, session: &str) -> Option<Word> {
+    let work = ledger
+        .work_of(session)
+        .filter(|work| work.goal.is_empty())?;
+    Some(say::no_goal(ledger, work, ledger.told_of(session, work)))
+}
+
 fn keys(words: &[Word]) -> Vec<String> {
     words.iter().map(|word| word.key.clone()).collect()
 }
@@ -394,25 +427,48 @@ fn has_a_name_in(note: &Note, text: &str) -> bool {
             .any(|name| note.names.contains(name))
 }
 
-/// The files a shell line names, as far as they are inside the project.
-fn files_in(line: &str, cwd: &Path, checkout: &Checkout) -> Vec<String> {
-    let mut cwd = cwd.to_path_buf();
-    let mut files = Vec::new();
-    for command in shell::commands(line).unwrap_or_default() {
-        let mut words = command
-            .split_whitespace()
-            .map(|word| word.trim_matches(['"', '\'']));
-        if words.clone().next() == Some("cd") {
-            cwd.push(words.nth(1).unwrap_or_default());
+/// The files of the project that a command names, wherever in it, and those of them that changed
+/// while it ran. Many an agent reads and writes through its shell alone.
+fn named_in(
+    line: &str,
+    took: Duration,
+    cwd: &Path,
+    checkout: &Checkout,
+) -> (Vec<String>, Vec<String>) {
+    let is_part = |c: char| c.is_alphanumeric() || "-_./@+".contains(c);
+    let mut folders = vec![cwd.to_path_buf()];
+    let first = line.trim_start().strip_prefix("cd ");
+    folders.extend(first.and_then(|rest| {
+        let folder = rest.split(['&', ';', '\n']).next()?;
+        Some(cwd.join(folder.trim().trim_matches(['"', '\''])))
+    }));
+    let words: BTreeSet<&str> = line
+        .split(|c| !is_part(c))
+        .filter(|word| word.trim_matches('.').contains('.'))
+        .take(MOST_NAMED)
+        .collect();
+    let (mut named, mut changed) = (Vec::new(), Vec::new());
+    for path in words
+        .iter()
+        .flat_map(|word| folders.iter().map(move |folder| folder.join(word)))
+    {
+        let is_file = std::fs::metadata(&path).is_ok_and(|meta| meta.is_file());
+        let Some(name) = is_file.then(|| checkout.name_of(&path)).flatten() else {
             continue;
+        };
+        if changed_within(&path, took) {
+            changed.push(name.clone());
         }
-        let named = words.skip(1).filter(|word| word.contains(['.', '/']));
-        files.extend(named.filter_map(|word| checkout.name_of(&cwd.join(word))));
-        if files.len() > MOST_NAMED {
-            break;
-        }
+        named.push(name);
     }
-    files
+    (named, changed)
+}
+
+/// Whether a file changed while something ran that took this long and ended just now.
+pub fn changed_within(file: &Path, took: Duration) -> bool {
+    std::fs::metadata(file)
+        .and_then(|meta| meta.modified())
+        .is_ok_and(|at| at.elapsed().is_ok_and(|ago| ago <= took + UNTIL_TOLD))
 }
 
 /// A file of the project may be called pelta too, and only the installed one is known to be this.

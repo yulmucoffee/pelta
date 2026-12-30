@@ -2,6 +2,7 @@
 
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// An agent runs `pelta hook <id> <event>` at its own events and waits for it, and
 /// `pelta tend <id> <event>` beside them.
@@ -55,6 +56,7 @@ pub enum Moment<'a> {
         line: &'a str,
         failed: bool,
         output: String,
+        took: Duration,
     },
     /// The agent ends its turn, with these last words.
     Ended(&'a str),

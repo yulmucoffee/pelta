@@ -5,9 +5,11 @@ use super::journal::{Line, What};
 use super::work::{code_names, id_of, is_id, Check, Note, State, Work};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 /// An agent that was closed in the middle of a turn never says that the turn is over.
 pub const TURN: i64 = 2 * 60 * 60;
+const AT_ONCE: i64 = 2;
 const MOST_FILES: usize = 300;
 const MOST_FAILED: usize = 12;
 /// A note is about a few files. One from work that changed many would be told everywhere.
@@ -117,6 +119,14 @@ impl Ledger {
                     && left.folder == work.folder
                     && left.branch == work.branch
             })
+    }
+
+    /// Whether another session was at a file while something ran that took this long. What changed
+    /// in that time may then be its doing.
+    pub fn may_be_of_another(&self, session: &str, file: &str, now: i64, took: Duration) -> bool {
+        let since = now - took.as_secs() as i64 - AT_ONCE;
+        let mut others = self.work.iter().filter(|work| work.session != session);
+        others.any(|work| work.at >= since && work.files.contains_key(file))
     }
 
     pub fn apply(&mut self, line: &Line) {

@@ -43,6 +43,7 @@ impl World {
         std::fs::create_dir_all(shop.join("src")).unwrap();
         for file in ["src/cart.ts", "src/pay.ts", "src/log.ts"] {
             std::fs::write(shop.join(file), "one\n").unwrap();
+            age(&shop.join(file));
         }
         let world = World {
             home,
@@ -112,6 +113,13 @@ impl Drop for World {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.home);
     }
+}
+
+/// Makes a file one that nobody has changed for an hour.
+fn age(file: &Path) {
+    let before = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    let file = std::fs::File::options().append(true).open(file);
+    file.unwrap().set_modified(before).unwrap();
 }
 
 fn git(folder: &Path, args: &[&str]) {
@@ -420,6 +428,52 @@ fn a_change_made_through_the_shell_is_seen_too() {
     assert!(
         status.contains("changed: src/log.ts, src/pay.ts (2 not committed)"),
         "{status}"
+    );
+}
+
+/// Enough of a program for the shell to change a file with, as agents write them.
+fn runs_a_program(session: &Session, line: &str, file: &str) -> String {
+    std::fs::write(session.world.shop.join(file), "two\n").unwrap();
+    let input = json!({"tool_name": "Bash", "tool_input": {"command": line}, "tool_response": "", "duration_ms": 40});
+    let said = session.hook("PostToolUse", input);
+    let words = &said["hookSpecificOutput"]["additionalContext"];
+    words.as_str().unwrap_or_default().to_string()
+}
+
+#[test]
+fn a_change_by_a_program_the_agent_wrote_is_asked_about_at_once() {
+    let world = World::new();
+    let claude = world.claude("c1");
+    assert_eq!(claude.runs("cat src/pay.ts", "one"), "");
+    let program = "python3 - <<'E'\np='src/pay.ts'; s=open(p).read()\nopen(p,'w').write(s.replace('one','two'))\nE";
+    let told = runs_a_program(&claude, program, "src/pay.ts");
+    assert!(
+        told.starts_with("Pelta: say once, in a command of its own, what this change is for"),
+        "{told}"
+    );
+    assert_eq!(runs_a_program(&claude, program, "src/pay.ts"), "");
+    let status = claude.says(&["status"]);
+    assert!(
+        status.contains("changed: src/pay.ts (1 not committed)"),
+        "{status}"
+    );
+}
+
+#[test]
+fn a_change_whose_file_no_command_named_is_asked_about_at_the_next_one() {
+    let world = World::new();
+    let claude = world.claude("c1");
+    assert_eq!(runs_a_program(&claude, "./rename-all", "src/pay.ts"), "");
+    let told = claude.hook(
+        "PostToolUse",
+        json!({"tool_name": "Bash", "tool_input": {"command": "ls"}}),
+    );
+    let told = told["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(
+        told.starts_with("Pelta: say once, in a command of its own, what this change is for"),
+        "{told}"
     );
 }
 

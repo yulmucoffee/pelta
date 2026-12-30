@@ -2,12 +2,16 @@
 //! session works in up to date with the journal and with git.
 
 use super::agent::{self, Moment};
+use super::checkout::Checkout;
 use super::desk::{self, now, Desk};
-use super::hook;
+use super::git;
+use super::hook::{self, changed_within, Hook};
+use super::journal::What;
 use super::ledger::Ledger;
 use super::settle;
+use super::work::State;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const PATIENCE: Duration = Duration::from_secs(10);
 /// A journal longer than this is begun anew once all of it is in the ledger.
@@ -26,9 +30,48 @@ pub fn beside(id: &str, event: &str) {
         desk::add_folder(cwd);
         desk::forget_sessions(FORGOTTEN);
     }
+    if let Moment::Ran { took, .. } = at.moment {
+        let hook = Hook {
+            agent,
+            session: at.session,
+            cwd,
+        };
+        let _ = find_changes(&hook, took);
+    }
     for desk in Desk::at_hand(at.session, cwd) {
         let _ = tend(&desk, Duration::ZERO);
     }
+}
+
+/// Files that a command changed without naming them, by a script of its own or a pattern. They are
+/// this session's unless another one said that it is at them.
+fn find_changes(hook: &Hook, took: Duration) -> Option<()> {
+    // Only git can say, and by then it may be a while since the command ended.
+    let began = Instant::now();
+    let checkout = Checkout::around(hook.cwd)?;
+    let desk = Desk::of(&checkout)?;
+    let pending = git::pending(&checkout.folder, &checkout.branch(), true)?;
+    let ledger = desk.ledger();
+    let is_taken = |file: &String| {
+        let mut at_work = ledger
+            .work
+            .iter()
+            .filter(|work| work.state == State::Working);
+        at_work.any(|work| work.files.contains_key(file))
+            || ledger.may_be_of_another(hook.session, file, now(), took)
+    };
+    let took = took + began.elapsed();
+    let changed: Vec<String> = pending
+        .uncommitted
+        .into_iter()
+        .filter(|file| !pending.untracked.contains(file) && !is_taken(file))
+        .filter(|file| changed_within(&checkout.folder.join(file), took))
+        .collect();
+    if changed.is_empty() {
+        return None;
+    }
+    let line = hook.line(Some(&checkout), What::Touching(changed));
+    desk.add(&line).ok()
 }
 
 /// One tends and one waits. A third would only repeat what the waiting one will do, so it stands in
