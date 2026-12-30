@@ -2,6 +2,8 @@
 //! how work is shared here, and one file of notes for whoever works here next.
 
 use super::{cannot, checkout::Checkout, done, Outcome};
+use std::fs::OpenOptions;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 pub const NOTES: &str = "PELTA.md";
@@ -39,27 +41,24 @@ pub fn add(checkout: &Checkout) -> Outcome {
     let folder = &checkout.folder;
     let mut wrote = Vec::new();
     for name in instructions(folder) {
-        let path = folder.join(name);
-        let before = std::fs::read_to_string(&path).unwrap_or_default();
-        if before.contains(MARK) {
-            continue;
+        match append(folder, name) {
+            Ok(true) => wrote.push(name),
+            Ok(false) => {}
+            Err(error) => {
+                return cannot(
+                    &format!("cannot add to {name}: {error}"),
+                    "tell your person, and leave the file as it is",
+                )
+            }
         }
-        let gap = match before.as_str() {
-            "" => "",
-            text if text.ends_with("\n\n") => "",
-            text if text.ends_with('\n') => "\n",
-            _ => "\n\n",
-        };
-        if let Err(error) = std::fs::write(&path, format!("{before}{gap}{LINES}")) {
-            return cannot(
-                &format!("cannot write {}: {error}", path.display()),
-                "pelta sync notes",
-            );
-        }
-        wrote.push(name);
     }
     if !exist(folder) {
-        if let Err(error) = std::fs::write(folder.join(NOTES), EMPTY_NOTES) {
+        let made = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(folder.join(NOTES))
+            .and_then(|mut file| file.write_all(EMPTY_NOTES.as_bytes()));
+        if let Err(error) = made {
             return cannot(
                 &format!("cannot write {NOTES}: {error}"),
                 "pelta sync notes",
@@ -76,6 +75,36 @@ pub fn add(checkout: &Checkout) -> Outcome {
     ))
 }
 
+/// Whether anything was added. The file is only ever opened to write at its end.
+fn append(folder: &Path, name: &str) -> std::io::Result<bool> {
+    let path = folder.join(name);
+    let before = match std::fs::read(&path) {
+        Ok(before) => before,
+        Err(error) if error.kind() == ErrorKind::NotFound && path.symlink_metadata().is_err() => {
+            Vec::new()
+        }
+        Err(error) => return Err(error),
+    };
+    if String::from_utf8_lossy(&before).contains(MARK) {
+        return Ok(false);
+    }
+    if path.exists() && !path.canonicalize()?.starts_with(folder.canonicalize()?) {
+        return Err(std::io::Error::other("it is a link out of this repository"));
+    }
+    let gap = match before.as_slice() {
+        [] => "",
+        text if text.ends_with(b"\n\n") => "",
+        text if text.ends_with(b"\n") => "\n",
+        _ => "\n\n",
+    };
+    OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)?
+        .write_all(format!("{gap}{LINES}").as_bytes())?;
+    Ok(true)
+}
+
 /// The files the agents of this repository read as they start.
 fn instructions(folder: &Path) -> Vec<&'static str> {
     let place = |name: &str| -> Option<PathBuf> { folder.join(name).canonicalize().ok() };
@@ -84,8 +113,9 @@ fn instructions(folder: &Path) -> Vec<&'static str> {
     names.extend(CLAUDES_OWN.into_iter().filter(|name| {
         let is_another = place(name).is_some_and(|path| Some(path) != shared);
         is_another
-            && std::fs::read_to_string(folder.join(name))
-                .is_ok_and(|text| !text.contains(&format!("@{EVERY_AGENT}")))
+            && std::fs::read(folder.join(name)).is_ok_and(|text| {
+                !String::from_utf8_lossy(&text).contains(&format!("@{EVERY_AGENT}"))
+            })
     }));
     names
 }

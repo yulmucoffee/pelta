@@ -26,101 +26,22 @@ pub fn one_line(text: &str, most: usize) -> String {
     line
 }
 
+/// Whether a person would see it. What they cannot see, a model still reads.
 fn is_seen(c: char) -> bool {
     !c.is_control()
         && !matches!(c,
-            '\u{200B}'..='\u{200F}'
+            '\u{00AD}'
+            | '\u{061C}'
+            | '\u{115F}'..='\u{1160}'
+            | '\u{180B}'..='\u{180F}'
+            | '\u{200B}'..='\u{200F}'
             | '\u{2028}'..='\u{202E}'
-            | '\u{2060}'..='\u{2069}'
+            | '\u{2060}'..='\u{206F}'
+            | '\u{3164}'
+            | '\u{FE00}'..='\u{FE0F}'
             | '\u{FEFF}'
-            | '\u{E0000}'..='\u{E007F}')
-}
-
-const HIDDEN: &str = "[hidden]";
-const KEY_PREFIXES: &[&str] = &[
-    "sk-",
-    "sk_",
-    "pk_",
-    "rk_",
-    "ghp_",
-    "gho_",
-    "ghs_",
-    "ghu_",
-    "github_pat_",
-    "glpat-",
-    "xox",
-    "AKIA",
-    "ASIA",
-    "AIza",
-    "eyJ",
-    "npm_",
-    "hf_",
-];
-const NAMES_A_SECRET: &[&str] = &[
-    "password",
-    "passwd",
-    "pwd",
-    "secret",
-    "token",
-    "apikey",
-    "api_key",
-    "api-key",
-    "비밀번호",
-    "암호",
-    "토큰",
-];
-
-/// The same words without those that look like a secret or an address of a person, and with
-/// whole paths cut to the file they name.
-pub fn without_secrets(text: &str) -> String {
-    let mut follows_a_name = false;
-    text.split_whitespace()
-        .map(|word| {
-            let is_value = std::mem::take(&mut follows_a_name);
-            let bare = word.trim_matches(|c: char| "\"'`()[]{}<>,.;".contains(c));
-            let lower = bare.to_lowercase();
-            if let Some((name, value)) = lower.split_once(['=', ':']) {
-                if NAMES_A_SECRET.iter().any(|secret| name.ends_with(secret)) {
-                    follows_a_name = value.is_empty();
-                    return if value.is_empty() { word } else { HIDDEN };
-                }
-            }
-            if is_value || looks_secret(bare) {
-                HIDDEN
-            } else {
-                without_folders(word, bare)
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-fn looks_secret(word: &str) -> bool {
-    let is_key = word.len() >= 12 && KEY_PREFIXES.iter().any(|prefix| word.starts_with(prefix));
-    let is_random = word.len() >= 20
-        && word
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"+/=_-".contains(&b))
-        && word.split(['-', '_', '/']).any(|part| {
-            part.len() >= 16
-                && part.bytes().any(|b| b.is_ascii_digit())
-                && part.bytes().any(|b| b.is_ascii_alphabetic())
-        });
-    let is_address = word
-        .split_once('@')
-        .is_some_and(|(before, after)| !before.is_empty() && after.contains('.'));
-    is_key || is_random || is_address
-}
-
-fn without_folders<'a>(word: &'a str, bare: &'a str) -> &'a str {
-    let is_whole = bare.starts_with('/') || bare.starts_with("~/") || bare.get(1..3) == Some(":\\");
-    if !is_whole {
-        return word;
-    }
-    bare.trim_end_matches(['/', '\\'])
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(bare)
+            | '\u{FFA0}'
+            | '\u{E0000}'..='\u{E0FFF}')
 }
 
 /// How long ago, in one short word or two.
@@ -165,38 +86,6 @@ mod tests {
         );
         assert_eq!(one_line("가나다라마", 5), "가나다라…");
         assert_eq!(one_line("가나다라", 5), "가나다라");
-    }
-
-    #[test]
-    fn what_looks_secret_or_private_does_not_leave() {
-        for (said, left) in [
-            (
-                "Use sk-ant-api03-abcdef for billing",
-                "Use [hidden] for billing",
-            ),
-            ("set PASSWORD=hunter2 first", "set [hidden] first"),
-            ("비밀번호: 1234 로 로그인", "비밀번호: [hidden] 로 로그인"),
-            ("mail kim@example.com about it", "mail [hidden] about it"),
-            (
-                "rotate 9f86d081884c7d659a2feaa0c55ad015 now",
-                "rotate [hidden] now",
-            ),
-            (
-                "fix /Users/kim/work/client/pay.ts and src/cart.ts",
-                "fix pay.ts and src/cart.ts",
-            ),
-        ] {
-            assert_eq!(without_secrets(said), left);
-        }
-        for kept in [
-            "결제 금액 고치기",
-            "Make the token refresh survive a restart",
-            "Move internationalization-2-helpers to a crate",
-            "Fix 10:30 rounding in v1.2.3",
-            "crates/pelta/src/core/overlap.rs reads twice",
-        ] {
-            assert_eq!(without_secrets(kept), kept);
-        }
     }
 
     #[test]

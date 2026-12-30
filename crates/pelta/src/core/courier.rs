@@ -9,6 +9,7 @@
 
 use super::checkout::Checkout;
 use super::git;
+use super::state::is_id;
 use super::text::one_line;
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -18,17 +19,28 @@ use std::time::{Duration, Instant};
 
 const REFS: &str = "refs/pelta/state/";
 const FILE: &str = "state.json";
+const OBJECTS: &str = "objects.";
 /// How long one exchange with the other side may take.
 const LIMIT: Duration = Duration::from_secs(20);
-const MOST_PEOPLE: usize = 50;
+/// How long one person's state may take, when they could not all be had at once.
+const LIMIT_FOR_ONE: Duration = Duration::from_secs(5);
 const MOST_BYTES: u64 = 256 * 1024;
 
 pub struct Courier {
     folder: PathBuf,
-    remote: String,
+    pub remote: String,
     pub address: String,
     objects: PathBuf,
     theirs: PathBuf,
+}
+
+/// Removes what a sync that was stopped midway left behind.
+pub fn sweep(desk: &Path) {
+    for entry in std::fs::read_dir(desk).into_iter().flatten().flatten() {
+        if entry.file_name().to_string_lossy().starts_with(OBJECTS) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 impl Drop for Courier {
@@ -46,12 +58,16 @@ impl Courier {
             folder: checkout.folder.clone(),
             remote,
             address,
-            objects: desk.join(format!("objects.{}", std::process::id())),
+            objects: desk.join(format!("{OBJECTS}{}", std::process::id())),
             theirs: checkout.shared.join("objects"),
         })
     }
 
     fn git(&self, args: &[&str], input: &[u8]) -> Result<Vec<u8>, String> {
+        self.git_within(LIMIT, args, input)
+    }
+
+    fn git_within(&self, limit: Duration, args: &[&str], input: &[u8]) -> Result<Vec<u8>, String> {
         std::fs::create_dir_all(&self.objects).map_err(|e| e.to_string())?;
         let theirs = std::env::join_paths([&self.theirs]).map_err(|e| e.to_string())?;
         let mut command = Command::new("git");
@@ -75,7 +91,7 @@ impl Courier {
                 "ssh -o BatchMode=yes -o ConnectTimeout=10",
             );
         }
-        run(ask_nobody(&mut command), input, LIMIT)
+        run(ask_nobody(&mut command), input, limit)
     }
 
     fn has_its_own_ssh(&self) -> bool {
@@ -108,19 +124,35 @@ impl Courier {
         .map(|_| ())
     }
 
-    pub fn send(&self, id: &str, state: &[u8]) -> Result<(), String> {
+    /// A commit that holds this state, here only until it is sent.
+    pub fn write(&self, state: &[u8]) -> Result<String, String> {
         let blob = self.made(&["hash-object", "-w", "--stdin"], state)?;
         let tree = self.made(
             &["mktree"],
             format!("100644 blob {blob}\t{FILE}\n").as_bytes(),
         )?;
-        let commit = self.made(&["commit-tree", &tree, "-m", "pelta"], b"")?;
+        self.made(&["commit-tree", &tree, "-m", "pelta"], b"")
+    }
+
+    pub fn send(&self, id: &str, commit: &str) -> Result<(), String> {
         self.push(&format!("{commit}:{REFS}{id}"))
     }
 
     pub fn take_down(&self, id: &str) -> Result<(), String> {
-        if self.list()?.contains_key(id) {
-            self.push(&format!(":{REFS}{id}"))?;
+        let name = format!("{REFS}{id}");
+        let is_there = || {
+            self.made(&["ls-remote", "--refs", &self.remote, &name], b"")
+                // The other side also answers with any name that ends like this one.
+                .map(|out| {
+                    out.lines()
+                        .any(|line| line.split('\t').nth(1) == Some(&name))
+                })
+        };
+        if is_there()? {
+            self.push(&format!(":{name}"))?;
+            if is_there()? {
+                return Err("it was not taken down".to_string());
+            }
         }
         Ok(())
     }
@@ -135,14 +167,26 @@ impl Courier {
             .lines()
             .filter_map(|line| line.split_once('\t'))
             .filter_map(|(commit, name)| Some((name.strip_prefix(REFS)?, commit)))
-            .filter(|(id, _)| id.bytes().all(|b| b.is_ascii_hexdigit()))
-            .take(MOST_PEOPLE)
+            .filter(|(id, _)| is_id(id, 16))
             .map(|(id, commit)| (id.to_string(), commit.to_string()))
             .collect())
     }
 
     /// Brings the states of these people here, to be read with `open`.
     pub fn fetch<'a>(&self, ids: impl Iterator<Item = &'a String>) -> Result<(), String> {
+        self.fetch_within(LIMIT, ids)
+    }
+
+    /// One whose state is too large to come in time fails alone.
+    pub fn fetch_one(&self, id: &String) -> Result<(), String> {
+        self.fetch_within(LIMIT_FOR_ONE, std::iter::once(id))
+    }
+
+    fn fetch_within<'a>(
+        &self,
+        limit: Duration,
+        ids: impl Iterator<Item = &'a String>,
+    ) -> Result<(), String> {
         let names: Vec<String> = ids.map(|id| format!("{REFS}{id}")).collect();
         let mut args = vec![
             "fetch",
@@ -156,7 +200,7 @@ impl Courier {
             &self.remote,
         ];
         args.extend(names.iter().map(String::as_str));
-        self.git(&args, b"").map(|_| ())
+        self.git_within(limit, &args, b"").map(|_| ())
     }
 
     pub fn open(&self, commit: &str) -> Option<Vec<u8>> {
@@ -178,16 +222,16 @@ pub enum Readers {
 /// Whether someone who is not signed in can read the repository at this address: found by asking
 /// for it without the person's sign-in. `nowhere` is a folder with no settings of theirs in it.
 pub fn readers(address: &str, nowhere: &Path) -> Readers {
-    let Some((host, path)) = place(address) else {
+    let Some(place) = place(address) else {
         return Readers::Some;
     };
-    let Some(host) = real_host(&host) else {
+    let Some((web, is_sure)) = place.on_the_web() else {
         return Readers::Unknown;
     };
     let mut command = Command::new("git");
     command
         .args(["-c", "credential.helper=", "-c", "core.askPass="])
-        .args(["ls-remote", &format!("https://{host}/{path}"), "HEAD"])
+        .args(["ls-remote", &web, "HEAD"])
         .current_dir(nowhere)
         .env("GIT_CEILING_DIRECTORIES", nowhere)
         .env("GIT_CONFIG_GLOBAL", nowhere.join("none"))
@@ -197,14 +241,14 @@ pub fn readers(address: &str, nowhere: &Path) -> Readers {
         Ok(_) => Readers::Anyone,
         Err(why) => {
             let why = why.to_lowercase();
+            // A refusal of any other kind may be meant for this computer, not for everyone.
             let turned_away = [
                 "could not read username",
                 "authentication failed",
                 "not found",
                 "returned error: 401",
-                "returned error: 403",
             ];
-            if turned_away.iter().any(|words| why.contains(words)) {
+            if is_sure && turned_away.iter().any(|words| why.contains(words)) {
                 Readers::Some
             } else {
                 Readers::Unknown
@@ -213,42 +257,105 @@ pub fn readers(address: &str, nowhere: &Path) -> Readers {
     }
 }
 
-/// The host and path of an address, or `None` for a folder on this computer.
-fn place(address: &str) -> Option<(String, String)> {
-    let (host, path) = match address.split_once("://") {
-        Some(("file", _)) => return None,
-        Some((_, rest)) => rest.split_once('/')?,
-        None => address
-            .split_once(':')
-            .filter(|(host, _)| host.len() > 1 && !host.contains(['/', '\\']))?,
-    };
-    let host = host.rsplit('@').next()?.split(':').next()?;
-    Some((host.to_string(), path.trim_matches('/').to_string()))
+#[derive(Debug, PartialEq)]
+struct Place {
+    /// As the address has it, and empty where it is written `host:path`.
+    scheme: String,
+    host: String,
+    port: Option<String>,
+    path: String,
 }
 
-/// A name without a dot in it is one the person gave the host in their ssh settings.
-fn real_host(host: &str) -> Option<String> {
-    if host.contains('.') {
-        return Some(host.to_string());
+/// `None` for a folder on this computer.
+fn place(address: &str) -> Option<Place> {
+    let address = address.split(['?', '#']).next()?;
+    let (scheme, host, path) = match address.split_once("://") {
+        Some(("file", _)) => return None,
+        Some((scheme, rest)) => {
+            let (host, path) = rest.split_once('/')?;
+            (scheme, host, path)
+        }
+        None => {
+            let (host, path) = address
+                .split_once(':')
+                .filter(|(host, _)| host.len() > 1 && !host.contains(['/', '\\']))?;
+            ("", host, path)
+        }
+    };
+    let host = host.rsplit('@').next()?;
+    let (host, port) = match host.rsplit_once(':') {
+        Some((host, port)) => (host, Some(port.to_string())),
+        None => (host, None),
+    };
+    Some(Place {
+        scheme: scheme.to_lowercase(),
+        host: host.to_string(),
+        port,
+        path: path.trim_matches('/').to_string(),
+    })
+}
+
+impl Place {
+    /// Where to ask for it as anyone would, and whether a refusal there is about this repository.
+    fn on_the_web(&self) -> Option<(String, bool)> {
+        if ["http", "https"].contains(&self.scheme.as_str()) {
+            let port = self
+                .port
+                .as_ref()
+                .map_or(String::new(), |port| format!(":{port}"));
+            return Some((
+                format!("{}://{}{port}/{}", self.scheme, self.host, self.path),
+                true,
+            ));
+        }
+        let (host, port) = self.behind_ssh()?;
+        // What answers on the web beside an ssh server of its own may be something else.
+        Some((format!("https://{host}/{}", self.path), port == "22"))
     }
-    if host.starts_with('-') {
-        return None;
+
+    /// The person may have given the host another name in their ssh settings.
+    fn behind_ssh(&self) -> Option<(String, String)> {
+        if self.host.starts_with('-') {
+            return None;
+        }
+        let mut command = Command::new("ssh");
+        command.args(["-G", &self.host]);
+        let settings = run(&mut command, b"", LIMIT)
+            .map(|out| String::from_utf8_lossy(&out).into_owned())
+            .unwrap_or_default();
+        let of = |name: &str| {
+            settings
+                .lines()
+                .find_map(|line| line.strip_prefix(name))
+                .map(str::to_string)
+        };
+        let host = of("hostname ").unwrap_or_else(|| self.host.clone());
+        let port = self.port.clone().or_else(|| of("port "));
+        // The same servers under the name that networks without port 22 have to use.
+        let host = match host.as_str() {
+            "ssh.github.com" => return Some(("github.com".to_string(), "22".to_string())),
+            "altssh.gitlab.com" => return Some(("gitlab.com".to_string(), "22".to_string())),
+            _ => host,
+        };
+        host.contains('.')
+            .then(|| (host, port.unwrap_or_else(|| "22".to_string())))
     }
-    let mut command = Command::new("ssh");
-    command.args(["-G", host]);
-    let settings = run(&mut command, b"", LIMIT).ok()?;
-    String::from_utf8(settings)
-        .ok()?
-        .lines()
-        .find_map(|line| line.strip_prefix("hostname "))
-        .filter(|name| name.contains('.'))
-        .map(str::to_string)
 }
 
 /// An address as people say it, with no sign-in that may be written in it.
 pub fn shown(address: &str) -> String {
     match place(address) {
-        Some((host, path)) => format!("{host}/{}", path.trim_end_matches(".git")),
+        Some(place) => {
+            let port = match (place.scheme.as_str(), place.port) {
+                ("http" | "https", Some(port)) => format!(":{port}"),
+                _ => String::new(),
+            };
+            format!(
+                "{}{port}/{}",
+                place.host,
+                place.path.trim_end_matches(".git")
+            )
+        }
         None => address.to_string(),
     }
 }
@@ -319,12 +426,13 @@ fn said(complaint: &str) -> String {
         .unwrap_or("git gave no reason");
     let line: Vec<String> = line
         .split_whitespace()
-        .map(
-            |word| match (word.split_once("://"), word.rsplit_once('@')) {
-                (Some((how, _)), Some((_, rest))) => format!("{how}://{rest}"),
-                _ => word.to_string(),
-            },
-        )
+        .map(|word| {
+            let Some((how, place)) = word.split_once("://") else {
+                return word.to_string();
+            };
+            let place = place.split('?').next().unwrap_or_default();
+            format!("{how}://{}", place.rsplit('@').next().unwrap_or_default())
+        })
         .collect();
     one_line(&line.join(" "), 200)
 }
@@ -343,9 +451,24 @@ mod tests {
         ] {
             assert_eq!(shown(address), "github.com/laf/shop", "{address}");
         }
+        assert_eq!(
+            shown("https://git.laf.com:8443/shop.git?private_token=abc"),
+            "git.laf.com:8443/shop"
+        );
         assert_eq!(place("/srv/shop.git"), None);
         assert_eq!(place("file:///srv/shop.git"), None);
         assert_eq!(place(r"C:\srv\shop.git"), None);
+    }
+
+    #[test]
+    fn a_repository_is_asked_for_at_its_own_port() {
+        let asked = place("http://kim:pw@git.laf.com:8443/shop.git")
+            .unwrap()
+            .on_the_web();
+        assert_eq!(
+            asked,
+            Some(("http://git.laf.com:8443/shop.git".to_string(), true))
+        );
     }
 
     #[test]
@@ -353,6 +476,10 @@ mod tests {
         assert_eq!(
             said("warning: x\nfatal: unable to access 'https://kim:ghp_1@github.com/laf/shop/': no route\n"),
             "fatal: unable to access 'https://github.com/laf/shop/': no route"
+        );
+        assert_eq!(
+            said("fatal: repository 'https://git.laf.com/shop.git?private_token=abc/' not found"),
+            "fatal: repository 'https://git.laf.com/shop.git not found"
         );
         assert_eq!(
             said("remote: Permission to laf/shop.git denied to kim.\nfatal: unable to access"),

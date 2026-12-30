@@ -15,12 +15,13 @@ it, so this time is added to every change it makes.
 
 | What runs | Median | 95th | 99th | Slowest |
 | --- | --- | --- | --- | --- |
-| The program starts and exits (`pelta --version`) | 1.30 ms | 1.48 ms | 1.66 ms | 1.84 ms |
-| The hook before a change, on a computer where Pelta was never used | 1.32 ms | 1.55 ms | 1.77 ms | 2.33 ms |
-| The hook before a change, in a shared project with 60 sessions on record | 2.07 ms | 2.48 ms | 2.81 ms | 4.00 ms |
-| The hook after a change, in the same project | 2.05 ms | 2.61 ms | 2.80 ms | 3.29 ms |
+| The program starts and exits (`pelta --version`) | 1.35 ms | 1.60 ms | 1.83 ms | 3.27 ms |
+| The hook before a change, on a computer where Pelta was never used | 1.38 ms | 1.65 ms | 1.91 ms | 4.32 ms |
+| The hook before a change, in a shared project with 60 sessions on record | 2.14 ms | 2.59 ms | 2.91 ms | 4.52 ms |
+| The hook after a change, in the same project | 1.98 ms | 2.36 ms | 2.65 ms | 7.45 ms |
 
-- 1,000 runs after 20 warm-up runs. A round before it gave medians of 1.29, 1.31, 2.08 and 1.93 ms.
+- 1,000 runs after 20 warm-up runs. Two rounds with the build before this one gave medians of 1.29 to
+  1.30, 1.31 to 1.32, 2.07 to 2.08 and 1.93 to 2.05 ms.
 - Linux 6.18 x86_64, 4 virtual cores (Intel Xeon 2.30 GHz), release build, 2026-12-30.
 - Pelta's own work is the difference from the first row: up to 0.8 ms.
 - No teammate had changes in these runs. Where one has changed the same file, the hook starts git
@@ -34,7 +35,7 @@ That no hook waits for the repository is tested, not measured:
 
 ## Binary size
 
-1.23 MB: `pelta` with the screen's page built in, Linux x86_64, glibc. Release profile: `opt-level = 3`,
+1.28 MB: `pelta` with the screen's page built in, Linux x86_64, glibc. Release profile: `opt-level = 3`,
 fat LTO, one codegen unit, `panic = "abort"`, stripped. 0.2.2 was 3.17 MB, most of it SQLite.
 
 ## The screen

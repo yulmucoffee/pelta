@@ -127,10 +127,13 @@ pub fn say(event: &str, reply: Reply, can: Can) -> Option<Value> {
     };
     match reply {
         Reply::Tell { agent, person } => {
-            let mut said = json!({"hookSpecificOutput": {
-                "hookEventName": event,
-                "additionalContext": agent
-            }});
+            let mut said = match agent {
+                "" => json!({}),
+                agent => json!({"hookSpecificOutput": {
+                    "hookEventName": event,
+                    "additionalContext": agent
+                }}),
+            };
             if let Some(person) = person {
                 said["systemMessage"] = json!(person);
             }

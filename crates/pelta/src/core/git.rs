@@ -133,6 +133,13 @@ pub fn address(cwd: &Path, remote: &str) -> Option<String> {
         .filter(|out| !out.is_empty())
 }
 
+/// Whether a push goes to another place than a fetch comes from.
+pub fn pushes_elsewhere(cwd: &Path, remote: &str) -> bool {
+    let push = text(cwd, &["remote", "get-url", "--push", "--all", remote]);
+    let fetch = address(cwd, remote);
+    push.map(|out| out.trim().to_string()) != fetch
+}
+
 /// What a branch holds that the main branch does not.
 #[derive(Default, Clone)]
 pub struct Pending {
