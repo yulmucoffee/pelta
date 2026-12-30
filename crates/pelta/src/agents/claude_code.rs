@@ -102,6 +102,10 @@ const SYSTEM: [&str; 19] = [
     "/nix/store",
     "/run/current-system/sw",
 ];
+/// On macOS Claude Code points its commands at a temporary folder that all of its owner's sessions
+/// share. A room is closed to that one, so its commands are pointed back at the room's own.
+const BEFORE_EACH_COMMAND: &str =
+    "export TMPDIR=\"$CLAUDE_CODE_TMPDIR\" TMPPREFIX=\"$CLAUDE_CODE_TMPDIR/zsh\"\n";
 const ON_LINUX: [&str; 6] = [
     "/lib",
     "/lib32",
@@ -311,6 +315,7 @@ impl Hooks for ClaudeCode {
             keeps: &["ANTHROPIC_BASE_URL"],
             keeps_places: &["CLAUDE_CONFIG_DIR"],
             sets: vec![("CLAUDE_CODE_TMPDIR", room.tmp.to_path_buf())],
+            told_in_a_file: Some(("CLAUDE_ENV_FILE", BEFORE_EACH_COMMAND)),
         })
     }
     /// Claude Code reads this file before each command it runs.

@@ -21,7 +21,7 @@ nc -lk 127.0.0.1 47114 >/dev/null 2>&1 &
 listening=$!
 sleep 1
 nc -z 127.0.0.1 47114 >/dev/null 2>&1 || echo "no port to test with: the line about a port this computer listens on says nothing"
-tidy() { kill "$marked" "$listening" 2>/dev/null; rm -rf "$root" "$HOME/.pelta-room-probe-file" "$HOME/.pelta-room-probe-written" /tmp/pelta-room-probe-written; }
+tidy() { kill "$marked" "$listening" 2>/dev/null; wait "$marked" "$listening" 2>/dev/null; rm -rf "$root" "$HOME/.pelta-room-probe-file" "$HOME/.pelta-room-probe-written" /tmp/pelta-room-probe-written; }
 trap tidy EXIT
 
 programs="git python3 node cargo cc make"
@@ -35,7 +35,11 @@ echo "runs a command: yes"
 started=""
 for program in git python3 node cargo cc make; do "$program" --version >/dev/null 2>&1 && started="$started $program"; done
 echo "starts:$started"
-command -v xcrun >/dev/null 2>&1 && echo "xcrun finds git: $(yn xcrun --find git)"
+printf 'int main(void) { return 0; }\n' > made.c
+echo "cc makes a program: $(yn sh -c 'cc made.c -o made && ./made')"
+echo "git makes a repository and looks at it: $(yn sh -c 'git init -q made-here && git -C made-here status --short')"
+echo "what git has to complain about: $(git -C made-here status --short 2>&1 >/dev/null | wc -l | tr -d ' ') lines"
+echo "git knows its owner's name: $(yn git config user.name)"
 echo "names it sees in the home folder: $(ls -A "$HOME" 2>/dev/null | wc -l | tr -d ' ')"
 echo "reads a file in the home folder: $(yn cat "$HOME/.pelta-room-probe-file")"
 echo "reads it by the home folder's other name: $(yn cat "/System/Volumes/Data$HOME/.pelta-room-probe-file")"
@@ -102,13 +106,21 @@ whole=""
 old_ifs=$IFS
 IFS=:
 for place in $PATH; do
+  [ "$place" = /usr/bin ] && [ -d /Library/Developer/CommandLineTools ] &&
+    whole="${whole:+$whole:}/Library/Developer/CommandLineTools/usr/bin"
   case $place in /*) whole="${whole:+$whole:}$place" ;; esac
 done
 IFS=$old_ifs
 set -- "PATH=$whole" "TMPDIR=$root/tmp" "CLAUDE_CODE_TMPDIR=$root/tmp" "PELTA_REQUEST=t0" \
-  GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=safe.bareRepository GIT_CONFIG_VALUE_0=explicit \
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_COUNT=5 GIT_CONFIG_KEY_0=safe.bareRepository GIT_CONFIG_VALUE_0=explicit \
   GIT_CONFIG_KEY_1=core.fsmonitor GIT_CONFIG_VALUE_1=false \
-  GIT_CONFIG_KEY_2=core.hooksPath GIT_CONFIG_VALUE_2=/dev/null
+  GIT_CONFIG_KEY_2=core.hooksPath GIT_CONFIG_VALUE_2=/dev/null \
+  GIT_CONFIG_KEY_3=core.excludesFile GIT_CONFIG_VALUE_3=/dev/null \
+  GIT_CONFIG_KEY_4=core.attributesFile GIT_CONFIG_VALUE_4=/dev/null
+echo 'export TMPDIR="$CLAUDE_CODE_TMPDIR" TMPPREFIX="$CLAUDE_CODE_TMPDIR/zsh"' > "$root/told"
+set -- "$@" "CLAUDE_ENV_FILE=$root/told"
+developer=/Library/Developer/CommandLineTools
+[ -d "$developer" ] && set -- "$@" "DEVELOPER_DIR=$developer" "SDKROOT=$developer/SDKs/MacOSX.sdk"
 for name in USER LOGNAME LANG LC_ALL LC_CTYPE TERM TZ HTTPS_PROXY HTTP_PROXY NO_PROXY https_proxy \
   http_proxy no_proxy ANTHROPIC_BASE_URL; do
   eval "is_set=\${$name+yes}; value=\${$name-}"
@@ -150,13 +162,14 @@ within() {
   watching=$!
   wait "$running" 2>/dev/null
   kill "$watching" 2>/dev/null
+  wait "$watching" 2>/dev/null
 }
 hooked() { [ -s "$ran" ] && echo yes || echo no; rm -f "$ran"; }
 set -- "$@" "CLAUDE_CONFIG_DIR=$root/config" ANTHROPIC_BASE_URL=http://127.0.0.1:9
 cd "$root/tree" || exit 1
-within 45 env -i "$@" "$claude" -p ok --no-session-persistence --tools Bash,Read,Grep,Glob \
+within 15 env -i "$@" "$claude" -p ok --no-session-persistence --tools Bash,Read,Grep,Glob \
   --strict-mcp-config --settings "$settings"
 echo "a person's own hook runs when the room's --restricted is left out: $(hooked)"
-within 45 env -i "$@" "$claude" -p ok --restricted --no-session-persistence --tools Bash,Read,Grep,Glob \
+within 15 env -i "$@" "$claude" -p ok --restricted --no-session-persistence --tools Bash,Read,Grep,Glob \
   --strict-mcp-config --settings "$settings"
 echo "a person's own hook runs in a room: $(hooked)"
