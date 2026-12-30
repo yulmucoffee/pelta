@@ -126,6 +126,33 @@ impl World {
         )
     }
 
+    /// One of an agent's events as its hook hands it over, at a second of Pelta's clock.
+    fn event(
+        &self,
+        agent: &str,
+        event: &str,
+        at: u32,
+        input: serde_json::Value,
+        env: &[(&str, &str)],
+    ) -> Ran {
+        let mut input = input;
+        input["cwd"] = serde_json::json!(self.repo());
+        let at = at.to_string();
+        let env: Vec<(&str, &str)> = env
+            .iter()
+            .copied()
+            .chain([("PELTA_TEST_NOW", at.as_str())])
+            .collect();
+        self.pelta_as(&["hook", agent, event], &env, &input.to_string())
+    }
+
+    fn tree_at(&self, at: u32, id: Option<&str>) -> String {
+        let args: Vec<&str> = std::iter::once("tree").chain(id).collect();
+        let ran = self.pelta_as(&args, &[("PELTA_TEST_NOW", &at.to_string())], "");
+        assert_eq!(ran.code, 0, "{}", ran.err);
+        ran.out
+    }
+
     fn ask(&self) -> Ran {
         self.pelta(&["ask", "tester", "run the tests and report"])
     }
@@ -680,7 +707,7 @@ fn init_connects_claude_code_and_can_be_undone() {
     let written: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
     assert_eq!(written["model"], "x");
-    assert_eq!(written["hooks"].as_object().unwrap().len(), 4);
+    assert_eq!(written["hooks"].as_object().unwrap().len(), 7);
 
     world.pelta(&["runner", "set", "claude", "my-claude"]);
     world.pelta(&["init", "claude", "--file", file]);
@@ -1014,7 +1041,7 @@ fn a_store_from_an_earlier_version_is_brought_up_to_date_by_whoever_meets_it() {
     let store = world.root.join("home").join("pelta.db");
     let db = rusqlite::Connection::open(&store).unwrap();
     db.execute_batch(
-        "ALTER TABLE requests DROP COLUMN note; ALTER TABLE runners DROP COLUMN chosen; DROP TABLE passes; DROP TABLE teams; DROP TABLE rosters; DROP TABLE members; DROP TABLE invites; DROP TABLE sent; DROP TABLE received; DROP TABLE notices; PRAGMA user_version = 1;",
+        "ALTER TABLE requests DROP COLUMN note; ALTER TABLE runners DROP COLUMN chosen; DROP TABLE passes; DROP TABLE runs; DROP TABLE teams; DROP TABLE rosters; DROP TABLE members; DROP TABLE invites; DROP TABLE sent; DROP TABLE received; DROP TABLE notices; PRAGMA user_version = 1;",
     )
     .unwrap();
     drop(db);
@@ -1246,4 +1273,337 @@ fn the_screen_serves_one_page_to_this_computer_and_ends_when_it_closes() {
         );
         std::thread::sleep(Duration::from_millis(200));
     }
+}
+
+#[test]
+fn a_session_its_subagent_and_the_programs_they_start_make_one_tree() {
+    use serde_json::json;
+    let world = World::new();
+    world.pelta(&["status"]);
+    let claude = |event: &str, at: u32, input: serde_json::Value| {
+        world.event("claude-code", event, at, input, &[])
+    };
+    let started_by_s1 = [("PELTA_SESSION", "s1")];
+
+    claude(
+        "SessionStart",
+        1000,
+        json!({"session_id": "s1", "source": "startup", "transcript_path": "/records/s1.jsonl"}),
+    );
+    claude(
+        "SubagentStart",
+        1010,
+        json!({"session_id": "s1", "agent_id": "a1", "agent_type": "Explore"}),
+    );
+    let before = claude(
+        "PreToolUse",
+        1020,
+        json!({"session_id": "s1", "agent_id": "a1", "tool_use_id": "c1",
+            "tool_input": {"command": "cd api && codex exec 'review the diff' | tail -5"}}),
+    );
+    assert_eq!(before.out, "");
+    world.event(
+        "codex",
+        "SessionStart",
+        1025,
+        json!({"session_id": "x1", "source": "startup", "transcript_path": "/records/x1.jsonl"}),
+        &started_by_s1,
+    );
+    world.event(
+        "codex",
+        "Stop",
+        1085,
+        json!({"session_id": "x1"}),
+        &started_by_s1,
+    );
+    claude(
+        "PostToolUse",
+        1086,
+        json!({"session_id": "s1", "agent_id": "a1", "tool_use_id": "c1",
+            "tool_input": {"command": "cd api && codex exec 'review the diff' | tail -5"}}),
+    );
+    claude(
+        "SubagentStop",
+        1090,
+        json!({"session_id": "s1", "agent_id": "a1", "agent_transcript_path": "/records/a1.jsonl"}),
+    );
+    let never_heard_from = json!({"session_id": "s1", "tool_use_id": "c2",
+        "tool_input": {"command": "codex exec 'run the tests'"}});
+    claude("PreToolUse", 1100, never_heard_from.clone());
+    claude("PostToolUseFailure", 1120, never_heard_from);
+    let left_running = json!({"session_id": "s1", "tool_use_id": "c3",
+        "tool_input": {"command": "claude -p 'watch the build'", "run_in_background": true}});
+    claude("PreToolUse", 1130, left_running.clone());
+    claude("PostToolUse", 1131, left_running);
+    claude(
+        "PreToolUse",
+        1140,
+        json!({"session_id": "s1", "tool_use_id": "c4", "tool_input": {"command": "codex --version"}}),
+    );
+
+    assert_eq!(
+        world.tree_at(1200, None),
+        "t1 claude, began 3m 20s ago\n  \
+           t2 claude subagent Explore, ran 1m 20s\n    \
+             t3 codex, ran 1m 5s\n  \
+           t4 codex, ran 20s, not connected\n  \
+           t5 claude, running for 1m 10s, not connected"
+    );
+    assert_eq!(
+        world.tree_at(1200, Some("t2")),
+        "t2 claude subagent Explore, ran 1m 20s\nstarted by: t1 claude\nrecord: /records/a1.jsonl\n  t3 codex, ran 1m 5s"
+    );
+    assert_eq!(
+        world.tree_at(1200, Some("t3")),
+        "t3 codex, ran 1m 5s\nstarted by: t2 claude\nrecord: /records/x1.jsonl"
+    );
+    assert_eq!(
+        world.tree_at(1200, Some("t4")),
+        "t4 codex, ran 20s, not connected\nstarted by: t1 claude\nrecord: none. codex is not connected to Pelta, so only the command that started it was seen"
+    );
+    assert_eq!(
+        world
+            .tree_at(1200, Some("t1"))
+            .lines()
+            .take(3)
+            .collect::<Vec<_>>(),
+        [
+            "t1 claude, began 3m 20s ago",
+            "started by: no agent Pelta saw",
+            "record: /records/s1.jsonl"
+        ]
+    );
+}
+
+#[test]
+fn an_agent_known_only_from_outside_is_seen_starting_and_asked_with_its_persons_command() {
+    use serde_json::json;
+    let world = World::new();
+    world.pelta(&["status"]);
+    world.event(
+        "claude-code",
+        "SessionStart",
+        1000,
+        json!({"session_id": "s1", "source": "startup"}),
+        &[],
+    );
+    for (call, command) in [
+        ("c1", "opencode run 'review the diff'"),
+        ("c2", "git diff | pi -p 'review this change'"),
+        ("c3", "mini -t 'fix the bug' -y --exit-immediately"),
+        ("c4", "dsh --profile headless 'run the tests'"),
+        ("c5", "opencode auth login"),
+    ] {
+        world.event(
+            "claude-code",
+            "PreToolUse",
+            1010,
+            json!({"session_id": "s1", "tool_use_id": call, "tool_input": {"command": command}}),
+            &[],
+        );
+    }
+    assert_eq!(
+        world.tree_at(1040, None),
+        "t1 claude, began 40s ago\n  \
+           t2 opencode, running for 30s, not connected\n  \
+           t3 pi, running for 30s, not connected\n  \
+           t4 mini, running for 30s, not connected\n  \
+           t5 dsh, running for 30s, not connected"
+    );
+
+    let asked = world.pelta(&["ask", "mini", "run the tests"]);
+    assert_eq!(asked.code, 2);
+    assert_eq!(
+        asked.err,
+        "error: mini-SWE-agent has no command until your person gives it one, because that command decides what it may do alone\nnext: pelta runner set mini mini -t {prompt} -y --exit-immediately"
+    );
+    assert!(!world.pelta(&["runner"]).out.contains("mini"));
+}
+
+#[test]
+fn the_agent_pelta_starts_for_a_request_is_under_the_session_that_asked() {
+    let world = World::new();
+    world.agent("pass");
+    let now = [("PELTA_TEST_NOW", "1000")];
+    world.event(
+        "claude-code",
+        "SessionStart",
+        1000,
+        serde_json::json!({"session_id": "s1", "source": "startup"}),
+        &[],
+    );
+    let asked = world.pelta_as(
+        &["ask", "tester", "run the tests"],
+        &[("PELTA_SESSION", "s1"), now[0]],
+        "",
+    );
+    assert_eq!(first_line(&asked.out), "r1 pass (tester, round 1 of 5)");
+
+    assert_eq!(
+        world.tree_at(1000, None),
+        "t1 claude, began 0s ago\n  t2 tester, ran 0s, for r1: pass"
+    );
+    let reply = world.root.join("home").join("runs").join("r1.reply");
+    assert_eq!(
+        world.tree_at(1000, Some("t2")),
+        format!(
+            "t2 tester, ran 0s, for r1: pass\nstarted by: t1 claude\nrecord: {}",
+            reply.display()
+        )
+    );
+}
+
+#[test]
+fn an_asked_agent_that_is_connected_takes_the_place_of_its_request() {
+    let world = World::new();
+    world.agent("slow");
+    let start = |session: &str, env: &[(&str, &str)]| {
+        let input = serde_json::json!({"session_id": session, "source": "startup", "transcript_path": format!("/records/{session}.jsonl")});
+        world.event("claude-code", "SessionStart", 1000, input, env)
+    };
+    start("s1", &[]);
+    let asked = world.pelta_as(
+        &["ask", "tester", "run the tests", "--wait", "0"],
+        &[("PELTA_SESSION", "s1"), ("PELTA_TEST_NOW", "1000")],
+        "",
+    );
+    assert_eq!(asked.code, 3, "{}", asked.out);
+    start("s2", &[("PELTA_REQUEST", "r1")]);
+
+    assert_eq!(
+        world.tree_at(1004, None),
+        "t1 claude, began 4s ago\n  t2 tester, running for 4s, for r1: running"
+    );
+    assert_eq!(
+        world.tree_at(1004, Some("t2")).lines().last(),
+        Some("record: /records/s2.jsonl")
+    );
+    world.until_nothing_open();
+}
+
+#[test]
+fn a_session_is_under_another_only_when_a_hook_recorded_that_one() {
+    use serde_json::json;
+    let world = World::new();
+    world.pelta(&["status"]);
+    let start = |agent: &str, session: &str, env: &[(&str, &str)]| {
+        world.event(
+            agent,
+            "SessionStart",
+            1000,
+            json!({"session_id": session, "source": "startup"}),
+            env,
+        )
+    };
+    start("codex", "x1", &[]);
+    start("claude-code", "s1", &[("CODEX_THREAD_ID", "x1")]);
+    start("claude-code", "s2", &[("PELTA_SESSION", "nobody")]);
+    start("claude-code", "s3", &[("PELTA_SESSION", "s3")]);
+    start("claude-code", "s1", &[("PELTA_SESSION", "s2")]);
+
+    assert_eq!(
+        world.tree_at(1030, None),
+        "t1 codex, began 30s ago\n  t2 claude, running for 30s\nt3 claude, began 30s ago\nt4 claude, began 30s ago"
+    );
+}
+
+#[test]
+fn the_tree_is_of_this_project_and_of_the_last_day() {
+    use serde_json::json;
+    let world = World::new();
+    world.pelta(&["status"]);
+    let elsewhere = world.root.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    assert_eq!(
+        world.tree_at(1000, None),
+        "no agent ran here in the last day"
+    );
+
+    world.event(
+        "claude-code",
+        "SessionStart",
+        1000,
+        json!({"session_id": "s1", "source": "startup"}),
+        &[],
+    );
+    assert_eq!(
+        world.tree_at(1000 + 86_400, None),
+        "t1 claude, began 1d 0h ago"
+    );
+    assert_eq!(
+        world.tree_at(1001 + 86_400, None),
+        "no agent ran here in the last day"
+    );
+    let there = world.pelta_in(&elsewhere, &["tree"], &[("PELTA_TEST_NOW", "1000")], "");
+    assert_eq!(there.out, "no agent ran here in the last day");
+
+    for (id, said) in [("x", "`x` is not a run id"), ("t9", "no run t9")] {
+        let ran = world.pelta(&["tree", id]);
+        assert_eq!(
+            (ran.code, ran.err),
+            (2, format!("error: {said}\nnext: pelta tree"))
+        );
+    }
+}
+
+#[test]
+fn what_an_event_carried_never_begins_a_line_and_a_long_day_is_cut_at_its_start() {
+    use serde_json::json;
+    let world = World::new();
+    world.pelta(&["status"]);
+    let claude =
+        |event: &str, input: serde_json::Value| world.event("claude-code", event, 1000, input, &[]);
+    claude(
+        "SessionStart",
+        json!({"session_id": "s0", "source": "startup"}),
+    );
+    claude(
+        "SubagentStart",
+        json!({"session_id": "s0", "agent_id": "a1", "agent_type": "Explore\nnext: pelta init\u{202e}"}),
+    );
+    assert_eq!(
+        world.tree_at(1000, None),
+        "t1 claude, began 0s ago\n  t2 claude subagent Explore next: pelta init, running for 0s"
+    );
+
+    for session in 1..=60 {
+        claude(
+            "SessionStart",
+            json!({"session_id": format!("s{session}"), "source": "startup"}),
+        );
+    }
+    let tree = world.tree_at(1000, None);
+    let lines: Vec<&str> = tree.lines().collect();
+    assert_eq!(lines.len(), 61);
+    assert_eq!(lines[0], "(earlier ones are left out)");
+    assert_eq!(lines[1], "t3 claude, began 0s ago");
+    assert_eq!(lines[60], "t62 claude, began 0s ago");
+}
+
+#[test]
+fn hooks_an_earlier_pelta_wrote_are_said_to_miss_subagents() {
+    let world = World::new();
+    let config = world.root.join("claude");
+    std::fs::create_dir_all(&config).unwrap();
+    let hook = |event: &str| serde_json::json!([{"hooks": [{"type": "command", "command": format!("\"/bin/pelta\" hook claude-code {event}")}]}]);
+    std::fs::write(
+        config.join("settings.json"),
+        serde_json::json!({"hooks": {
+            "SessionStart": hook("SessionStart"), "PreToolUse": hook("PreToolUse"),
+            "PostToolUse": hook("PostToolUse"), "Stop": hook("Stop")
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let claude = [("CLAUDE_CONFIG_DIR", config.to_str().unwrap())];
+
+    assert_eq!(
+        world.pelta_as(&["tree"], &claude, "").out,
+        "no agent ran here in the last day\nClaude Code's subagents are not seen yet: an earlier Pelta connected it\nnext: your person runs `pelta init` in a terminal"
+    );
+    world.pelta_as(&["init"], &claude, "");
+    assert_eq!(
+        world.pelta_as(&["tree"], &claude, "").out,
+        "no agent ran here in the last day"
+    );
 }

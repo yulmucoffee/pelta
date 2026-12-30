@@ -8,6 +8,7 @@ cargo run --release -p pelta-probe -- target/release/pelta 1000   # hook time an
 measure/loop/run.sh "<what to tell the fixing agent>"             # the loop with real agents
 measure/claude-code/run.sh                                        # the Claude Code checks
 measure/room/run.sh                                               # what a room lets its agent reach
+measure/tree/run.sh                                               # the tree with a real session
 ```
 
 ## The loop with real agents
@@ -63,6 +64,13 @@ events and waits for it, so this time is added to every tool call.
   1.25, 1.31 to 1.32 and 1.56 to 1.61 ms, and with the finished check 1.26 to 1.27, 1.31 to 1.34
   and 1.61 to 1.64 ms. The file grew by 54 KB, most of it the hash and the random numbers behind
   that check.
+- After the tree was added, 1,000 runs each, twice, in turn with the build before it on a slower
+  day for this machine: 1.66 to 1.67, 1.66 to 1.68 and 2.10 to 2.14 ms, against 1.68, 1.70 to 1.82
+  and 2.03 to 2.18 ms. The event before a command that neither runs Pelta nor starts an agent:
+  1.77 to 1.93 ms in both builds, 300 runs each, twice. Two events write one row more than before.
+  A session's start: 4.11 to 4.18 ms, against 3.99 to 4.16 ms. The event before a command that
+  starts another agent: 4.00 to 4.11 ms, where the build before did nothing in 1.86 to 1.90 ms.
+  The file grew by 65 KB.
 - After teams were added, 1,000 runs each, three times in turn with an older build: 1.31 to 1.33,
   1.36 to 1.40 and 1.67 to 1.71 ms, against 1.30 to 1.33, 1.37 to 1.39 and 1.68 to 1.69 ms for the
   older build. Nothing is added on a computer that is in no team. On one that is, the hook at the
@@ -74,7 +82,8 @@ events and waits for it, so this time is added to every tool call.
   15 ms); the other two gave 1.27 to 1.32, 1.33 to 1.35 and 1.68 to 1.70 ms. The hook looks for what
   a teammate's request has to tell this computer's person in the same question to the store that
   looks for an answer.
-- Linux 6.18 x86_64, 4 virtual cores (Intel Xeon 2.30 GHz), release build, 2026-12-29.
+- Linux 6.18 x86_64, 4 virtual cores (Intel Xeon 2.30 GHz), release build, 2026-12-29 and, for
+  the tree, 2026-12-30.
 - Pelta's own work is the difference from the first row: up to 0.35 ms.
 - The `check` workflow prints the same three rows for Linux, macOS and Windows runners on every pull
   request. Starting a process alone took about 0.7 ms, 2 ms and 4 ms there in earlier runs, so the
@@ -83,10 +92,10 @@ events and waits for it, so this time is added to every tool call.
 
 ## Binary size
 
-3.61 MB (3,613,176 bytes): `pelta` with SQLite and the screen's page built in, Linux x86_64, glibc.
+3.68 MB (3,681,656 bytes): `pelta` with SQLite and the screen's page built in, Linux x86_64, glibc.
 Release profile: `opt-level = 3`, fat LTO, one codegen unit, `panic = "abort"`, stripped. It was
-3.09 MB before teams: signing, sealing and the team's commands are 0.34 MB, and requests between
-teammates 0.18 MB.
+3.16 MB before teams: signing, sealing and the team's commands are 0.35 MB, and requests between
+teammates 0.17 MB.
 
 ## A team's repository
 
@@ -147,6 +156,24 @@ and `socat`, 2026-12-29, two runs with the same results.
   `measure/screen/run.sh` repeats it. After that a repository is read again only when a branch or a
   tag of it moved. At most 64 repositories are read.
 - Not tried: Safari, Firefox, Windows. The page was opened in Chromium on Linux.
+
+## The tree
+
+Claude Code 2.1.358, model `claude-haiku-5-5`, non-interactive, Linux, 2026-12-30.
+`measure/tree/run.sh` runs it: a session is told to hand one shell command to a subagent, the
+subagent starts another Claude Code with that command, and the session then starts one with an
+option that does not exist.
+
+- Two runs. Both gave four lines: the session, the subagent under it, the second Claude Code under
+  the subagent, and the one that failed under the session as `not connected`, ended when its
+  command failed. The first three each named a record, and each file was there.
+- What links them was read from the events themselves, one run each: a subagent's start and end
+  carry its id, its kind and where its record is; a command a subagent runs carries that subagent's
+  id; a Claude Code started from a session's shell finds that session's name in its environment as
+  its own first hook runs; a command that fails is told in an event of its own, and one left in the
+  background says so as it returns.
+- Not tried: Codex on either side, a subagent that starts a subagent, a session resumed on another
+  day, macOS and Windows.
 
 ## Claude Code
 
