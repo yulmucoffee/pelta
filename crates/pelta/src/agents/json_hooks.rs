@@ -1,4 +1,4 @@
-//! The hooks Claude Code and Codex both have: the same events, written in a JSON file under a
+//! The hooks Claude Code, Codex and Grok all have: the same events, written in a JSON file under a
 //! `hooks` key, each receiving and answering in JSON with the same field names.
 
 use crate::core::agent::{Event, Moment, Reply};
@@ -6,8 +6,9 @@ use serde_json::{json, Map, Value};
 use std::path::Path;
 use std::time::Duration;
 
-/// How long an agent waits for a hook that hangs, in seconds. One that works takes a few milliseconds.
-const PATIENCE: u32 = 5;
+/// How long an agent waits for a hook that hangs, in seconds. One that works takes a few milliseconds,
+/// and Codex warns its person of more at the end of a session.
+const PATIENCE: u32 = 3;
 
 /// How long a command is taken to have run where the agent does not say.
 const UNTOLD: Duration = Duration::from_secs(2);
@@ -21,7 +22,7 @@ pub struct Entry {
     is_beside: bool,
 }
 
-const fn hook(event: &'static str, tools: Option<&'static str>) -> Entry {
+pub const fn hook(event: &'static str, tools: Option<&'static str>) -> Entry {
     Entry {
         event,
         tools,
@@ -29,30 +30,31 @@ const fn hook(event: &'static str, tools: Option<&'static str>) -> Entry {
     }
 }
 
-const fn beside(event: &'static str, tools: Option<&'static str>) -> Entry {
-    Entry {
-        event,
-        tools,
-        is_beside: true,
+impl Entry {
+    pub const fn beside(self) -> Entry {
+        Entry {
+            is_beside: true,
+            ..self
+        }
     }
 }
 
 /// Codex matches these names too, though it then calls the tool that ran `apply_patch`.
 pub const EVERY_AGENT: &[Entry] = &[
-    beside("SessionStart", None),
+    hook("SessionStart", None).beside(),
     hook("UserPromptSubmit", None),
-    beside("UserPromptSubmit", None),
+    hook("UserPromptSubmit", None).beside(),
     hook("PreToolUse", Some("Edit|Write|NotebookEdit|Read|Bash")),
     hook("PostToolUse", Some("Bash")),
-    beside("PostToolUse", Some("Edit|Write|NotebookEdit|Bash")),
+    hook("PostToolUse", Some("Edit|Write|NotebookEdit|Bash")).beside(),
     hook("Stop", None),
-    beside("Stop", None),
+    hook("Stop", None).beside(),
     hook("SessionEnd", None),
 ];
 /// For an agent that has an event of its own for a command that failed.
 pub const TOLD_OF_FAILURES: &[Entry] = &[
     hook("PostToolUseFailure", Some("Bash")),
-    beside("PostToolUseFailure", Some("Bash")),
+    hook("PostToolUseFailure", Some("Bash")).beside(),
 ];
 
 /// Where one agent keeps its hooks, and which.
@@ -72,6 +74,16 @@ impl Hooks {
 
     pub fn disconnect(&self, file: &Path) -> Result<(), String> {
         change(file, self, None)
+    }
+
+    /// For a file that is Pelta's alone.
+    pub fn remove(&self, file: &Path) -> Result<(), String> {
+        self.disconnect(file)?;
+        if read_file(file)? == json!({}) && file.exists() {
+            std::fs::remove_file(file)
+                .map_err(|e| format!("cannot remove {}: {e}", file.display()))?;
+        }
+        Ok(())
     }
 
     pub fn is_connected(&self, file: &Path) -> bool {
@@ -102,12 +114,24 @@ impl Hooks {
             .flat_map(|(event, groups)| groups.iter().map(move |group| (event, group)))
             .filter(|(_, group)| is_ours(group, self.id))
             .map(|(event, group)| {
-                let is_beside = group.pointer("/hooks/0/async") == Some(&Value::Bool(true));
+                let command = group.pointer("/hooks/0/command").and_then(Value::as_str);
+                let is_beside = command.is_some_and(|command| command.contains(" tend "));
                 let tools = group.get("matcher").and_then(Value::as_str);
                 (event.as_str(), tools, is_beside)
             })
             .collect()
     }
+}
+
+/// Claude Code's settings say which plugins are on. Whichever marketplace it came from counts.
+pub fn has_the_plugin(file: &Path) -> bool {
+    read_file(file).is_ok_and(|settings| {
+        let plugins = settings.get("enabledPlugins").and_then(Value::as_object);
+        plugins
+            .into_iter()
+            .flatten()
+            .any(|(name, is_on)| name.starts_with("pelta@") && is_on == true)
+    })
 }
 
 pub fn read<'a>(event: &str, input: &'a Value) -> Option<Event<'a>> {
@@ -118,8 +142,9 @@ pub fn read<'a>(event: &str, input: &'a Value) -> Option<Event<'a>> {
     let moment = match (event, tool) {
         ("SessionStart", _) => Moment::Started,
         ("UserPromptSubmit", _) => Moment::Prompted,
-        ("PreToolUse", "Bash") => Moment::Command(command),
+        ("PreToolUse", "Bash" | "run_terminal_command") => Moment::Command(command),
         ("PreToolUse", "Read") => Moment::Reading(given("/tool_input/file_path")?),
+        ("PreToolUse", "read_file") => Moment::Reading(given("/tool_input/target_file")?),
         ("PreToolUse", _) => Moment::Editing {
             files: files(input),
             text: ["content", "new_string", "new_source", "command"]
@@ -127,9 +152,9 @@ pub fn read<'a>(event: &str, input: &'a Value) -> Option<Event<'a>> {
                 .find_map(|name| input.get("tool_input")?.get(name)?.as_str())
                 .unwrap_or_default(),
         },
-        ("PostToolUse" | "PostToolUseFailure", "Bash") => Moment::Ran {
+        ("PostToolUse" | "PostToolUseFailure", "Bash" | "run_terminal_command") => Moment::Ran {
             line: command,
-            failed: event == "PostToolUseFailure",
+            failed: event == "PostToolUseFailure" || exit_code(input).is_some_and(|code| code != 0),
             output: output(input),
             took: input
                 .get("duration_ms")
@@ -154,6 +179,7 @@ fn output(input: &Value) -> String {
         "/tool_response",
         "/tool_response/stdout",
         "/tool_response/stderr",
+        "/tool_response/output_for_prompt",
         "/error",
     ];
     let printed: Vec<&str> = printed
@@ -161,6 +187,10 @@ fn output(input: &Value) -> String {
         .filter_map(|part| input.pointer(part)?.as_str())
         .collect();
     printed.join("\n")
+}
+
+fn exit_code(input: &Value) -> Option<i64> {
+    input.pointer("/tool_response/exit_code")?.as_i64()
 }
 
 /// The files a tool changes: one it names, or those a patch names line by line.
@@ -232,7 +262,11 @@ fn change(file: &Path, hooks: &Hooks, exe: Option<&str>) -> Result<(), String> {
             file.display()
         )
     })?;
+    let before = root.clone();
     edit(root, hooks, exe);
+    if *root == before {
+        return Ok(());
+    }
     write_file(file, &settings)
 }
 
@@ -312,15 +346,15 @@ fn edit(root: &mut Map<String, Value>, ours: &Hooks, exe: Option<&str>) {
 }
 
 fn group(entry: &Entry, id: &str, exe: &str) -> Value {
-    let what = if entry.is_beside { "tend" } else { "hook" };
-    let mut hook = json!({
-        "type": "command",
-        "command": format!("\"{exe}\" {what} {id} {}", entry.event),
-    });
-    match entry.is_beside {
-        true => hook["async"] = json!(true),
-        false => hook["timeout"] = json!(PATIENCE),
-    }
+    let event = entry.event;
+    // Not every agent has a word for a hook it does not wait for, and those that do end it when they
+    // end. The shell puts it aside in all of them. What a shell puts aside has nothing to read, unless
+    // it is handed over under another number.
+    let command = match entry.is_beside {
+        true => format!("{{ \"{exe}\" tend {id} {event} <&3 >/dev/null 2>&1 & }} 3<&0"),
+        false => format!("\"{exe}\" hook {id} {event}"),
+    };
+    let hook = json!({"type": "command", "command": command, "timeout": PATIENCE});
     let mut group = Map::new();
     if let Some(tools) = entry.tools {
         group.insert("matcher".into(), json!(tools));
@@ -356,15 +390,15 @@ mod tests {
         assert_eq!(
             root["hooks"]["SessionEnd"],
             json!([
-                {"hooks": [{"type": "command", "command": "\"/bin/pelta\" hook claude-code SessionEnd", "timeout": 5}]},
-                {"hooks": [{"type": "command", "command": "\"/bin/pelta\" hook codex SessionEnd", "timeout": 5}]},
+                {"hooks": [{"type": "command", "command": "\"/bin/pelta\" hook claude-code SessionEnd", "timeout": 3}]},
+                {"hooks": [{"type": "command", "command": "\"/bin/pelta\" hook codex SessionEnd", "timeout": 3}]},
             ])
         );
         assert_eq!(
             root["hooks"]["PostToolUseFailure"][1],
             json!({
                 "matcher": "Bash",
-                "hooks": [{"type": "command", "command": "\"/bin/pelta\" tend claude-code PostToolUseFailure", "async": true}]
+                "hooks": [{"type": "command", "command": "{ \"/bin/pelta\" tend claude-code PostToolUseFailure <&3 >/dev/null 2>&1 & } 3<&0", "timeout": 3}]
             })
         );
         edit(root, &CODEX, None);
@@ -385,6 +419,63 @@ mod tests {
         CODEX.disconnect(&file).unwrap();
         assert_eq!(read_file(&file).unwrap(), json!({}));
         std::fs::remove_file(file).unwrap();
+    }
+
+    /// The plugin names no program: it runs the one on this computer, wherever that is.
+    fn in_the_plugin(hooks: &Hooks) -> Value {
+        const NONE_HERE: &str =
+            r#"echo '{"systemMessage":"Pelta: one step is left. Tell your agent: Install Pelta"}'"#;
+        let mut root = Map::new();
+        edit(&mut root, hooks, Some("$p"));
+        let events = root["hooks"].as_object_mut().unwrap();
+        for (event, groups) in events {
+            for group in groups.as_array_mut().unwrap() {
+                let command = &mut group["hooks"][0]["command"];
+                let run = command
+                    .as_str()
+                    .unwrap()
+                    .replace("\"$p\"", "PELTA_PLUGIN=1 \"$p\"");
+                let none = match event.as_str() {
+                    "SessionStart" => format!("{{ {NONE_HERE}; exit 0; }}"),
+                    _ => "exit 0".to_string(),
+                };
+                *command = json!(format!(
+                    "p=\"$HOME/.local/bin/pelta\"; [ -x \"$p\" ] || p=$(command -v pelta) || {none}; {run}"
+                ));
+            }
+        }
+        Value::Object(root)
+    }
+
+    #[test]
+    fn the_plugin_has_the_hooks_that_init_writes() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugin");
+        for hooks in [CLAUDE, CODEX] {
+            let file = folder.join(format!("hooks/{}.json", hooks.id));
+            let wanted = in_the_plugin(&hooks);
+            if std::env::var_os("PELTA_WRITE_PLUGIN").is_some() {
+                write_file(&file, &wanted).unwrap();
+            }
+            assert_eq!(
+                read_file(&file).unwrap(),
+                wanted,
+                "PELTA_WRITE_PLUGIN=1 cargo test the_plugin_has writes them anew"
+            );
+        }
+    }
+
+    #[test]
+    fn the_plugin_says_one_version_everywhere() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugin");
+        let version = |agent: &str| {
+            let file = folder.join(format!(".{agent}-plugin/plugin.json"));
+            read_file(&file).unwrap()["version"].clone()
+        };
+        assert_eq!(version("claude"), version("codex"));
+        if let Ok(release) = std::fs::read_to_string(folder.join("skills/pelta/release.txt")) {
+            let tag = format!("v{}", version("claude").as_str().unwrap());
+            assert_eq!(release.lines().next(), Some(tag.as_str()));
+        }
     }
 
     fn moment(event: &str, input: &Value) -> Option<String> {

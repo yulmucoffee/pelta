@@ -218,7 +218,11 @@ fn signer(signatures: &str) -> Option<&'static str> {
     let signatures = signatures.to_ascii_lowercase();
     agent::all()
         .iter()
-        .find(|agent| signatures.contains(agent.signs_as()))
+        .find(|agent| {
+            agent
+                .signs_as()
+                .is_some_and(|mail| signatures.contains(mail))
+        })
         .map(|agent| agent.name())
 }
 

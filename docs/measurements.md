@@ -27,6 +27,8 @@ after each command, before each change and each file it reads, and at the start 
 - Linux 6.18 x86_64, 4 virtual cores, release build, 2026-12-30.
 - The `check` workflow prints the same rows for Linux, macOS and Windows runners on every pull
   request. The target is the program's own work, not a fixed total.
+- On a Mac (arm64, macOS 26.7, 300 runs, 2026-12-30) the medians were 1.20, 1.23, 1.36 and 1.50 ms, and
+  the slowest 1.72 ms.
 - What asks git runs beside the agent, as `pelta tend`, and is not in these numbers.
 - Not measured: a cold first run.
 
@@ -64,8 +66,23 @@ shows what Codex passes on, not what a model does with it. One run, 2026-12-30, 
   the model was sent.
 - The sandbox does not let a command write to `~/.pelta`. `pelta goal` and `pelta learned` said what
   they should, because the hook, which is outside the sandbox, had written it down.
-- A signed-in Codex on macOS ran test hooks of the same kinds and passed on what they said. Pelta's own
-  hooks have not been run there yet.
+- Signed in, on macOS, with the plugin, 2026-12-30: one session, after Claude Code had noted a goal and a
+  rule. It was told both, took the work over with `pelta later start` and called the shared function the
+  rule was about. That it called it because of the rule is not shown. Its hooks were allowed with
+  `--dangerously-bypass-hook-trust`; in a session without that no hook ran and nothing was written.
+- Afterwards Claude Code was told what Codex had left off.
+
+## Grok
+
+`grok 1.0.122` on Linux with a stand-in for the model that sends a fixed list of steps. 2026-12-30.
+
+- What Pelta says before a tool runs and after a command reached the model. What a hook says when the
+  person sends something does not: Grok drops it. So what another agent put to it is told at its first
+  tool.
+- Grok also runs the hooks it finds in Claude Code's settings. Those say and write nothing there.
+- A hook that nobody waits for goes on after the program has ended. The same was seen with Claude Code
+  2.1.358 and `codex-cli 0.163.0`, with a test hook that takes 3 seconds.
+- No real model has worked with it yet.
 
 ## The screen
 

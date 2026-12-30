@@ -31,12 +31,13 @@ const PARTS: [(&str, &str); 4] = [
     (">lines.js<", include_str!("lines.js")),
     (">view.js<", include_str!("view.js")),
 ];
-const LOGOS: [(&str, &str); 3] = [
+const LOGOS: [(&str, &str); 4] = [
     (
         "logos/claude-code.svg",
         include_str!("logos/claude-code.svg"),
     ),
     ("logos/codex.svg", include_str!("logos/codex.svg")),
+    ("logos/grok.svg", include_str!("logos/grok.svg")),
     (
         "logos/antigravity.svg",
         include_str!("logos/antigravity.svg"),
@@ -401,6 +402,9 @@ mod tests {
         let page = page();
         assert!(!page.contains("logos/"));
         assert!(PARTS.iter().all(|(name, _)| !page.contains(name)));
-        assert_eq!(page.matches("url(\"data:image/svg+xml,%3Csvg").count(), 3);
+        assert_eq!(
+            page.matches("url(\"data:image/svg+xml,%3Csvg").count(),
+            LOGOS.len()
+        );
     }
 }

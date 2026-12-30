@@ -31,3 +31,5 @@ Numbers in the README and `docs/measurements.md` come from runs anyone can repea
 ## Releasing
 
 A release is built when `main` carries a version that has no release yet. Change `version` in `Cargo.toml` in a pull request of its own. A release raises only the last number. The owner says when the first or second number changes. A published release is never deleted or changed.
+
+The plugin in `plugin/` follows a release, since it names the checksums of its files. After one, a pull request of its own sets `version` in both `plugin.json` files and writes `plugin/skills/pelta/release.txt`: the tag on the first line, then the release's `checksums.txt` as it is. `plugin/hooks/` is written by `PELTA_WRITE_PLUGIN=1 cargo test the_plugin_has`.

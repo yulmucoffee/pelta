@@ -1,6 +1,7 @@
 const AGENTS = {
   claude: ['Claude Code', '#d97757'],
   codex: ['Codex', 'light-dark(#3941ff,#6681ff)'],
+  grok: ['Grok', 'light-dark(#3f3f46,#d4d4d8)'],
   antigravity: ['Antigravity', 'light-dark(#179f94,#2fa896)'],
 };
 const nameOf = (agent) => (agent ? own(AGENTS, agent)?.[0] || agent : T.me);

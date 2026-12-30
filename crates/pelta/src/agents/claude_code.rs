@@ -22,8 +22,8 @@ impl Agent for ClaudeCode {
     fn id(&self) -> &'static str {
         HOOKS.id
     }
-    fn signs_as(&self) -> &'static str {
-        "noreply@anthropic.com"
+    fn signs_as(&self) -> Option<&'static str> {
+        Some("noreply@anthropic.com")
     }
     fn names_its_session(&self) -> &'static str {
         "CLAUDE_CODE_SESSION_ID"
@@ -31,6 +31,10 @@ impl Agent for ClaudeCode {
     /// An app that starts Claude Code for you may give it its own config folder.
     fn file(&self) -> Option<PathBuf> {
         super::folder("CLAUDE_CONFIG_DIR", ".claude").map(|dir| dir.join("settings.json"))
+    }
+    fn has_the_plugin(&self) -> bool {
+        self.file()
+            .is_some_and(|file| json_hooks::has_the_plugin(&file))
     }
     fn connect(&self, file: &Path, exe: &str) -> Result<(), String> {
         HOOKS.connect(file, exe)
@@ -45,6 +49,9 @@ impl Agent for ClaudeCode {
         HOOKS.is_current(file)
     }
     fn read<'a>(&self, event: &str, input: &'a Value) -> Option<Event<'a>> {
+        if super::grok::is_running_this_hook() || super::is_heard_already(self) {
+            return None;
+        }
         json_hooks::read(event, input)
     }
     fn say(&self, event: &str, reply: Reply) -> Option<Value> {
