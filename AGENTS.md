@@ -9,6 +9,8 @@ Pelta is judged on three things: it is light, it does not break, and an agent ca
 - Every dependency costs size, build time and trust. Add one only when the PR says why nothing smaller works. `cargo deny check` must pass.
 - A hook never fails the agent's turn, prints nothing when it has nothing to say, and never waits for another computer. What needs one runs in a process of its own.
 - `core/` holds what is recorded, how it is shared and what is told of it, and names no agent program. What differs from one agent to the next is one file in `agents/`. `screen/` is the page and its server.
+- `plugin/` connects an agent and does nothing else: hooks, a skill, and a launcher that finds or
+  fetches the program. What Pelta does and says stays in the program, so every agent gets the same.
 
 ## What agents read
 
@@ -30,4 +32,5 @@ Numbers in the README and `docs/measurements.md` come from runs anyone can repea
 
 ## Releasing
 
-A release is built when `main` carries a version that has no release yet. Change `version` in `Cargo.toml` in a pull request of its own. A release raises only the last number. The owner says when the first or second number changes. A published release is never deleted or changed.
+A release is built when `main` carries a version that has no release yet. Change `version` in `Cargo.toml` and in
+`plugin/.claude-plugin/plugin.json` in a pull request of its own. A release raises only the last number. The owner says when the first or second number changes. A published release is never deleted or changed.

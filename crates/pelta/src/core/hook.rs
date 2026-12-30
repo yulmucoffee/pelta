@@ -36,9 +36,18 @@ const IN_BRIEF_FOR: i64 = 24 * 60 * 60;
 const SEEN_EVERY: i64 = 30;
 
 pub fn hook(id: &str, event: &str) {
-    let Some(agent) = agent::hooked(id).filter(|_| records::is_in_use()) else {
+    let Some(agent) = agent::hooked(id) else {
         return;
     };
+    if is_from_the_plugin() {
+        if gives_way(agent)
+            || !records::home().is_some_and(|home| records::make_folder(&home).is_ok())
+        {
+            return;
+        }
+    } else if !records::is_in_use() {
+        return;
+    }
     let mut input = String::new();
     let _ = std::io::stdin()
         .take(INPUT_LIMIT)
@@ -52,6 +61,20 @@ pub fn hook(id: &str, event: &str) {
     if let Some(said) = answer(agent, &at).and_then(|told| told.say(agent, event)) {
         println!("{said}");
     }
+}
+
+fn is_from_the_plugin() -> bool {
+    std::env::var_os("PELTA_PLUGIN").is_some()
+}
+
+/// Hooks that `pelta init` left in the agent's settings run beside the plugin's, and everything
+/// would be told twice. The plugin takes them out, and leaves them the event they both hear.
+fn gives_way(agent: &dyn Agent) -> bool {
+    let Some(file) = agent.file().filter(|file| agent.is_connected(file)) else {
+        return false;
+    };
+    let _ = agent.disconnect(&file);
+    true
 }
 
 const LET: Told = Told::Let { person: None };
@@ -124,7 +147,11 @@ fn started(agent: &dyn Agent, at: &Event, cwd: &Path, fresh: bool) -> Option<Tol
         }
     }
     let here = Checkout::around(cwd).and_then(|checkout| Some((Records::of(&checkout)?, checkout)));
-    let mut words = vec![INTRODUCTION];
+    let mut words = Vec::new();
+    // The plugin has a skill that says this.
+    if !is_from_the_plugin() {
+        words.push(INTRODUCTION);
+    }
     if let Some((records, checkout)) = here {
         let project = records.project();
         if project.is_shared() {

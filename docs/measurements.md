@@ -30,6 +30,10 @@ it, so this time is added to every change it makes.
   request. The target is the program's own work, not a fixed total.
 - Not measured: a cold first run.
 
+Through the plugin a shell script finds the program first. The hook before a change, started by a
+shell as Claude Code does it, took 3.30 and 3.39 ms (medians of 300 runs) against 2.62 and 2.75 ms
+without the script.
+
 That no hook waits for the repository is tested, not measured:
 `a_repository_that_does_not_answer_holds_no_hook_up`.
 
@@ -59,7 +63,13 @@ in Korean, and no command was typed.
 - "Let's look at this project together with Pelta" was taken for a wish to see how things stand. A
   session now hears how to share while a project is not shared: tried again, it still did not run
   `pelta sync on`, but offered it.
-- Not tried: two computers, a repository on GitHub, macOS, Windows, a signed-in Codex.
+- The same was then said with the plugin in place of the hooks, installed from a folder: sharing,
+  asking, the inbox and doing what was asked went the same way, and each thing was told once. The
+  first time, the agent of one of the two asked in words before it ran `pelta sync on`. After a change
+  to the skill, "share this" and "let's look at this project together with Pelta" both led straight
+  to Claude Code's own question.
+- `codex plugin add` of Codex 0.180.0 takes the same plugin. Its hooks were not run there.
+- Not tried: the plugin from GitHub or in the desktop app, two computers, a repository on GitHub, macOS, Windows, a signed-in Codex.
 
 ## The screen
 

@@ -1,5 +1,6 @@
 #!/bin/sh
-# Installs the latest pelta into ~/.local/bin and connects your agents.
+# Installs the latest pelta into ~/.local/bin and connects your agents. With a version, only the
+# program of that release: whoever asks for one, such as a plugin, connects the agent itself.
 set -eu
 
 # Everything is inside one function that is called on the last line, so a download that was cut
@@ -7,6 +8,7 @@ set -eu
 main() {
   repo="yulmucoffee/pelta"
   dir="${PELTA_INSTALL_DIR:-$HOME/.local/bin}"
+  version="${1:-}"
 
   case "$(uname -s)-$(uname -m)" in
     Darwin-arm64) target="aarch64-apple-darwin" ;;
@@ -17,6 +19,7 @@ main() {
 
   file="pelta-$target.tar.gz"
   base="https://github.com/$repo/releases/latest/download"
+  [ -z "$version" ] || base="https://github.com/$repo/releases/download/v$version"
   work="$(mktemp -d)"
   trap 'rm -rf "$work"' EXIT
 
@@ -35,9 +38,17 @@ main() {
 
   mkdir -p "$dir"
   if [ -x "$dir/pelta" ]; then had="$("$dir/pelta" --version)"; else had=""; fi
-  tar -xzf "$work/$file" -C "$dir" pelta
-  chmod +x "$dir/pelta"
+  # Put in place in one step, since an agent may be running it right now.
+  tar -xzf "$work/$file" -C "$work" pelta
+  chmod +x "$work/pelta"
+  cp "$work/pelta" "$dir/.pelta.$$"
+  mv -f "$dir/.pelta.$$" "$dir/pelta"
   echo "installed $("$dir/pelta" --version) in $dir"
+
+  if [ -n "$version" ]; then
+    [ -z "$had" ] || "$dir/pelta" init --connected
+    return
+  fi
 
   case ":$PATH:" in
     *":$dir:"*) ;;
@@ -60,4 +71,4 @@ main() {
   fi
 }
 
-main
+main "$@"

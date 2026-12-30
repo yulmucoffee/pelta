@@ -25,6 +25,10 @@ pub trait Agent: Sync {
     fn connected(&self) -> &'static str {
         "connected from its next session"
     }
+    /// Whether a plugin of Pelta's connects it already.
+    fn has_the_plugin(&self) -> bool {
+        false
+    }
     fn read<'a>(&self, event: &str, input: &'a Value) -> Option<Event<'a>>;
     /// `None` where the agent has no way to be told this.
     fn say(&self, event: &str, reply: Reply) -> Option<Value>;

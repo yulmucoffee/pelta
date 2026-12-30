@@ -54,6 +54,19 @@ pub fn is_current(file: &Path, id: &str) -> bool {
     })
 }
 
+/// The plugin counts whichever marketplace it came from.
+pub fn has_the_plugin(file: &Path) -> bool {
+    read_file(file).is_ok_and(|settings| {
+        settings["enabledPlugins"]
+            .as_object()
+            .is_some_and(|plugins| {
+                plugins
+                    .iter()
+                    .any(|(name, is_on)| name.starts_with("pelta@") && is_on == true)
+            })
+    })
+}
+
 pub fn read<'a>(event: &str, input: &'a Value) -> Option<Event<'a>> {
     let text = |name: &str| input.get(name).and_then(Value::as_str);
     let moment = match event {
@@ -290,6 +303,28 @@ mod tests {
         );
         edit(root, "claude-code", None);
         assert_eq!(settings, before);
+    }
+
+    #[test]
+    fn the_plugin_hears_the_same_events() {
+        let plugin: Value =
+            serde_json::from_str(include_str!("../../../../plugin/hooks/hooks.json")).unwrap();
+        let mut ours = json!({});
+        edit(ours.as_object_mut().unwrap(), "claude-code", Some("p"));
+        let ours = ours.to_string().replace(
+            r#"\"p\" hook claude-code"#,
+            r#"\"${CLAUDE_PLUGIN_ROOT}/bin/pelta\" hook"#,
+        );
+        assert_eq!(plugin, serde_json::from_str::<Value>(&ours).unwrap());
+    }
+
+    #[test]
+    fn the_plugin_and_the_program_are_released_together() {
+        let plugin: Value = serde_json::from_str(include_str!(
+            "../../../../plugin/.claude-plugin/plugin.json"
+        ))
+        .unwrap();
+        assert_eq!(plugin["version"], env!("CARGO_PKG_VERSION"));
     }
 
     #[test]

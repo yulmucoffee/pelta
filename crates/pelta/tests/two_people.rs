@@ -1148,3 +1148,141 @@ fn a_new_session_hears_how_to_share_only_where_nothing_is_shared() {
     minsu.shares();
     assert!(!told(&minsu.starts("m2")).contains(how));
 }
+
+/// What Claude Code runs from the plugin, with `input` handed to it.
+fn plugin(person: &Person, args: &[&str], input: &Value) -> Ran {
+    let launcher = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugin/bin/pelta");
+    let web = person.world.root.join("web");
+    let mut command = Command::new(launcher);
+    command
+        .args(args)
+        .current_dir(&person.folder)
+        .env_clear()
+        .env("HOME", &person.home)
+        .env("PATH", format!("{}:/usr/bin:/bin", web.display()))
+        .env("PELTA_TEST_NOW", "1000000000")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().unwrap();
+    // One that has nothing to do does not read it.
+    let _ = child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.to_string().as_bytes());
+    ran(child.wait_with_output().unwrap())
+}
+
+/// Stands in for `curl`, so that no test reaches GitHub.
+fn curl_is(world: &World, script: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let web = world.root.join("web");
+    std::fs::create_dir_all(&web).unwrap();
+    std::fs::write(web.join("curl"), script).unwrap();
+    std::fs::set_permissions(web.join("curl"), std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// This build, as a release on GitHub.
+fn put_on_the_web(world: &World) {
+    let web = world.root.join("web");
+    std::fs::copy(PELTA, web.join("pelta")).unwrap();
+    let install = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../install.sh");
+    std::fs::copy(install, web.join("install.sh")).unwrap();
+    let version = env!("CARGO_PKG_VERSION");
+    let curl = format!(
+        r#"#!/bin/sh
+cd "{web}" || exit 1
+base=https://github.com/yulmucoffee/pelta/releases/download/v{version}
+case "$2" in
+  $base/install.sh) cat install.sh ;;
+  $base/pelta-*.tar.gz) tar -czf "$4" pelta ;;
+  $base/checksums.txt)
+    for file in "${{4%/*}}"/pelta-*; do
+      sum=$( (sha256sum "$file" 2>/dev/null || shasum -a 256 "$file") | cut -d' ' -f1)
+      echo "$sum  ${{file##*/}}" > "$4"
+    done ;;
+  *) exit 22 ;;
+esac
+"#,
+        web = web.display()
+    );
+    curl_is(world, &curl);
+}
+
+#[test]
+fn the_plugin_fetches_the_program_once_and_no_hook_waits_for_it() {
+    let world = World::new();
+    let minsu = world.person("Minsu");
+    let begin = json!({"session_id": "m1", "cwd": minsu.folder, "source": "startup"});
+    curl_is(&world, "#!/bin/sh\nexit 6\n");
+
+    let ran = plugin(&minsu, &["hook", "SessionStart"], &begin);
+    assert_eq!((ran.code, ran.out + &ran.err), (0, String::new()));
+    let ran = plugin(&minsu, &["inbox"], &Value::Null);
+    assert_eq!(ran.code, 2);
+    assert_eq!(ran.err, "error: could not fetch Pelta from github.com/yulmucoffee/pelta\nnext: tell your person, and run the same command again when this computer is online\n");
+
+    put_on_the_web(&world);
+    let ran = plugin(&minsu, &["inbox"], &Value::Null);
+    assert_eq!(ran.code, 2);
+    assert_eq!(
+        ran.err,
+        "Pelta was not on this computer yet. It is now.\nnext: run the same command again\n"
+    );
+    assert!(minsu.home.join(".local/bin/pelta").exists());
+    assert!(!minsu.home.join(".profile").exists());
+    assert!(!minsu.home.join(".claude").exists());
+    let ran = plugin(&minsu, &["inbox"], &Value::Null);
+    assert_eq!(ran.out, "nothing waits for your person\n");
+    let said = plugin(&minsu, &["hook", "SessionStart"], &begin).out;
+    assert!(said.contains("This project is not shared yet."), "{said}");
+    assert!(!said.contains("Pelta is installed"), "{said}");
+}
+
+#[test]
+fn a_program_older_than_the_plugin_is_replaced_and_a_newer_one_kept() {
+    let run = |version: &str| {
+        let minsu = &World::new();
+        minsu.person("Minsu").run(&["--at-least", version]).code
+    };
+    assert_eq!(run(env!("CARGO_PKG_VERSION")), 0);
+    assert_eq!(run("0.1.9"), 0);
+    assert_eq!(run("0.2.99"), 1);
+    assert_eq!(run("1.0.0"), 1);
+    assert_eq!(run("x"), 1);
+}
+
+#[test]
+fn the_plugin_takes_over_from_the_hooks_of_init() {
+    use std::os::unix::fs::PermissionsExt;
+    let world = World::new();
+    curl_is(&world, "#!/bin/sh\nexit 6\n");
+    let minsu = world.person("Minsu");
+    let bin = minsu.home.join(".local/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::copy(PELTA, bin.join("pelta")).unwrap();
+    std::fs::set_permissions(bin.join("pelta"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let settings = minsu.home.join(".claude/settings.json");
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    minsu.run(&["init"]);
+    let read =
+        || -> Value { serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap() };
+    let mut both = read();
+    both["enabledPlugins"] = json!({"pelta@pelta": true});
+    std::fs::write(&settings, both.to_string()).unwrap();
+
+    let begin = json!({"session_id": "m1", "cwd": minsu.folder, "source": "startup"});
+    assert_eq!(plugin(&minsu, &["hook", "SessionStart"], &begin).out, "");
+    assert_eq!(read(), json!({"enabledPlugins": {"pelta@pelta": true}}));
+    assert_ne!(plugin(&minsu, &["hook", "SessionStart"], &begin).out, "");
+
+    let ran = minsu.run(&["init"]);
+    assert!(
+        ran.out
+            .starts_with("Claude Code: connected by its plugin\n"),
+        "{}",
+        ran.out
+    );
+    assert_eq!(read(), json!({"enabledPlugins": {"pelta@pelta": true}}));
+}

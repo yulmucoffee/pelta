@@ -1,0 +1,22 @@
+{
+  "name": "pelta",
+  "version": "0.2.2",
+  "description": "See what everyone in a project is working on, ask each other for things, and hear of a clash before it happens. Fetches one 1.3 MB program from this repository's releases the first time.",
+  "author": {
+    "name": "yulmucoffee"
+  },
+  "homepage": "https://github.com/yulmucoffee/pelta",
+  "repository": "https://github.com/yulmucoffee/pelta",
+  "license": "MIT",
+  "keywords": [
+    "collaboration",
+    "team",
+    "git"
+  ],
+  "network": {
+    "hosts": [
+      "github.com",
+      "release-assets.githubusercontent.com"
+    ]
+  }
+}

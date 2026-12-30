@@ -7,7 +7,7 @@ use super::mine::{self, Reader};
 use super::records::{now, Others, Project, Records};
 use super::state::{Stage, Work};
 use super::text::{ago, one_line};
-use super::{done, notes, sync, Outcome};
+use super::{done, init, notes, sync, Outcome};
 use std::path::Path;
 
 const LAST_SEEN: i64 = 3 * 24 * 60 * 60;
@@ -167,7 +167,7 @@ fn not_connected() -> Vec<String> {
         .collect();
     let is_any_connected = agent::all()
         .iter()
-        .any(|agent| agent.file().is_some_and(|file| agent.is_connected(&file)));
+        .any(|agent| init::link(*agent) == "connected");
     if !behind.is_empty() {
         vec![format!(
             "{} is connected the way an earlier Pelta did it, so some of its work is not seen\nnext: pelta init",

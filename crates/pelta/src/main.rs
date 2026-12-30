@@ -48,6 +48,10 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         ["--version"] | ["-V"] => done(format!("pelta {}", env!("CARGO_PKG_VERSION"))),
+        ["--at-least", version] => Outcome {
+            text: String::new(),
+            code: u8::from(!is_at_least(version)),
+        },
         [] | ["--help"] | ["-h"] | ["help"] => done(HELP),
         ["inbox"] => in_folder(|cwd| inbox::show(&cwd)),
         ["ask", rest @ ..] => in_folder(|cwd| inbox::ask(&cwd, rest)),
@@ -68,6 +72,14 @@ fn main() -> ExitCode {
         }
     }
     ExitCode::from(outcome.code)
+}
+
+/// For a plugin, which replaces only a program older than itself.
+fn is_at_least(version: &str) -> bool {
+    let read = |version: &str| -> Option<Vec<u32>> {
+        version.split('.').map(|part| part.parse().ok()).collect()
+    };
+    read(version).is_some_and(|wanted| read(env!("CARGO_PKG_VERSION")) >= Some(wanted))
 }
 
 fn in_folder(command: impl FnOnce(PathBuf) -> Outcome) -> Outcome {

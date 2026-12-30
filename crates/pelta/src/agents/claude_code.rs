@@ -42,6 +42,10 @@ impl Agent for ClaudeCode {
     fn is_current(&self, file: &Path) -> bool {
         json_hooks::is_current(file, ID)
     }
+    fn has_the_plugin(&self) -> bool {
+        self.file()
+            .is_some_and(|file| json_hooks::has_the_plugin(&file))
+    }
     fn read<'a>(&self, event: &str, input: &'a Value) -> Option<Event<'a>> {
         json_hooks::read(event, input)
     }

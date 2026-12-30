@@ -16,7 +16,17 @@ Tell the agent you already use:
 
 > Install Pelta: https://github.com/yulmucoffee/pelta
 
-Or install it yourself, on macOS or Linux:
+Or install it yourself. In Claude Code, on macOS or Linux, it is a plugin:
+
+```
+/plugin install pelta --marketplace yulmucoffee/pelta
+```
+
+From a shell that is `claude plugin install pelta --marketplace yulmucoffee/pelta`. The plugin fetches
+the program from this repository's releases, checks it, and puts it in `~/.local/bin`. You turn it off,
+update it and remove it in `/plugin`.
+
+For Codex, or both at once:
 
 ```sh
 curl -fsSL https://github.com/yulmucoffee/pelta/releases/latest/download/install.sh | sh
@@ -119,7 +129,7 @@ You do not have to learn these. Your agent does, from `pelta --help`.
 | `pelta sync on`, `pelta sync off` | Shares this project, or stops. |
 | `pelta sync notes` | Adds the shared notes to the repository. |
 | `pelta show` | Opens the screen in your browser. |
-| `pelta init` | Connects your agents. The installer runs it once. `pelta init --remove` undoes it. |
+| `pelta init` | Connects your agents that have no plugin of Pelta's. The installer runs it once. `pelta init --remove` undoes it. |
 
 In Claude Code these run without a question, except for `pelta sync on` and what changes your files or
 settings. Those are yours to decide, and Claude Code asks you. However sharing was turned on, the next
@@ -133,7 +143,7 @@ to run. Exit codes: 0 done, 1 done here but not in the repository yet, 2 a mista
 
 | Agent | Connected through | Tried |
 | --- | --- | --- |
-| Claude Code | Its hooks | Two people on one Linux computer, each with a signed-in session: sharing, asking, the inbox, answering, one file changed by both. Two computers are next. |
+| Claude Code | A plugin, or its hooks | Two people on one Linux computer, each with a signed-in session: sharing, asking, the inbox, answering, one file changed by both. Two computers are next. |
 | Codex | Its hooks. Type `/hooks` in Codex once to allow them. | With made-up events in Pelta's own tests. Codex cannot put a command to you from a hook, so it asks by its own rules. |
 | Any other that can run a command | `pelta sync "<goal>"` as it begins a change | Not yet |
 
@@ -143,8 +153,8 @@ People who use different agents see each other all the same.
 
 | | |
 | --- | --- |
-| Added to each change an agent makes | 0.8 ms of Pelta's own work on top of starting a process (2.1 ms in all on Linux). |
-| Added to what the agent reads | Three lines at the start of a session, and what is new from others, once. |
+| Added to each change an agent makes | 0.8 ms of Pelta's own work on top of starting a process (2.1 ms in all on Linux), and 0.7 ms more through the plugin. |
+| Added to what the agent reads | Three lines at the start of a session, or two and a skill of about 100 tokens with the plugin, and what is new from others, once. |
 | Size | 1.3 MB, one file |
 | Running in the background | A process for a second or two, at most once a minute while your agent works in a shared project. |
 

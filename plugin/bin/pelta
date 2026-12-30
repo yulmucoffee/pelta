@@ -1,0 +1,47 @@
+#!/bin/sh
+# Runs the Pelta program for the agent this plugin is in. The program is one for all agents, so it is
+# not kept in here: it is fetched the first time, and replaced only when it is older than this plugin.
+
+root=${0%/*}/..
+program=
+for one in "${HOME:-}/.local/bin/pelta" "${HOME:-}/.cargo/bin/pelta"; do
+  if [ -x "$one" ]; then
+    program=$one
+    break
+  fi
+done
+
+wanted() {
+  sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$root/.claude-plugin/plugin.json"
+}
+
+fetch() {
+  version=$(wanted)
+  script=$(curl -fsSL "https://github.com/yulmucoffee/pelta/releases/download/v$version/install.sh") &&
+    printf '%s\n' "$script" | sh -s -- "$version"
+}
+
+if [ "${1:-}" = hook ]; then
+  case "$2" in
+    SessionStart) [ -n "$program" ] && "$program" --at-least "$(wanted)" >/dev/null 2>&1 || late=1 ;;
+    UserPromptSubmit) [ -n "$program" ] || late=1 ;;
+  esac
+  # A hook does not wait for another computer.
+  [ -z "${late:-}" ] || (trap '' HUP; fetch >/dev/null 2>&1 </dev/null &)
+  [ -n "$program" ] || exit 0
+  # Codex sets both this and the name Claude Code has for it.
+  if [ -n "${PLUGIN_ROOT:-}" ]; then agent=codex; else agent=claude-code; fi
+  PELTA_PLUGIN=1 exec "$program" hook "$agent" "$2"
+fi
+
+[ -z "$program" ] || exec "$program" "$@"
+
+# The command is not run at once: it has to pass the hooks first, which only work from now on.
+if fetch >/dev/null 2>&1; then
+  echo "Pelta was not on this computer yet. It is now." >&2
+  echo "next: run the same command again" >&2
+else
+  echo "error: could not fetch Pelta from github.com/yulmucoffee/pelta" >&2
+  echo "next: tell your person, and run the same command again when this computer is online" >&2
+fi
+exit 2

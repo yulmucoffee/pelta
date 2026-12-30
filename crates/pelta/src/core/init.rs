@@ -40,6 +40,15 @@ pub fn init(choice: Choice) -> Result<String, String> {
                 path
             }
         };
+        if choice.file.is_none() && !choice.remove && agent.has_the_plugin() {
+            if agent.is_connected(&path) {
+                agent.disconnect(&path)?;
+            }
+            if !choice.connected {
+                lines.push(format!("{}: connected by its plugin", agent.title()));
+            }
+            continue;
+        }
         if choice.connected && !agent.is_connected(&path) {
             continue;
         }
@@ -83,7 +92,7 @@ fn chosen(only: Option<&str>) -> Result<Vec<&'static dyn Agent>, String> {
 pub fn link(agent: &dyn Agent) -> &'static str {
     match agent.file() {
         Some(file) if file.parent().is_some_and(|dir| dir.is_dir()) => {
-            if agent.is_connected(&file) {
+            if agent.is_connected(&file) || agent.has_the_plugin() {
                 "connected"
             } else {
                 "not connected"
