@@ -15,6 +15,9 @@ pub use crate::core::work::{State as Stage, Work as Job};
 pub struct Told {
     pub work: Vec<Job>,
     pub notes: Vec<Note>,
+    pub desk: String,
+    /// The desks of the projects that are one with this.
+    pub beside: Vec<String>,
 }
 
 /// When the records of a project were last written to.
@@ -33,11 +36,14 @@ pub fn written(desk: &Desk) -> Written {
 impl Told {
     pub fn of(desk: &Desk) -> Told {
         let ledger = desk.ledger();
+        let beside = ledger.joined().into_iter().map(|one| one.desk).collect();
         let mut work = desk.past();
         work.extend(ledger.work);
         Told {
             work,
             notes: ledger.notes,
+            desk: desk.name(),
+            beside,
         }
     }
 
@@ -53,6 +59,7 @@ impl Told {
     pub fn drawn(&self) -> Value {
         let work = self.work.iter().filter(|job| !job.state.is_over());
         json!({
+            "desk": self.desk, "beside": self.beside,
             "work": work.map(|job| json!({
                 "id": job.id, "goal": title(job), "blocked": job.blocked, "state": job.state,
                 "at": job.at, "after": job.after, "files": job.files.keys().collect::<Vec<_>>(),

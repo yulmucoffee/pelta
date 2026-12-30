@@ -1148,3 +1148,197 @@ fn agents_without_hooks_are_told_in_the_file_they_read() {
     );
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "# Rules\n");
 }
+
+/// A repository beside `shop`.
+fn beside(world: &World, name: &str) -> PathBuf {
+    let folder = world.home.join(name);
+    std::fs::create_dir_all(folder.join("src")).unwrap();
+    std::fs::write(folder.join("src/main.ts"), "one\n").unwrap();
+    age(&folder.join("src/main.ts"));
+    git(&folder, &["init", "-q", "-b", "main"]);
+    git(&folder, &["config", "user.name", "Kim"]);
+    git(&folder, &["config", "user.email", "kim@example.com"]);
+    git(&folder, &["add", "."]);
+    git(&folder, &["commit", "-qm", "Start"]);
+    folder
+}
+
+fn at<'a>(world: &'a World, id: &'static str, folder: &Path) -> Session<'a> {
+    Session {
+        folder: folder.to_path_buf(),
+        ..world.claude(id)
+    }
+}
+
+const RULE: &str = "금액은 원 단위 정수로 보낸다, 정산이 그렇게 함";
+
+fn gives_a_rule(session: &Session) -> String {
+    session.edits("src/main.ts");
+    let id = id_in(&session.says(&["learned", "--rule", RULE]));
+    session.ends("");
+    id
+}
+
+fn from_api(ago: &str) -> String {
+    format!("Pelta: a rule your person gave in shop-api, which is one project with this. Follow it if it fits here too.\n- {RULE} (your person told Claude Code, {ago})")
+}
+
+#[test]
+fn repositories_changed_for_one_goal_are_one_project() {
+    let world = World::new();
+    let (api, web) = (beside(&world, "shop-api"), beside(&world, "shop-web"));
+    gives_a_rule(&at(&world, "c1", &api));
+    world.passes(3600);
+
+    assert_eq!(at(&world, "c2", &web).edits("src/main.ts"), "");
+    at(&world, "c2", &web).ends("");
+    let both = at(&world, "c3", &world.home);
+    both.edits("shop-api/src/main.ts");
+    both.edits("shop-web/src/main.ts");
+    // The folder around them is no repository.
+    assert_eq!(
+        both.says(&["goal", "Take coupons", "--topic", "coupons"]),
+        "noted: Take coupons\n"
+    );
+    for (folder, other) in [(&api, "shop-web"), (&web, "shop-api")] {
+        let status = at(&world, "c3", folder).says(&["status"]);
+        assert!(status.contains("goal: Take coupons"), "{status}");
+        let last = format!("one project with: {other}\n");
+        assert!(status.ends_with(&last), "{status}");
+    }
+    both.ends("");
+
+    let next = at(&world, "c4", &web);
+    assert!(next.edits("src/main.ts").ends_with(&from_api("1h ago")));
+    assert_eq!(next.edits("src/main.ts"), "");
+    let id = id_in(
+        next.says(&["status"])
+            .split("learned here:")
+            .nth(1)
+            .unwrap(),
+    );
+    next.says(&["learned", "drop", &id]);
+    assert!(!at(&world, "c5", &api).says(&["status"]).contains(RULE));
+}
+
+#[test]
+fn repositories_changed_in_one_turn_are_one_project_though_no_goal_was_said() {
+    let world = World::new();
+    let (api, web) = (beside(&world, "shop-api"), beside(&world, "shop-web"));
+    let session = at(&world, "c1", &world.home);
+    session.edits("shop-api/src/main.ts");
+    session.ends("");
+    session.edits("shop-web/src/main.ts");
+    session.ends("");
+    let status = |folder| at(&world, "c1", folder).says(&["status"]);
+    assert!(!status(&api).contains("one project"));
+    session.hears("Go on with the page");
+    world.passes(5);
+    session.edits("shop-web/src/main.ts");
+    session.ends("");
+    assert!(!status(&api).contains("one project"));
+    session.hears("Both, please");
+    world.passes(5);
+    session.edits("shop-api/src/main.ts");
+    session.edits("shop-web/src/main.ts");
+    session.ends("");
+    assert!(status(&web).ends_with("one project with: shop-api\n"));
+}
+
+#[test]
+fn repositories_changed_for_other_goals_are_not_one_project() {
+    let world = World::new();
+    let (api, web) = (beside(&world, "shop-api"), beside(&world, "shop-web"));
+    let session = at(&world, "c1", &world.home);
+    session.edits("shop-api/src/main.ts");
+    at(&world, "c1", &api).says(&["goal", "Take coupons"]);
+    session.edits("shop-web/src/main.ts");
+    at(&world, "c1", &web).says(&["goal", "Fix the title"]);
+    for folder in [api, web] {
+        let status = at(&world, "c1", &folder).says(&["status"]);
+        assert!(!status.contains("one project"), "{status}");
+    }
+}
+
+#[test]
+fn what_was_kept_in_one_repository_can_be_begun_in_another() {
+    let world = World::new();
+    let (api, web) = (beside(&world, "shop-api"), beside(&world, "shop-web"));
+    let first = at(&world, "c1", &api);
+    first.edits("src/main.ts");
+    let id = id_in(&first.says(&["later", "Show the coupon on the page"]));
+    let next = id_in(&first.says(&["later", "Then tell of it", "--after", &id]));
+    first.ends("");
+
+    let session = at(&world, "c2", &web);
+    let refused = session.pelta(&["later", "start", &next]);
+    assert_eq!(
+        (refused.code, refused.err.as_str()),
+        (
+            2,
+            format!(
+                "error: {next} belongs to another project\nnext: cd \"{}\" && pelta later start {next}\n",
+                api.display()
+            )
+            .as_str()
+        )
+    );
+    first.says(&["later", "drop", &next]);
+    assert_eq!(
+        session.says(&["later", "start", &id]),
+        "yours now: Show the coupon on the page\n"
+    );
+    session.edits("src/main.ts");
+    let status = session.says(&["status"]);
+    assert!(
+        status.contains("goal: Show the coupon on the page"),
+        "{status}"
+    );
+    assert!(status.ends_with("one project with: shop-api\n"), "{status}");
+    let there = first.says(&["status"]);
+    assert!(!there.contains("Show the coupon"), "{there}");
+}
+
+#[test]
+fn the_person_says_what_is_one_project_and_what_is_not() {
+    let world = World::new();
+    let (api, web) = (beside(&world, "shop-api"), beside(&world, "shop-web"));
+    beside(&world, "blog");
+    gives_a_rule(&at(&world, "c1", &api));
+    let session = at(&world, "c2", &web);
+    assert_eq!(
+        session.says(&["learned", "--together", "shop-api"]),
+        "one project now: shop-web, shop-api. A rule for one of them is told in the others too. It stays on this computer\n"
+    );
+    assert_eq!(
+        session.says(&["learned", "--together", "../blog"]),
+        "one project now: shop-web, blog, shop-api. A rule for one of them is told in the others too. It stays on this computer\n"
+    );
+    assert_eq!(session.edits("src/main.ts"), from_api("just now"));
+    assert_eq!(
+        session.says(&["learned", "--apart", "blog"]),
+        "on its own from now on: blog\n"
+    );
+    session.ends("");
+
+    // Work that goes through both does not undo what the person said.
+    let both = at(&world, "c3", &world.home);
+    both.edits("shop-web/src/main.ts");
+    both.edits("blog/src/main.ts");
+    both.says(&["goal", "Use the new font"]);
+    let status = at(&world, "c3", &web).says(&["status"]);
+    assert!(status.ends_with("one project with: shop-api\n"), "{status}");
+    let blog = at(&world, "c4", &world.home.join("blog"));
+    assert!(!blog.says(&["status"]).contains("one project with"));
+
+    for args in [
+        &["learned", "--together", "."][..],
+        &["learned", "--together", "nowhere"],
+        &["learned", "--together"],
+        &["learned", "--apart", "nowhere"],
+    ] {
+        let ran = session.pelta(args);
+        assert_eq!(ran.code, 2, "{args:?}");
+        assert!(ran.err.contains("\nnext: "), "{args:?} {}", ran.err);
+    }
+}

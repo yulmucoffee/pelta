@@ -464,6 +464,57 @@ fn what_is_typed_answered_or_found_wrong_stays_here() {
 }
 
 #[test]
+fn of_work_in_several_repositories_only_its_topic_and_the_files_here_leave() {
+    let world = World::new();
+    let (minsu, jaewoo) = (world.person("Minsu"), world.person("Jaewoo"));
+    minsu.shares();
+    jaewoo.shares();
+    let folder = minsu.home.join("own-billing");
+    std::fs::create_dir_all(folder.join("src")).unwrap();
+    std::fs::write(folder.join("src/key.ts"), "one\n").unwrap();
+    git(&folder, &["init", "-q", "-b", "main"]);
+    let own = Person {
+        folder,
+        home: minsu.home.clone(),
+        world: &world,
+    };
+    let (here, there) = (minsu.claude("m1"), own.claude("m1"));
+    there.edits("src/key.ts");
+    there.pelta(&["learned", "--rule", "rule-words hold"]);
+    there.pelta(&["later", "Ask for later-words"]);
+    here.edits("src/pay.ts");
+    assert_eq!(
+        here.pelta(&["goal", "Take coupons as own-billing does", "--topic", "coupons", "--blocked", "own-billing"]).out,
+        "noted, and your teammates see its topic and files alone: Take coupons as own-billing does / blocked: own-billing\n"
+    );
+    minsu.exchanges();
+    assert!(own.says(&["status"]).contains("one project with: shop\n"));
+    assert!(!own.says(&["share"]).contains("on:"));
+
+    let left = world.all_that_left();
+    assert!(left.contains("coupons") && left.contains("src/pay.ts"));
+    for never in [
+        "own-billing",
+        "Take coupons",
+        "key.ts",
+        "rule-words",
+        "later-words",
+    ] {
+        assert!(!left.contains(never), "{never} in {left}");
+    }
+    world.passes(120);
+    let status = jaewoo.says(&["status"]);
+    assert!(
+        status.contains("> Minsu, Claude Code at work on branch main, 2m ago: coupons\n"),
+        "{status}"
+    );
+    let said = jaewoo.claude("j1").edits("src/pay.ts");
+    assert!(told(&said).ends_with("2m ago: coupons"), "{said}");
+    let line = "Pelta: Minsu is changing the same file, src/pay.ts: coupons";
+    assert!(seen(&said).ends_with(line), "{said}");
+}
+
+#[test]
 fn what_was_said_before_sharing_does_not_go_up_with_it() {
     let world = World::new();
     let minsu = world.person("Minsu");

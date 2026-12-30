@@ -107,7 +107,18 @@ function groupsOf(projects, by, now) {
     const parts = group.parts.sort((a, b) => newest(b) - newest(a));
     return { ...group, last: newest(parts.flat()), rows: parts.flatMap((tasks) => rowsOf(tasks, now)), whole: parts.map((tasks) => wholeOf(tasks, now)) };
   });
-  return made.sort((a, b) => b.last - a.last);
+  return sideBySide(made.sort((a, b) => b.last - a.last));
+}
+
+/** Projects that are one to their person stand together, where the latest of them would. */
+function sideBySide(groups) {
+  const made = [];
+  for (const group of groups) {
+    if (made.includes(group)) continue;
+    const beside = group.project?.told?.beside || [];
+    made.push(group, ...groups.filter((other) => !made.includes(other) && other !== group && beside.includes(other.project?.told?.desk)));
+  }
+  return made;
 }
 
 /** One line for each project or agent, for as long as it was worked on in the last year. */
@@ -124,7 +135,7 @@ function yearsOf(projects, by, now) {
       found.set(key, one);
     }
   }
-  return [...found.values()].map((one) => {
+  const made = [...found.values()].map((one) => {
     const days = [...one.days].sort((a, b) => a - b), parts = [];
     for (const day of days) {
       const last = parts.at(-1);
@@ -136,7 +147,8 @@ function yearsOf(projects, by, now) {
     const task = { id: `year ${one.key}`, project: one.project, agent, parts, start: days[0], last, end: parts.at(-1)[1], state: 'direct', marks: [] };
     const row = { ...rowOf(task.id, [task], now, Infinity), year: true, since: live ? days[0] : null };
     return { key: one.key, by, project: one.project, agent: by === 'agent' ? one.key : null, last, rows: [row] };
-  }).sort((a, b) => b.last - a.last || b.rows[0].start - a.rows[0].start);
+  });
+  return sideBySide(made.sort((a, b) => b.last - a.last || b.rows[0].start - a.rows[0].start));
 }
 
 function yearFrom(now) {

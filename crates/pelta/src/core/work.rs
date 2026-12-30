@@ -84,6 +84,8 @@ pub struct Work {
     /// What the change is for, as the agent said it.
     pub goal: String,
     pub topic: String,
+    /// The goal is one for other projects too, and may name them. Teammates here get the topic alone.
+    pub is_across: bool,
     /// When it was said what the change is for.
     pub said: i64,
     pub blocked: String,
@@ -186,6 +188,13 @@ impl Work {
         match self.answered_by.as_str() {
             "" => &self.to,
             by => by,
+        }
+    }
+
+    pub fn said_to_teammates(&self) -> &str {
+        match self.is_across {
+            true => &self.topic,
+            false => &self.goal,
         }
     }
 

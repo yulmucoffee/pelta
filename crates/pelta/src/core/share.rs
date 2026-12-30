@@ -762,9 +762,9 @@ fn shared(work: &Work, since: i64, at: i64) -> Shared {
     Shared {
         agent: work.agent.clone(),
         branch: work.branch.clone(),
-        goal: said(&work.goal),
+        goal: said(if work.is_across { "" } else { &work.goal }),
         topic: said(&work.topic),
-        blocked: said(&work.blocked),
+        blocked: said(if work.is_across { "" } else { &work.blocked }),
         stage: match work.state {
             Of::Working if at - work.at < TURN => Stage::Working,
             Of::Done => Stage::Done,

@@ -971,6 +971,7 @@ mod tests {
                 line: "The provider refuses it".to_string(),
                 ..Note::default()
             }],
+            ..Told::default()
         });
         assert_eq!(
             drawn(&work),
