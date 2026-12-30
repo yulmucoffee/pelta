@@ -617,6 +617,8 @@ mod tests {
             goal: "Tell shops".to_string(),
             after: String::new(),
             to: to.to_string(),
+            person: Vec::new(),
+            hands_over: String::new(),
         };
         let learned = What::Learned {
             id: "aaaaaa".to_string(),

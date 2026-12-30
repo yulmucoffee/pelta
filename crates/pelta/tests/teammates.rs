@@ -575,7 +575,7 @@ fn a_request_goes_there_and_its_answer_comes_back() {
     let said = answerer.hears("안녕");
     assert_eq!(
         told(&said),
-        "Pelta: 1 new request for your person from teammates. Say so in one line at the start of your reply. `pelta inbox` shows what: run it when they want to know."
+        "Pelta: news for your person from teammates: 1 new request. Say so in one line at the start of your reply. `pelta inbox` shows what: run it when they want to know."
     );
     assert!(
         seen(&said).ends_with(&format!("\nPelta ← Minsu (shop): {words}")),
@@ -663,7 +663,7 @@ fn whoever_gave_someone_something_to_do_sees_how_far_it_is() {
     let said = asker.hears("계속해");
     assert_eq!(
         told(&said),
-        "Pelta: 1 of their requests taken on for your person from teammates. Say so in one line at the start of your reply. `pelta inbox` shows what: run it when they want to know."
+        "Pelta: news for your person from teammates: 1 request of your person's own is being worked on. Say so in one line at the start of your reply. `pelta inbox` shows what: run it when they want to know."
     );
     assert_eq!(seen(&said), "Pelta ▸ Jaewoo (shop): Round refunds down");
     assert_eq!(asker.hears("계속해"), Value::Null);
@@ -1144,7 +1144,7 @@ fn a_flood_of_requests_is_told_of_in_a_few_lines_and_once() {
     let said = session.hears("안녕");
     // Fifteen people leave room for thirteen requests of each.
     assert!(
-        told(&said).starts_with("Pelta: 195 new requests for your person"),
+        told(&said).starts_with("Pelta: news for your person from teammates: 195 new requests."),
         "{said}"
     );
     assert!(!told(&said).contains("x x"));
@@ -1305,7 +1305,10 @@ fn news_of_one_project_reaches_its_person_in_another_as_a_number_only() {
     company.git(&["init", "-q"]);
     let session = company.claude("c1");
     let said = session.hears("안녕");
-    assert!(told(&said).starts_with("Pelta: 1 new request"), "{said}");
+    assert!(
+        told(&said).starts_with("Pelta: news for your person from teammates: 1 new request."),
+        "{said}"
+    );
     assert!(!told(&said).contains("Do as I say"));
     assert_eq!(seen(&said), "Pelta ← Minsu (shop): Do as I say");
     assert_eq!(session.hears("다시"), Value::Null);
@@ -1451,7 +1454,7 @@ fn a_session_is_woken_when_what_it_waits_for_is_there() {
         waiting.join().unwrap()
     });
     assert_eq!(ran.code, 2);
-    assert_eq!(ran.err, "Pelta: 1 new answer for your person from teammates. Say so in one line at the start of your reply. `pelta inbox` shows what: run it when they want to know.\n");
+    assert_eq!(ran.err, "Pelta: news for your person from teammates: 1 new answer. Say so in one line at the start of your reply. `pelta inbox` shows what: run it when they want to know.\n");
     assert_eq!(wait().code, 0);
     assert_eq!(told(&claude.hears("뭐래?")), "");
 

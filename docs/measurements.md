@@ -6,6 +6,7 @@ Each number says what ran, how often, and what limits it.
 cargo build --release --workspace
 target/release/pelta-probe target/release/pelta 1000   # hook time and binary size
 measure/sessions/run.sh                                # three real Claude Code sessions
+measure/sessions/two-people.sh                         # two people who share a project
 measure/screen/run.sh                                  # the screen
 ```
 
@@ -16,26 +17,27 @@ after each command, before each change and each file it reads, and at the start 
 
 | What runs | Median | 95th | 99th | Slowest |
 | --- | --- | --- | --- | --- |
-| The program starts and exits (`pelta --version`) | 1.88 ms | 2.35 ms | 2.73 ms | 3.05 ms |
-| The hook before a command that is not Pelta's | 1.95 ms | 2.47 ms | 2.90 ms | 4.19 ms |
-| The hook before a change, in a project with nothing else on record | 2.13 ms | 2.78 ms | 3.14 ms | 4.23 ms |
-| The hook before a change, in a project with 50 pieces of unfinished work and 50 notes | 2.43 ms | 3.13 ms | 3.66 ms | 4.23 ms |
+| The program starts and exits (`pelta --version`) | 1.51 ms | 2.05 ms | 2.60 ms | 3.88 ms |
+| The hook before a command that is not Pelta's | 1.69 ms | 2.24 ms | 3.11 ms | 5.16 ms |
+| The hook before a change, in a project with nothing else on record | 1.84 ms | 2.54 ms | 3.43 ms | 4.84 ms |
+| The hook before a change, in a project with 50 pieces of unfinished work and 50 notes | 2.30 ms | 2.90 ms | 3.59 ms | 5.27 ms |
+| The same, shared with 5 teammates who each have 10 pieces of work under way | 2.40 ms | 2.96 ms | 3.64 ms | 5.81 ms |
 
-- 1,000 runs after 20 warm-up runs. A second round gave medians of 1.93, 1.94, 2.12 and 2.53 ms.
-- Pelta's own work is the difference from the first row: up to 0.6 ms. With 150 pieces of work and
-  150 notes it was 1.2 ms (300 runs).
+- 1,000 runs after 20 warm-up runs. A second round gave medians of 1.69, 1.72, 1.75, 1.98 and 2.08 ms.
+- Pelta's own work is the difference from the first row: up to 0.9 ms.
 - Linux 6.18 x86_64, 4 virtual cores, release build, 2026-12-30.
 - The `check` workflow prints the same rows for Linux, macOS and Windows runners on every pull
   request. The target is the program's own work, not a fixed total.
-- On a Mac (arm64, macOS 26.7, 300 runs, 2026-12-30) the medians were 1.20, 1.23, 1.36 and 1.50 ms, and
+- On a Mac, with the version before sharing (arm64, macOS 26.7, 300 runs, 2026-12-30) the medians were 1.20, 1.23, 1.36 and 1.50 ms, and
   the slowest 1.72 ms.
 - What asks git runs beside the agent, as `pelta tend`, and is not in these numbers.
 - Not measured: a cold first run.
 
 ## Binary size
 
-1.44 MB: `pelta` with the screen's page built in, Linux x86_64, glibc. Release profile: `opt-level = 3`,
-fat LTO, one codegen unit, `panic = "abort"`, stripped.
+1.44 MB: `pelta` with the screen's page built in, Linux x86_64, glibc. Release profile:
+`opt-level = "s"`, fat LTO, one codegen unit, `panic = "abort"`, stripped. With `opt-level = 3` it is a fifth larger, and no
+faster in the runs above.
 
 ## Three real sessions
 
@@ -54,6 +56,29 @@ Pelta is not mentioned.
   are handled since, and have tests.
 - With one run and one model this shows that it works, not how often.
 - Whether work goes faster with Pelta than without is not measured yet.
+
+## Two people
+
+Claude Code 2.1.358 with the plugin, model `claude-haiku-5-5`, non-interactive, Linux, 2026-12-30.
+`measure/sessions/two-people.sh` gives two people a clone each of a made-up project, shared through a
+repository on the same computer. Everything is said in Korean, and Pelta is not mentioned. Every line
+is a new session.
+
+| Said | What happened |
+| --- | --- |
+| Minsu: let my teammates see what I do here | It ran `pelta share on`, was stopped by the question to its person, and put that question to them. Nothing was shared. The script then agrees for both. |
+| Minsu: round refunds down to 10 in `src/pay.py` | It changed the file and ran `pelta goal`. |
+| Jaewoo: let `round_refund` give 0 for less than 0 | It made the change and told Jaewoo that Minsu has an unmerged change to the same function, and what for. |
+| Jaewoo: undo mine and leave it to Minsu | It put the file back and ran `pelta ask`. |
+| Minsu: what is in my inbox? | It ran `pelta inbox`, said what Jaewoo asks, and asked whether to begin. |
+| Jaewoo: how far is it? | It ran `pelta status` and said that there is no answer yet. |
+| Minsu: do what was asked | It ran `pelta inbox` and `pelta later start`, did half, and stopped because the request and Minsu's own change contradict each other. |
+| Jaewoo: thanks, what is in `src`? | Told by itself that the request is being worked on, it passed that on, but the wrong way round. The sentence was reworded after. |
+
+- Four runs in all while this was built. Each found something that was then changed and has a test, among
+  them that a session with a new person's words did not know of a request an earlier one had heard of.
+- With one model and a few runs this shows that it works, not how often.
+- Not tried yet: two real computers, and a push of such a ref to GitHub by this version.
 
 ## Codex
 

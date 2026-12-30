@@ -251,7 +251,10 @@ pub fn news(
     };
     let taken_on = match started.len() {
         0 => None,
-        some => Some(format!("{some} of their requests taken on")),
+        1 => Some("1 request of your person's own is being worked on".to_string()),
+        some => Some(format!(
+            "{some} requests of your person's own are being worked on"
+        )),
     };
     let all: Vec<String> = [
         count(requests.len(), "request"),
@@ -275,8 +278,8 @@ pub fn news(
     Word {
         key,
         agent: format!(
-            "Pelta: {} for your person from teammates. Say so in one line at the start of your reply. `pelta inbox` shows what: run it when they want to know.",
-            all.join(" and ")
+            "Pelta: news for your person from teammates: {}. Say so in one line at the start of your reply. `pelta inbox` shows what: run it when they want to know.",
+            all.join(", ")
         ),
         person: lines.join("\n"),
     }
