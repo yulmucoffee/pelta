@@ -5,6 +5,7 @@ use super::agent::{self, Moment};
 use super::checkout::Checkout;
 use super::courier::{readers, shown, sweep, Courier, Readers};
 use super::desk::{self, now, Asked, Desk};
+use super::joined;
 use super::journal::{Line, What};
 use super::ledger::{Ledger, TURN};
 use super::person::{self, Tongue};
@@ -677,7 +678,9 @@ fn send(
     };
     let (name, _) = git::signature(&checkout.folder);
     others.my_name.clone_from(&name);
-    let state = mine(&desk.ledger(), &sharing, others, name, at).tidy(at);
+    let ledger = desk.ledger();
+    let elsewhere = Elsewhere::of(&ledger);
+    let state = mine(&ledger, &elsewhere, &sharing, others, name, at).tidy(at);
     let is_in_place = there.is_some() && there == sharing.commits.last();
     let is_known_there = sharing
         .sent
@@ -710,8 +713,72 @@ fn send(
     keep(desk, |sharing| sharing.sent = Some(state))
 }
 
+/// The names of this person's other projects, which are not for the teammates in this one.
+struct Elsewhere(Vec<String>);
+
+impl Elsewhere {
+    fn of(ledger: &Ledger) -> Elsewhere {
+        let name_in = |ledger: &Ledger| {
+            let mut folders = ledger.work.iter().rev().map(|work| &work.folder);
+            let folder = folders.find(|folder| !folder.as_os_str().is_empty())?;
+            Some(joined::name_of(folder))
+        };
+        let own = name_in(ledger).unwrap_or_default().to_lowercase();
+        let beside = ledger.beside.values().map(|other| other.name.clone());
+        let sessions = ledger.sessions.keys();
+        let worked_in = sessions.flat_map(|session| Desk::of_session(session));
+        let near = worked_in.filter_map(|other| name_in(&other.ledger()));
+        let mut names: Vec<String> = beside.chain(near).collect();
+        let known = Desk::all().into_iter();
+        let known = known.filter_map(|other| name_in(&other.ledger()));
+        let around = ledger.work.last().and_then(|work| work.folder.parent());
+        let mut there = around.map(nearby::below).unwrap_or_default();
+        there.extend(nearby::checkouts().into_iter().map(|other| other.folder));
+        let there = there.iter().map(|folder| joined::name_of(folder));
+        // Where nobody went from here, a plain word such as `blog` is more likely just that.
+        let is_no_word = |name: &String| name.contains(|c: char| !c.is_alphabetic());
+        names.extend(known.chain(there).filter(is_no_word));
+        let mut names: Vec<String> = names.iter().map(|name| name.to_lowercase()).collect();
+        names.retain(|name| !name.is_empty() && *name != own);
+        names.sort();
+        names.dedup();
+        Elsewhere(names)
+    }
+
+    fn are_in(&self, words: &str) -> bool {
+        let words = words.to_lowercase();
+        let is_apart = |c: Option<char>| !c.is_some_and(|c| c.is_ascii_alphanumeric());
+        self.0.iter().any(|name| {
+            words.match_indices(name).any(|(at, found)| {
+                is_apart(words[..at].chars().next_back())
+                    && is_apart(words[at + found.len()..].chars().next())
+            })
+        })
+    }
+
+    /// The words, or nothing where they name one.
+    fn kept_out_of<'a>(&self, words: &'a str) -> &'a str {
+        match self.are_in(words) {
+            true => "",
+            false => words,
+        }
+    }
+}
+
+/// Whether teammates get only the topic of this work, or not even that.
+pub fn keeps_the_goal_back(ledger: &Ledger, work: &Work) -> bool {
+    work.is_across || Elsewhere::of(ledger).are_in(&work.goal)
+}
+
 /// All that leaves this computer is put together here.
-fn mine(ledger: &Ledger, sharing: &Sharing, others: &Others, name: String, at: i64) -> State {
+fn mine(
+    ledger: &Ledger,
+    elsewhere: &Elsewhere,
+    sharing: &Sharing,
+    others: &Others,
+    name: String,
+    at: i64,
+) -> State {
     let is_for_them = |work: &&Work| match work.state {
         Of::Working | Of::Yours => work.seen_files().count() > 0 || work.said > sharing.since,
         Of::Done => at - work.ended < DAY && work.to.is_empty() && work.said > sharing.since,
@@ -734,7 +801,7 @@ fn mine(ledger: &Ledger, sharing: &Sharing, others: &Others, name: String, at: i
         work: work
             .into_iter()
             .take(MOST_WORK)
-            .map(|work| shared(ledger, work, sharing.since, at))
+            .map(|work| shared(elsewhere, work, sharing.since, at))
             .collect(),
         asks: asks
             .map(|work| Ask {
@@ -742,7 +809,7 @@ fn mine(ledger: &Ledger, sharing: &Sharing, others: &Others, name: String, at: i
                 to: work.person.clone(),
                 what: here.hide(&work.goal),
                 at: work.began,
-                work: handed_over(ledger, sharing, work),
+                work: handed_over(ledger, elsewhere, sharing, work),
                 priority: work.priority,
                 waiting: ledger.waiting_for(&work.id),
                 issue: work.issue,
@@ -752,25 +819,18 @@ fn mine(ledger: &Ledger, sharing: &Sharing, others: &Others, name: String, at: i
     }
 }
 
-fn shared(ledger: &Ledger, work: &Work, since: i64, at: i64) -> Shared {
+fn shared(elsewhere: &Elsewhere, work: &Work, since: i64, at: i64) -> Shared {
     // The project's `.env` may name a secret now that it did not when this was said.
     let secrets = Secrets::of(&work.folder);
     let said = |words: &str| match work.said > since {
-        true => secrets.hide(words),
+        true => secrets.hide(elsewhere.kept_out_of(words)),
         false => String::new(),
     };
-    // An agent may make the topic of work in several projects out of their names.
-    let topic = work.topic.to_lowercase();
-    let mut others = ledger
-        .beside
-        .values()
-        .map(|other| other.name.to_lowercase());
-    let names_another = work.is_across && others.any(|name| topic.contains(&name));
     Shared {
         agent: work.agent.clone(),
         branch: work.branch.clone(),
         goal: said(if work.is_across { "" } else { &work.goal }),
-        topic: said(if names_another { "" } else { &work.topic }),
+        topic: said(&work.topic),
         blocked: said(if work.is_across { "" } else { &work.blocked }),
         stage: match work.state {
             Of::Working if at - work.at < TURN => Stage::Working,
@@ -789,7 +849,12 @@ fn shared(ledger: &Ledger, work: &Work, since: i64, at: i64) -> Shared {
 
 /// The work as it was when it was given, and its files as they are now. Once it is over here,
 /// whoever took it on still finds what they were given.
-fn handed_over(ledger: &Ledger, sharing: &Sharing, ask: &Work) -> Option<HandedOver> {
+fn handed_over(
+    ledger: &Ledger,
+    elsewhere: &Elsewhere,
+    sharing: &Sharing,
+    ask: &Work,
+) -> Option<HandedOver> {
     if ask.hands_over.is_empty() {
         return None;
     }
@@ -803,7 +868,7 @@ fn handed_over(ledger: &Ledger, sharing: &Sharing, ask: &Work) -> Option<HandedO
     let secrets = Secrets::of(&work.folder);
     Some(HandedOver {
         // Handing it over is saying it to them.
-        goal: secrets.hide(&ask.given.goal),
+        goal: secrets.hide(elsewhere.kept_out_of(&ask.given.goal)),
         check: secrets.hide(&ask.given.check),
         files: work.seen_files().map(|(file, _)| file.clone()).collect(),
         uncommitted: work.uncommitted,

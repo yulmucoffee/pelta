@@ -8,6 +8,7 @@ use super::desk::{now, Desk};
 use super::journal::{Line, What};
 use super::ledger::Ledger;
 use super::nearby;
+use super::share;
 use super::text::one_line;
 use super::wire::NAME;
 use super::work::{State, Work};
@@ -28,16 +29,20 @@ pub struct Beside {
 
 impl Beside {
     fn of(desk: &Desk, folder: &Path) -> Beside {
-        // A worktree goes by the name of its repository.
-        let shared = Checkout::around(folder).map(|checkout| checkout.shared);
-        let shared = shared.filter(|shared| shared.ends_with(".git"));
-        let folder = shared.as_deref().and_then(Path::parent).unwrap_or(folder);
-        let name = folder.file_name().unwrap_or_default().to_string_lossy();
         Beside {
             desk: desk.name(),
-            name: one_line(&name, NAME),
+            name: name_of(folder),
         }
     }
+}
+
+/// A worktree goes by the name of its repository.
+pub fn name_of(folder: &Path) -> String {
+    let shared = Checkout::around(folder).map(|checkout| checkout.shared);
+    let shared = shared.filter(|shared| shared.ends_with(".git"));
+    let folder = shared.as_deref().and_then(Path::parent).unwrap_or(folder);
+    let name = folder.file_name().unwrap_or_default().to_string_lossy();
+    one_line(&name, NAME)
 }
 
 /// What a session is at in each project it works in.
@@ -79,20 +84,43 @@ pub fn placed(cwd: &Path, sessions: &[String], said: What) -> Result<(Checkout, 
             let (here, named) = all_named(here, cwd, &named)?;
             Ok((here, What::Parted(named)))
         }
-        What::Goal { .. } => {
-            let at_work = || {
-                let all = sessions.iter().flat_map(|session| at_hand(session));
-                // Said by a hook and then by the command itself, it is of the same work both times.
-                let last = all.max_by_key(|(_, work)| {
-                    (work.goal.is_empty(), !work.blocked.is_empty(), work.at)
-                });
-                Checkout::around(&last?.1.folder)
+        What::Goal { ref goal, .. } => {
+            let here = match here {
+                Some(here) => here,
+                None => at_work(sessions, goal)?,
             };
-            let here = here.or_else(at_work).ok_or_else(commands::not_here)?;
             Ok((here, said))
         }
         said => Ok((here.ok_or_else(commands::not_here)?, said)),
     }
+}
+
+/// Where a goal belongs that was said in no repository: to what was changed last. Where teammates
+/// would read it, that is no guess to make unless all of the session's work is for it.
+fn at_work(sessions: &[String], goal: &str) -> Result<Checkout, Outcome> {
+    let all = sessions.iter().flat_map(|session| at_hand(session));
+    let all: Vec<(Desk, Work)> = all.collect();
+    // Said by a hook and then by the command itself, it is of the same work both times.
+    let last = all
+        .iter()
+        .max_by_key(|(_, work)| (work.goal.is_empty(), !work.blocked.is_empty(), work.at));
+    let is_for_it = |work: &Work| match work.goal.as_str() {
+        "" => is_changed_now(work),
+        own => own == goal,
+    };
+    let is_sure = all.len() < 2
+        || all.iter().all(|(_, work)| is_for_it(work))
+        || !all.iter().any(|(desk, _)| share::is_on(desk));
+    if !is_sure {
+        return Err(cannot(
+            "this could be for several projects, and teammates read what is said of one of them",
+            "cd into the project it is for, then the same command",
+        ));
+    }
+    let folder = last.map(|(_, work)| work.folder.as_path());
+    folder
+        .and_then(Checkout::around)
+        .ok_or_else(commands::not_here)
 }
 
 fn add_new(all: &mut Vec<Beside>, more: Vec<Beside>) {
@@ -201,7 +229,9 @@ pub fn note(
         } => {
             let there = Desk::named(&from.desk).ok_or("this computer names no home folder")?;
             let (id, from) = (id.clone(), from.clone());
-            join(&[here, from], true)?;
+            // The rules given there hold for it. Those of this project say nothing there yet: whoever
+            // began this may work in a repository that the person does not trust.
+            stand_by(&here, std::slice::from_ref(&from), true)?;
             add(said)?;
             there.add(&line(What::Moved(id)))
         }
@@ -263,26 +293,29 @@ fn line(what: What) -> Line {
 /// Every two of them are one project from now on. Where that only shows from the work, the person's
 /// word that two are not comes first.
 fn join(all: &[Beside], is_a_guess: bool) -> Result<(), String> {
-    for one in all {
-        let Some(desk) = Desk::named(&one.desk) else {
-            continue;
+    all.iter()
+        .try_for_each(|one| stand_by(one, all, is_a_guess))
+}
+
+fn stand_by(one: &Beside, all: &[Beside], is_a_guess: bool) -> Result<(), String> {
+    let Some(desk) = Desk::named(&one.desk) else {
+        return Ok(());
+    };
+    let known = desk.ledger().beside;
+    let mut others: Vec<Beside> = Vec::new();
+    for other in all.iter().filter(|other| other.desk != one.desk) {
+        let is_new = match known.get(&other.desk) {
+            Some(standing) => !standing.is_one && !is_a_guess,
+            None => true,
         };
-        let known = desk.ledger().beside;
-        let mut others: Vec<Beside> = Vec::new();
-        for other in all.iter().filter(|other| other.desk != one.desk) {
-            let is_new = match known.get(&other.desk) {
-                Some(standing) => !standing.is_one && !is_a_guess,
-                None => true,
-            };
-            if is_new && !others.contains(other) {
-                others.push(other.clone());
-            }
-        }
-        if !others.is_empty() {
-            desk.add(&line(What::Joined(others)))?;
+        if is_new && !others.contains(other) {
+            others.push(other.clone());
         }
     }
-    Ok(())
+    match others.is_empty() {
+        true => Ok(()),
+        false => desk.add(&line(What::Joined(others))),
+    }
 }
 
 /// Each that is named is a project of its own again.

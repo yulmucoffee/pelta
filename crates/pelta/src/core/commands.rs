@@ -458,7 +458,7 @@ pub fn say(cwd: &Path, args: &[&str]) -> Outcome {
     }
     if !is_for_teammates(&said, &before) {
         let work = now_known.work_of(&session).filter(|_| share::is_on(&desk));
-        let mut outcome = report(&said, &now_known, whom(work));
+        let mut outcome = report(&said, &now_known, whom(&now_known, work));
         outcome.text.push_str(&more);
         return outcome;
     }
@@ -609,8 +609,8 @@ fn no_such(id: &str) -> Outcome {
 }
 
 /// How much of a goal teammates see. No work is given where they see nothing.
-fn whom(work: Option<&Work>) -> &'static str {
-    match work.map(|work| work.is_across) {
+fn whom(ledger: &Ledger, work: Option<&Work>) -> &'static str {
+    match work.map(|work| share::keeps_the_goal_back(ledger, work)) {
         None => "",
         Some(false) => ", for your teammates too",
         Some(true) => ", and your teammates see its topic and files alone",

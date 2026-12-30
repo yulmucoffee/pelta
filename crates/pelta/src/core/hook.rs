@@ -595,7 +595,8 @@ impl Hook<'_> {
                 continue;
             }
             // What a teammate would get is not taken back by refusing the line afterwards.
-            if !self.leaves(&desk, &said) || (is_let && self.agent.shuts_its_commands_in()) {
+            let can_wait = self.leaves(&desk, &said) || matches!(said, What::Joined(_));
+            if !can_wait || (is_let && self.agent.shuts_its_commands_in()) {
                 let me = self.agent.name();
                 let _ = joined::note(&desk, &checkout, me, self.session, said);
             }
@@ -616,6 +617,8 @@ impl Hook<'_> {
             What::Answered { id, .. } if is_number(id) => {
                 Desk::around(self.cwd).as_ref() == Some(desk) && is_told(say::saw(id.clone()))
             }
+            // Its rules would be told in the others as the person's own.
+            What::Joined(_) => false,
             // GitHub is told in the person's name.
             said if commands::begins_an_issue(said, desk) => Issues::of(desk).wanted == Some(true),
             _ => true,

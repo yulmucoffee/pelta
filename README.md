@@ -116,11 +116,12 @@ work is kept for 90 days, and so is a note that nobody needed.
 Repositories that were changed for one goal count as one project from then on, and so do two of them when
 something kept for later in one is begun in the other. Nobody sets that up. The goal is then noted in each,
 a rule you gave in one is told where another is changed, once and with the name of the repository it comes
-from, and they stand side by side on the page. You can say it yourself, and take it back.
+from, and they stand side by side on the page. You can say it yourself, which your agent asks you about once,
+and take it back.
 
 Which belong together stays on this computer. It turns no sharing on. Of work that goes through several, a
-teammate sees its topic and the files in the repository they share, and not the goal, which may name the
-others.
+teammate sees its topic and the files in the repository they share, and not the goal. A line that names
+another of your repositories is not sent at all.
 
 ## Sharing a project
 

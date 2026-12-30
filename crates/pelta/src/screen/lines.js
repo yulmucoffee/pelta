@@ -125,7 +125,7 @@ function sideBySide(groups) {
   for (const group of groups) {
     if (made.includes(group)) continue;
     const beside = group.project?.told?.beside || [];
-    made.push(group, ...groups.filter((other) => !made.includes(other) && other !== group && beside.includes(other.project?.told?.desk)));
+    made.push(group, ...groups.filter((other) => !made.includes(other) && other !== group && (beside.includes(other.project?.told?.desk) || other.project?.told?.beside.includes(group.project?.told?.desk))));
   }
   return made;
 }
