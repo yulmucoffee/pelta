@@ -23,7 +23,8 @@ pelta: what your agents work on in a project, where each left off, and what they
   pelta answer <id> \"<result>\"   say what came of it
 
   pelta show                       open the screen in the browser, for your person
-  pelta init [<agent>] [--remove]  connect your agents (run once)";
+  pelta init [<agent>] [--remove]  connect your agents (run once)
+  pelta init AGENTS.md [--remove]  tell agents without hooks, in this project's file";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -93,7 +94,11 @@ fn command_init(args: &[&str]) -> Outcome {
             "pelta init <agent> --file <its settings file>",
         );
     }
-    match init::init(choice) {
+    let connected = match choice.only {
+        Some("AGENTS.md") if choice.file.is_none() => init::guide(choice.remove),
+        _ => init::init(choice),
+    };
+    match connected {
         Ok(text) => done(text),
         // Some errors bring their own `next:` line.
         Err(error) if error.contains("\nnext: ") => Outcome {

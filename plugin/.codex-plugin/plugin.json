@@ -1,0 +1,12 @@
+{
+  "name": "pelta",
+  "version": "0.2.2",
+  "description": "One memory for all your coding agents: what each works on in a project, where it left off, and what it learned.",
+  "author": { "name": "yulmucoffee" },
+  "homepage": "https://github.com/yulmucoffee/pelta",
+  "repository": "https://github.com/yulmucoffee/pelta",
+  "license": "MIT",
+  "keywords": ["memory", "handoff", "multi-agent"],
+  "skills": "./skills/",
+  "hooks": "./hooks/codex.json"
+}
