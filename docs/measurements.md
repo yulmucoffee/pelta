@@ -17,12 +17,12 @@ after each command, before each change and each file it reads, and at the start 
 
 | What runs | Median | 95th | 99th | Slowest |
 | --- | --- | --- | --- | --- |
-| The program starts and exits (`pelta --version`) | 1.50 ms | 1.83 ms | 1.99 ms | 4.55 ms |
-| The hook before a command that is not Pelta's | 1.61 ms | 2.01 ms | 2.56 ms | 18.22 ms |
-| The hook before a change, in a project with nothing else on record | 1.62 ms | 2.04 ms | 2.35 ms | 3.72 ms |
-| The hook before a change, in a project with 50 pieces of unfinished work and 50 notes | 2.04 ms | 2.64 ms | 3.10 ms | 5.61 ms |
-| The same, shared with 5 teammates who each have 10 pieces of work under way | 2.15 ms | 2.74 ms | 3.24 ms | 5.99 ms |
-| The same, with 50 pull requests open that change 20 files each | 2.43 ms | 3.09 ms | 3.36 ms | 4.20 ms |
+| The program starts and exits (`pelta --version`) | 1.43 ms | 1.81 ms | 2.63 ms | 18.05 ms |
+| The hook before a command that is not Pelta's | 1.57 ms | 1.92 ms | 2.24 ms | 18.13 ms |
+| The hook before a change, in a project with nothing else on record | 1.69 ms | 2.07 ms | 2.38 ms | 4.18 ms |
+| The hook before a change, in a project with 50 pieces of unfinished work and 50 notes | 2.13 ms | 2.67 ms | 3.26 ms | 4.76 ms |
+| The same, shared with 5 teammates who each have 10 pieces of work under way | 2.37 ms | 3.05 ms | 3.72 ms | 4.29 ms |
+| The same, with 50 pull requests open that change 20 files each | 2.32 ms | 2.82 ms | 3.18 ms | 4.80 ms |
 
 - 1,000 runs after 20 warm-up runs. On the same computer the version before this one gave medians of
   1.44, 1.50, 1.69, 2.05 and 2.25 ms for the first five rows, in 400 runs.
@@ -37,7 +37,7 @@ after each command, before each change and each file it reads, and at the start 
 
 ## Binary size
 
-1.84 MB: `pelta` with the screen's page built in, Linux x86_64, glibc. Release profile:
+1.90 MB: `pelta` with the screen's page built in, Linux x86_64, glibc. Release profile:
 `opt-level = "s"`, fat LTO, one codegen unit, `panic = "abort"`, stripped. With `opt-level = 3` it is a fifth larger, and no
 faster in the runs above.
 

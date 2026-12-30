@@ -131,7 +131,7 @@ pub fn notes(notes: &[&Note], now: i64) -> Vec<Word> {
         .map(|(at, note)| {
             let line = format!("- {} ({})", note.line, origin(note, now));
             Word {
-                key: format!("note {}", note.id),
+                key: key_of(note),
                 agent: match at {
                     0 => format!("{head}\n{line}"),
                     _ => line,
@@ -143,6 +143,26 @@ pub fn notes(notes: &[&Note], now: i64) -> Vec<Word> {
             }
         })
         .collect()
+}
+
+pub fn key_of(note: &Note) -> String {
+    format!("note {}", note.id)
+}
+
+/// A rule that was given in another repository of the same project.
+pub fn rule_from(place: &str, note: &Note, now: i64) -> Word {
+    Word {
+        key: key_of(note),
+        agent: format!(
+            "Pelta: a rule your person gave in {place}, which is one project with this. Follow it if it fits here too.\n- {} ({})",
+            note.line,
+            origin(note, now)
+        ),
+        person: vec![Line::RuleFrom {
+            place: place.to_string(),
+            line: note.line.clone(),
+        }],
+    }
 }
 
 /// Whose word a note is. Without that, an agent doubts it.
@@ -420,9 +440,9 @@ pub fn saw(number: String) -> String {
 
 /// A teammate was at this file first, and `more` others are at it too.
 pub fn held_by_a_teammate(file: &str, name: &str, work: &Shared, more: usize, now: i64) -> Word {
-    let what = match work.goal.as_str() {
+    let what = match work.what() {
         "" => ago(now - work.at),
-        goal => format!("{}: {goal}", ago(now - work.at)),
+        what => format!("{}: {what}", ago(now - work.at)),
     };
     let branch = match work.branch.as_str() {
         "" => String::new(),
@@ -441,7 +461,7 @@ pub fn held_by_a_teammate(file: &str, name: &str, work: &Shared, more: usize, no
         person: vec![Line::TeammateAtTheSameFile {
             name: name.to_string(),
             file: file.to_string(),
-            what: work.goal.clone(),
+            what: work.what().to_string(),
         }],
     }
 }

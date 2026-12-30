@@ -95,6 +95,10 @@ pub enum Line {
         kind: Kind,
         line: String,
     },
+    RuleFrom {
+        place: String,
+        line: String,
+    },
     HandedOn {
         agent: String,
         what: String,
@@ -156,6 +160,7 @@ impl Line {
                 Kind::Fix => format!("found out before: {line}"),
                 Kind::DeadEnd => format!("did not work before: {line}"),
             },
+            Line::RuleFrom { place, line } => format!("a rule you gave in {place}: {line}"),
             Line::HandedOn { agent, what } => format!("{agent} has something for this agent: {what}"),
             Line::Answered { agent, what } => format!("{agent} answered: {what}"),
             Line::OfTeammates {
@@ -203,6 +208,9 @@ impl Line {
                 Kind::Fix => format!("전에 알아낸 것이에요: {line}"),
                 Kind::DeadEnd => format!("전에 해 봤지만 안 됐던 방법이에요: {line}"),
             },
+            Line::RuleFrom { place, line } => {
+                format!("{place}에서 말씀하신 규칙이에요: {line}")
+            }
             Line::HandedOn { agent, what } => format!("{agent}에서 맡긴 일이 있어요: {what}"),
             Line::Answered { agent, what } => format!("{agent}에서 답이 왔어요: {what}"),
             Line::OfTeammates {

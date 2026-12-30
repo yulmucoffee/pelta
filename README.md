@@ -5,10 +5,10 @@ memory: what each is working on, where it left off, and what it learned.
 
 > This page describes the version being built. The installer gives you
 > [0.2.3](https://github.com/yulmucoffee/pelta/tree/v0.2.3), which has everything here but teammates,
-> priorities, GitHub issues and open pull requests.
+> priorities, GitHub issues, open pull requests and one project in several repositories.
 
 You keep using Claude Code, Codex and Grok as you do now. There is no account, no server, nothing running
-in the background, and no model that Pelta calls. It is one program of 1.8 MB.
+in the background, and no model that Pelta calls. It is one program of 1.9 MB.
 
 ## What changes for you
 
@@ -92,6 +92,7 @@ only when you agree. Codex runs a hook only after you allowed it: type
 | "What got done this week?" | `pelta status week`, with what is not in the main branch yet |
 | "What is Jaewoo at?" | `pelta status all`, over every project you share |
 | "Keep that for later" | `pelta later "<what>"` |
+| "The back end is the same project" | `pelta learned --together <folder>`. "The blog is a separate one" is `pelta learned --apart <folder>` |
 | "Share this with my teammates" | `pelta share on`, and `pelta share off` to stop |
 | "Share everything I work on with Jaewoo" | `pelta share`, which finds those projects, then `pelta share on <folder> <folder>`: one question that names each |
 | "Leave this to Jaewoo" | `pelta ask Jaewoo "<what>"` |
@@ -128,6 +129,18 @@ password, are taken out of a line before it is written.
 Whether work is finished is read from git: its change is in the main branch, or it is gone. Finished
 work is kept for 90 days, and so is a note that nobody needed.
 
+## One project in several repositories
+
+Repositories that were changed for one goal count as one project from then on, and so do two of them when
+something kept for later in one is begun in the other. Nobody sets that up. The goal is then noted in each,
+a rule you gave in one is told where another is changed, once and with the name of the repository it comes
+from, and they stand side by side on the page. You can say it yourself, which your agent asks you about once,
+and take it back.
+
+Which belong together stays on this computer. It turns no sharing on. Of work that goes through several, a
+teammate sees its topic and the files in the repository they share, and not the goal. A line that names
+another of your repositories is not sent at all.
+
 ## Sharing a project
 
 Say "share this project with my teammates". Your agent asks you first, and so does Pelta. Everyone who
@@ -148,7 +161,7 @@ checks, is not in anyone's clone, and is replaced each time, so the repository d
 | Teammates see | They never see |
 | --- | --- |
 | The name in your git settings, which agent works on which branch, and since when | What you type |
-| What the change is for, in your agent's words, from when you began to share | What the agent answers you |
+| What the change is for, in your agent's words, from when you began to share. Only its topic, where it goes through other repositories too | What the agent answers you |
 | The names of the files that are changed | What is in them |
 | What you ask, answer or hand over, and whether you saw what they asked | Notes, errors, and other projects |
 

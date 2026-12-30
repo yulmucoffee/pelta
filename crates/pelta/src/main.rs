@@ -18,6 +18,8 @@ pelta: what your agents work on in a project, where each left off, and what they
   pelta goal \"<what for>\" --topic \"<a word>\" [--blocked \"<by what>\"]   say what a change is for
   pelta learned [--rule | --dead-end] \"<line>\"    keep a line for whoever works here next
   pelta learned drop <id>          take it out
+  pelta learned --together <repository>...    these and this are one project to your person.
+                                   `--apart` is for one that is not
   pelta later \"<what>\" [--after <id>]    keep something for later; `later start <id>` takes it on
                                    `--priority urgent|low` and `--issue new`, which puts it on
                                    GitHub, are for `later` and `ask`, where your person said so

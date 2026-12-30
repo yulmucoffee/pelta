@@ -1,6 +1,6 @@
 ---
 name: pelta
-description: Your person installed Pelta, the memory their agents share about a project. Lines that begin with "Pelta:" come from it. Use this skill when they ask to install Pelta or set it up in this repository, or mention it, ask what is in their inbox, where things were left, what got done, what a teammate is doing, to share this project or all they do with someone, to give a teammate or the team something to do or ask them, to do what a teammate asked, to carry on from another agent, to have another agent look at something, to note something to be done later or see what is to be done, to put such a thing on GitHub as an issue, or to keep a rule.
+description: Your person installed Pelta, the memory their agents share about a project. Lines that begin with "Pelta:" come from it. Use this skill when they ask to install Pelta or set it up in this repository, or mention it, ask what is in their inbox, where things were left, what got done, what a teammate is doing, to share this project or all they do with someone, to give a teammate or the team something to do or ask them, to do what a teammate asked, to carry on from another agent, to have another agent look at something, to note something to be done later or see what is to be done, to put such a thing on GitHub as an issue, or to keep a rule. Use it too when they say that another repository is the same project as this one, or a separate one.
 ---
 
 Your person uses more than one agent, or more than one session. Pelta tells each what the others
@@ -27,6 +27,8 @@ it is told stays on this computer, unless your person shares the project with th
 | Pelta in this repository | `pelta init`, and what its `next:` line says |
 | this project's GitHub issues in those lists, where it is not shared | `pelta issues on` |
 | a rule kept for every agent | `pelta learned --rule "<the rule and why, in one line>"` |
+| another repository to count as the same project, such as the backend of this front end | `pelta learned --together <repository>`. The name of its folder is enough, so do not look for it |
+| one to count as a separate project | `pelta learned --apart <repository>` |
 | to see it | `pelta show` |
 | anything else | `pelta --help` |
 

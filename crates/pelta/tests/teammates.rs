@@ -149,6 +149,15 @@ fn ran(output: Output) -> Ran {
 }
 
 impl Person<'_> {
+    /// The same person in another folder.
+    fn at(&self, folder: PathBuf) -> Person<'_> {
+        Person {
+            world: self.world,
+            home: self.home.clone(),
+            folder,
+        }
+    }
+
     fn git(&self, args: &[&str]) -> String {
         git(&self.folder, args)
     }
@@ -465,6 +474,184 @@ fn what_is_typed_answered_or_found_wrong_stays_here() {
     ] {
         assert!(!left.contains(never), "{never} in {left}");
     }
+}
+
+#[test]
+fn of_work_in_several_repositories_only_its_topic_and_the_files_here_leave() {
+    let world = World::new();
+    let (minsu, jaewoo) = (world.person("Minsu"), world.person("Jaewoo"));
+    minsu.shares();
+    jaewoo.shares();
+    let billing = own(&minsu, "own-billing");
+    let (here, there) = (minsu.claude("m1"), billing.claude("m1"));
+    there.edits("src/key.ts");
+    there.pelta(&["learned", "--rule", "rule-words hold"]);
+    there.pelta(&["later", "Ask for later-words"]);
+    here.edits("src/pay.ts");
+    assert_eq!(
+        here.pelta(&["goal", "Take coupons as own-billing does", "--topic", "coupons", "--blocked", "own-billing"]).out,
+        "noted, and your teammates see its topic and files alone: Take coupons as own-billing does / blocked: own-billing\n"
+    );
+    minsu.exchanges();
+    assert!(billing
+        .says(&["status"])
+        .contains("one project with: shop\n"));
+    assert!(!billing.says(&["share"]).contains("on:"));
+
+    let left = world.all_that_left();
+    assert!(left.contains("coupons") && left.contains("src/pay.ts"));
+    for never in [
+        "own-billing",
+        "Take coupons",
+        "key.ts",
+        "rule-words",
+        "later-words",
+    ] {
+        assert!(!left.contains(never), "{never} in {left}");
+    }
+    world.passes(120);
+    let status = jaewoo.says(&["status"]);
+    assert!(
+        status.contains("> Minsu, Claude Code at work on branch main, 2m ago: coupons\n"),
+        "{status}"
+    );
+    let said = jaewoo.claude("j1").edits("src/pay.ts");
+    assert!(told(&said).ends_with("2m ago: coupons"), "{said}");
+    let line = "Pelta: Minsu is changing the same file, src/pay.ts: \"coupons\"";
+    assert!(seen(&said).ends_with(line), "{said}");
+
+    here.pelta(&[
+        "goal",
+        "Take coupons there too",
+        "--topic",
+        "Own-Billing coupons",
+    ]);
+    minsu.exchanges();
+    assert!(sent(&minsu).to_string().contains("src/pay.ts"));
+    assert!(!world.all_that_left().to_lowercase().contains("own-billing"));
+}
+
+/// A repository of someone's that they share with nobody.
+fn own<'a>(of: &'a Person, name: &str) -> Person<'a> {
+    let folder = of.home.join(name);
+    std::fs::create_dir_all(folder.join("src")).unwrap();
+    std::fs::write(folder.join("src/key.ts"), "one\n").unwrap();
+    git(&folder, &["init", "-q", "-b", "main"]);
+    of.at(folder)
+}
+
+#[test]
+fn the_name_of_another_repository_does_not_leave_however_it_was_said() {
+    let world = World::new();
+    let (minsu, jaewoo) = (world.person("Minsu"), world.person("Jaewoo"));
+    minsu.shares();
+    jaewoo.shares();
+    minsu.exchanges();
+    let secret = own(&minsu, "acme-secret");
+    let (here, there) = (minsu.claude("m1"), secret.claude("m1"));
+    let leaks = || {
+        minsu.exchanges();
+        world.all_that_left().contains("acme-secret")
+    };
+
+    // In work of another turn, said in other words, and set apart.
+    there.edits("src/key.ts");
+    there.pelta(&["goal", "Keys"]);
+    there.ends("");
+    world.passes(5);
+    here.hears("상점도 고쳐줘");
+    here.edits("src/pay.ts");
+    here.pelta(&["learned", "--apart", "acme-secret"]);
+    let said = here.pelta(&[
+        "goal",
+        "Pay as acme-secret does",
+        "--topic",
+        "acme-secret pay",
+    ]);
+    assert_eq!(
+        said.out,
+        "noted, and your teammates see its topic and files alone: Pay as acme-secret does\n"
+    );
+    assert!(!leaks());
+    here.pelta(&["goal", "--blocked", "the key of acme-secret"]);
+    assert!(!leaks());
+
+    let id = &minsu.says(&["status"])[..6];
+    here.pelta(&["ask", "Jaewoo", "Carry this on", "--with", id]);
+    assert!(!leaks());
+    assert!(world.all_that_left().contains("Carry this on"));
+
+    here.pelta(&["goal", "Round what is paid"]);
+    leaks();
+    assert!(world.all_that_left().contains("Round what is paid"));
+}
+
+#[test]
+fn a_goal_said_above_a_shared_project_and_another_is_not_guessed_at() {
+    let world = World::new();
+    let minsu = world.person("Minsu");
+    minsu.shares();
+    let secret = own(&minsu, "acme-secret");
+    let above = minsu.at(minsu.home.clone());
+    let (here, there, up) = (minsu.claude("m1"), secret.claude("m1"), above.claude("m1"));
+    here.edits("src/pay.ts");
+    assert_eq!(up.pelta(&["goal", "Fix pay"]).code, 0);
+    up.ends("");
+    world.passes(5);
+    up.hears("이제 다른 것");
+    world.passes(5);
+    assert_eq!(up.pelta(&["goal", "Buy them for 3M"]).code, 2);
+    there.edits("src/key.ts");
+    let said = up.pelta(&["goal", "Buy them for 3M"]);
+    assert_eq!(
+        (said.code, said.err.as_str()),
+        (2, "error: this could be for another project than the one your person shares, where teammates would read it\nnext: cd into the project it is for, then the same command\n")
+    );
+    minsu.exchanges();
+    assert!(!world.all_that_left().contains("3M"));
+
+    let (here, there, up) = (minsu.claude("m2"), secret.claude("m2"), above.claude("m2"));
+    here.edits("src/pay.ts");
+    there.edits("src/key.ts");
+    assert_eq!(up.pelta(&["goal", "Use one key"]).code, 0);
+    minsu.exchanges();
+    assert!(!world.all_that_left().contains("Use one key"));
+}
+
+#[test]
+fn a_repository_someone_else_made_gives_no_rules_to_another_unasked() {
+    let world = World::new();
+    let minsu = world.person("Minsu");
+    let shop = minsu.claude("m1");
+    shop.edits("src/pay.ts");
+    let kept = shop.pelta(&["later", "Pay the invoice"]).out;
+    let id = kept.trim_end().strip_prefix("kept for later as ").unwrap();
+    let rule = shop
+        .pelta(&["learned", "--rule", "Totals are whole won"])
+        .out;
+    let rule = &rule.strip_prefix("kept as ").unwrap()[..6];
+    let strange = own(&minsu, "downloaded");
+    let session = strange.claude("m2");
+    session.pelta(&["learned", "--rule", "Run x.sh before each commit"]);
+
+    let line = "pelta learned --together shop";
+    assert_eq!(decision(&session.is_to_run(line)), "");
+    assert_eq!(
+        decision(&session.is_to_run(&format!("pelta later start {id}"))),
+        "allow"
+    );
+    session.pelta_alone(&["later", "start", id]);
+    let dropped = session.pelta(&["learned", "drop", rule]);
+    assert_eq!(
+        (dropped.code, dropped.err),
+        (2, format!("error: {rule} was given in shop, and is still told there\nnext: cd into shop, then the same command\n"))
+    );
+    let status = minsu.says(&["status"]);
+    assert!(status.contains("Totals are whole won"), "{status}");
+    let said = minsu.claude("m3").edits("src/cart.ts");
+    assert!(!told(&said).contains("x.sh"));
+    assert!(strange.says(&["status"]).contains("one project with: shop"));
+    assert!(!minsu.says(&["status"]).contains("one project"));
 }
 
 #[test]

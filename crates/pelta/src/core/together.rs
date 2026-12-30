@@ -253,12 +253,12 @@ fn work_of(name: &str, work: &Shared, at: i64) -> Vec<String> {
         "" => String::new(),
         branch => format!(" on branch {branch}"),
     };
-    let goal = match work.goal.as_str() {
+    let what = match work.what() {
         "" => String::new(),
-        goal => format!(": {goal}"),
+        what => format!(": {what}"),
     };
     let mut lines = vec![format!(
-        "> {name}, {} {stage}{branch}, {}{goal}",
+        "> {name}, {} {stage}{branch}, {}{what}",
         title(&work.agent),
         ago(at - work.at)
     )];

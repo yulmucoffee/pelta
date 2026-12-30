@@ -3,6 +3,7 @@
 
 use super::check::known_by;
 use super::issues;
+use super::joined::Beside;
 use super::journal::{Line, What};
 use super::team::is_number;
 use super::wire::{HandedOver, Progress};
@@ -32,6 +33,16 @@ pub struct Ledger {
     pub sessions: BTreeMap<String, Session>,
     /// What this person took on or answered of what teammates asked, by the number of the request.
     pub replies: BTreeMap<String, Reply>,
+    /// The projects that are one with this to the person, or that they said are not, by the name of
+    /// their desk.
+    pub beside: BTreeMap<String, Standing>,
+}
+
+#[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct Standing {
+    pub name: String,
+    pub is_one: bool,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
@@ -100,6 +111,21 @@ impl Ledger {
         self.work.iter().find(|work| work.id == id)
     }
 
+    /// The projects that are one with this to the person.
+    pub fn joined(&self) -> Vec<Beside> {
+        let ones = self.beside.iter().filter(|(_, standing)| standing.is_one);
+        ones.map(|(desk, standing)| Beside {
+            desk: desk.clone(),
+            name: standing.name.clone(),
+        })
+        .collect()
+    }
+
+    pub fn is_one_with(&self, other: &Beside) -> bool {
+        let standing = self.beside.get(&other.desk);
+        standing.is_some_and(|standing| standing.is_one)
+    }
+
     /// How much here was put off until this is over.
     pub fn waiting_for(&self, id: &str) -> usize {
         let waits = |work: &&Work| work.state == State::Waiting && work.after == id;
@@ -159,14 +185,11 @@ impl Ledger {
             session.told.extend(line.told.iter().cloned());
             let old = session.told.len().saturating_sub(MOST_TOLD);
             session.told.drain(..old);
-            for told in &line.told {
-                if let Some(note) = self
-                    .notes
-                    .iter_mut()
-                    .find(|note| told.strip_prefix("note ") == Some(&note.id))
-                {
-                    note.used = line.at;
-                }
+        }
+        for told in &line.told {
+            let of_it = |note: &&mut Note| told.strip_prefix("note ") == Some(&note.id);
+            if let Some(note) = self.notes.iter_mut().find(of_it) {
+                note.used = line.at;
             }
         }
         match &line.what {
@@ -201,9 +224,11 @@ impl Ledger {
                 goal,
                 topic,
                 blocked,
+                is_across,
             } => {
                 self.part_ways(line, goal);
                 let work = self.begin(line);
+                work.is_across |= is_across;
                 if !goal.is_empty() {
                     work.goal.clone_from(goal);
                     work.said = line.at;
@@ -266,7 +291,7 @@ impl Ledger {
                         _ => State::Waiting,
                     };
                     let given = self.find(hands_over).map(|work| HandedOver {
-                        goal: work.goal.clone(),
+                        goal: work.said_to_teammates().to_string(),
                         branch: work.branch.clone(),
                         check: known_by(&work.check.command),
                         passed: work.check.passed,
@@ -302,13 +327,7 @@ impl Ledger {
                 // Said a second time, it was still taken on the first.
                 self.replies.entry(id.clone()).or_insert(reply);
             }
-            What::Taken(id) => {
-                self.take(line, id);
-                // It said itself that it carries this on. A goal after that is one for this work.
-                if let Some(session) = self.sessions.get_mut(&line.session) {
-                    session.took_over = None;
-                }
-            }
+            What::Taken(id) => self.take_on(line, id),
             What::Picked { id, issue } => {
                 if self.find(id).is_none_or(|work| work.state.is_over()) && is_id(id) {
                     self.work.retain(|work| work.id != *id);
@@ -321,11 +340,32 @@ impl Ledger {
                         ..Work::default()
                     });
                 }
-                self.take(line, id);
-                if let Some(session) = self.sessions.get_mut(&line.session) {
-                    session.took_over = None;
-                }
+                self.take_on(line, id);
             }
+            What::Brought {
+                id,
+                goal,
+                topic,
+                priority,
+                ..
+            } => {
+                if self.find(id).is_none() && is_id(id) {
+                    self.work.push(Work {
+                        id: id.clone(),
+                        goal: goal.clone(),
+                        topic: topic.clone(),
+                        priority: *priority,
+                        is_across: true,
+                        state: State::Later,
+                        began: line.at,
+                        ..Work::default()
+                    });
+                }
+                self.take_on(line, id);
+            }
+            What::Moved(id) => self.work.retain(|work| work.id != *id || !work.is_kept()),
+            What::Joined(others) => self.stand(others, true),
+            What::Parted(others) => self.stand(others, false),
             What::Linked { id, issue, place } => {
                 if let Some(work) = self.work.iter_mut().find(|work| work.id == *id) {
                     work.issue = *issue;
@@ -347,6 +387,22 @@ impl Ledger {
                 self.end(id, line.at, State::Done, answer);
             }
             What::Crossed(id) => self.end(id, line.at, State::Dropped, ""),
+        }
+    }
+
+    fn stand(&mut self, others: &[Beside], is_one: bool) {
+        for other in others {
+            let name = other.name.clone();
+            let standing = Standing { name, is_one };
+            self.beside.insert(other.desk.clone(), standing);
+        }
+    }
+
+    /// The session said itself that it carries this on. A goal after that is one for this work.
+    fn take_on(&mut self, line: &Line, id: &str) {
+        self.take(line, id);
+        if let Some(session) = self.sessions.get_mut(&line.session) {
+            session.took_over = None;
         }
     }
 
@@ -604,6 +660,7 @@ mod tests {
             goal: goal.to_string(),
             topic: String::new(),
             blocked: None,
+            is_across: false,
         }
     }
 
