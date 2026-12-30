@@ -337,10 +337,10 @@ fn in_words(priority: Priority) -> Option<&'static str> {
 }
 
 /// One repository on GitHub.
-struct Hub {
-    place: String,
+pub(super) struct Hub {
+    pub(super) place: String,
     /// Where `gh` runs, so that no setting of the repository has a part in it.
-    nowhere: PathBuf,
+    pub(super) nowhere: PathBuf,
 }
 
 impl Hub {
@@ -365,11 +365,16 @@ impl Hub {
         })
     }
 
-    fn path(&self, rest: &str) -> String {
+    pub(super) fn path(&self, rest: &str) -> String {
         format!("repos/{}{rest}", self.place)
     }
 
-    fn asks(&self, how: &str, path: &str, what: Option<&Value>) -> Result<Value, String> {
+    pub(super) fn asks(
+        &self,
+        how: &str,
+        path: &str,
+        what: Option<&Value>,
+    ) -> Result<Value, String> {
         let mut command = Command::new("gh");
         command
             .args(["api", "--hostname", "github.com", "--method", how, path])
