@@ -243,6 +243,7 @@ pub fn news(
     requests: &[(String, &str)],
     answers: &[(String, &str)],
     started: &[(String, &str)],
+    overtaken: &[(String, &str)],
 ) -> Word {
     let count = |of: usize, what: &str| match of {
         0 => None,
@@ -256,10 +257,17 @@ pub fn news(
             "{some} requests of your person's own are being worked on"
         )),
     };
+    let overtaken_by = match overtaken.len() {
+        0 => None,
+        some => Some(format!(
+            "{some} that they took on and someone else took on first"
+        )),
+    };
     let all: Vec<String> = [
         count(requests.len(), "request"),
         count(answers.len(), "answer"),
         taken_on,
+        overtaken_by,
     ]
     .into_iter()
     .flatten()
@@ -270,6 +278,7 @@ pub fn news(
     let mut lines: Vec<String> = requests.iter().map(|one| line("←", one)).collect();
     lines.extend(answers.iter().map(|one| line("↩", one)));
     lines.extend(started.iter().map(|one| line("▸", one)));
+    lines.extend(overtaken.iter().map(|one| line("▸", one)));
     let more = lines.len().saturating_sub(MOST_NEWS);
     if more > 0 {
         lines.truncate(MOST_NEWS);
@@ -286,11 +295,13 @@ pub fn news(
 }
 
 /// What is open between the person and their teammates, for a session that was not told of it as
-/// news. `asked` is what others ask of them, and `asking` what they ask of others.
-pub fn open_with_teammates(asked: usize, asking: usize) -> Word {
+/// news. `asked` is what others ask of them, `of_anyone` what is
+/// for whoever takes it, and `asking` what they ask of others.
+pub fn open_with_teammates(asked: usize, of_anyone: usize, asking: usize) -> Word {
     let of = |count: usize, what: &str| (count > 0).then(|| format!("{count} {what}"));
     let open: Vec<String> = [
         of(asked, "asked of your person"),
+        of(of_anyone, "for whoever takes it first"),
         of(asking, "asked by your person"),
     ]
     .into_iter()
@@ -302,6 +313,20 @@ pub fn open_with_teammates(asked: usize, asking: usize) -> Word {
             "Pelta: still open between your person and teammates: {}. When your person speaks of a request, that is where it is: `pelta inbox`. Else do not bring it up.",
             open.join(", ")
         ),
+        person: String::new(),
+    }
+}
+
+/// How much teammates and issues ask that nobody took on, for an agent that begins to change
+/// something.
+pub fn nobody_is_at(all: usize) -> Word {
+    let what = match all {
+        1 => "1 thing is".to_string(),
+        some => format!("{some} things are"),
+    };
+    Word {
+        key: "nobody is at it".to_string(),
+        agent: format!("Pelta: {what} asked for here, by teammates or as an issue of your person's, with nobody at it yet. If this change does one, find it with `pelta inbox` and run `pelta later start <id>` before you go on, so that they see it. If not, leave it."),
         person: String::new(),
     }
 }

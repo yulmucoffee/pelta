@@ -1,7 +1,7 @@
 //! The journal of a project: what happened, a line for each thing. Everyone only adds to its end,
 //! so any number of agents write at once and none waits for another.
 
-use super::work::Kind;
+use super::work::{Kind, Priority};
 use serde::{Deserialize, Serialize};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -25,6 +25,10 @@ pub struct Line {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub told: Vec<String>,
     pub what: What,
+}
+
+fn is_none(issue: &u64) -> bool {
+    *issue == 0
 }
 
 fn is_empty(path: &Path) -> bool {
@@ -68,12 +72,30 @@ pub enum What {
         person: Vec<String>,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         hands_over: String,
+        #[serde(default, skip_serializing_if = "Priority::is_unsaid")]
+        priority: Priority,
+        #[serde(default, skip_serializing_if = "is_none")]
+        issue: u64,
     },
     /// This session takes it on.
     Taken(String),
+    /// The same of an issue that nothing here was linked to yet.
+    Picked {
+        id: String,
+        title: String,
+        issue: u64,
+    },
+    /// Its issue on GitHub was made.
+    Linked {
+        id: String,
+        issue: u64,
+    },
     Answered {
         id: String,
         answer: String,
+        /// The teammate who did what was put to anyone.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        by: String,
     },
     /// Not to be done after all.
     Crossed(String),

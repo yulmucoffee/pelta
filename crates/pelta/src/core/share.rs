@@ -274,6 +274,11 @@ fn still_there(sharing: &Sharing, why: &str) -> Outcome {
     }
 }
 
+/// The checkout it was turned on in.
+pub fn folder(desk: &Desk) -> Option<PathBuf> {
+    Sharing::of(desk).map(|sharing| sharing.folder)
+}
+
 pub fn is_on(desk: &Desk) -> bool {
     Sharing::of(desk).is_some_and(|sharing| sharing.is_on())
 }
@@ -517,6 +522,9 @@ fn mine(ledger: &Ledger, sharing: &Sharing, others: &Others, name: String, at: i
                 what: here.hide(&work.goal),
                 at: work.began,
                 work: handed_over(ledger, sharing, work),
+                priority: work.priority,
+                waiting: ledger.waiting_for(&work.id),
+                issue: work.issue,
             })
             .collect(),
         answers,
@@ -642,7 +650,8 @@ fn take_in(desk: &Desk, others: &mut Others) -> Result<(), String> {
         .filter(|work| work.is_open_with_a_person())
     {
         let answer = others.answer_to(work);
-        if let Some(answer) = answer.filter(|answer| answer.stage == Progress::Answered) {
+        if let Some((who, answer)) = answer.filter(|(_, answer)| answer.stage == Progress::Answered)
+        {
             let came_of_it = match answer.what.as_str() {
                 "" => MERGED,
                 said => said,
@@ -652,6 +661,25 @@ fn take_in(desk: &Desk, others: &mut Others) -> Result<(), String> {
                 what: What::Answered {
                     id: work.id.clone(),
                     answer: came_of_it.to_string(),
+                    by: match work.is_for_anyone() {
+                        true => who,
+                        false => String::new(),
+                    },
+                },
+                ..Line::default()
+            })?;
+        }
+    }
+    // Whoever does what was asked tells GitHub of its issue.
+    for asked in others.asked(&ledger.replies) {
+        let reply = ledger.replies.get(&asked.number());
+        let work = reply.and_then(|reply| ledger.find(&reply.work));
+        if let Some(work) = work.filter(|work| work.issue == 0 && asked.ask.issue != 0) {
+            desk.add(&Line {
+                at: now(),
+                what: What::Linked {
+                    id: work.id.clone(),
+                    issue: asked.ask.issue,
                 },
                 ..Line::default()
             })?;

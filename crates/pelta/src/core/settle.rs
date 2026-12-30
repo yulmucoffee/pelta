@@ -12,6 +12,8 @@ use std::time::UNIX_EPOCH;
 
 /// An agent says which file it is about to change, and then its person may be asked first.
 const UNTIL_CHANGED: i64 = 10 * 60;
+/// An agent may open the first file before it says that it takes something on.
+const JUST_BEFORE: i64 = 2 * 60;
 const DAY: i64 = 24 * 60 * 60;
 /// Ended work stays at hand this long, for whoever asks what became of it.
 const AT_HAND: i64 = 3 * DAY;
@@ -96,7 +98,10 @@ pub fn settle(ledger: &mut Ledger, now: i64) -> Vec<Work> {
     for reply in ledger.replies.values_mut() {
         let mut done = ledger.work.iter().filter(|work| work.state == State::Done);
         // The session may have been at the work before it took this on as well.
-        let is_what_was_asked = |work: &Work| work.touched.values().any(|since| *since >= reply.at);
+        let is_what_was_asked = |work: &Work| {
+            let mut touched = work.touched.values();
+            touched.any(|since| *since + JUST_BEFORE >= reply.at)
+        };
         if let Some(work) = done.find(|work| work.id == reply.work) {
             if reply.stage == Progress::Taken && is_what_was_asked(work) {
                 reply.stage = Progress::Answered;

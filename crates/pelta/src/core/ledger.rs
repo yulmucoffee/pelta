@@ -98,6 +98,12 @@ impl Ledger {
         self.work.iter().find(|work| work.id == id)
     }
 
+    /// How much here was put off until this is over.
+    pub fn waiting_for(&self, id: &str) -> usize {
+        let waits = |work: &&Work| work.state == State::Waiting && work.after == id;
+        self.work.iter().filter(waits).count()
+    }
+
     /// The names of what is worked on here, the latest first.
     pub fn topics(&self) -> Vec<&str> {
         let mut topics: Vec<&str> = Vec::new();
@@ -243,8 +249,18 @@ impl Ledger {
                 to,
                 person,
                 hands_over,
+                priority,
+                issue,
             } => {
-                if self.find(id).is_none_or(|work| work.state.is_over()) && is_id(id) {
+                let again = |work: &&mut Work| work.id == *id && !work.state.is_over();
+                if let Some(work) = self.work.iter_mut().find(again) {
+                    if !priority.is_unsaid() {
+                        work.priority = *priority;
+                    }
+                    if *issue != 0 {
+                        work.issue = *issue;
+                    }
+                } else if is_id(id) {
                     self.work.retain(|work| work.id != *id);
                     let state = match after.as_str() {
                         "" => State::Later,
@@ -257,6 +273,8 @@ impl Ledger {
                         to: to.clone(),
                         person: person.clone(),
                         hands_over: hands_over.clone(),
+                        priority: *priority,
+                        issue: *issue,
                         state,
                         folder: line.folder.clone(),
                         agent: line.agent.clone(),
@@ -285,7 +303,26 @@ impl Ledger {
                     session.took_over = None;
                 }
             }
-            What::Answered { id, answer } if is_number(id) => {
+            What::Picked { id, title, issue } => {
+                if self.find(id).is_none_or(|work| work.state.is_over()) && is_id(id) {
+                    self.work.retain(|work| work.id != *id);
+                    self.work.push(Work {
+                        id: id.clone(),
+                        goal: title.clone(),
+                        issue: *issue,
+                        state: State::Later,
+                        began: line.at,
+                        ..Work::default()
+                    });
+                }
+                self.take(line, id);
+            }
+            What::Linked { id, issue } => {
+                if let Some(work) = self.work.iter_mut().find(|work| work.id == *id) {
+                    work.issue = *issue;
+                }
+            }
+            What::Answered { id, answer, .. } if is_number(id) => {
                 let reply = Reply {
                     answer: answer.clone(),
                     at: line.at,
@@ -293,7 +330,14 @@ impl Ledger {
                 };
                 self.replies.insert(id.clone(), reply);
             }
-            What::Answered { id, answer } => self.end(id, line.at, State::Done, answer),
+            What::Answered { id, answer, by } => {
+                self.end(id, line.at, State::Done, answer);
+                if let Some(work) = self.work.iter_mut().find(|work| work.id == *id) {
+                    if !by.is_empty() {
+                        work.to = by.clone();
+                    }
+                }
+            }
             What::Crossed(id) => self.end(id, line.at, State::Dropped, ""),
         }
     }
@@ -515,6 +559,7 @@ pub fn is_a_test(file: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::work::Priority;
     use super::*;
     use crate::core::work::Kind;
 
@@ -619,6 +664,8 @@ mod tests {
             to: to.to_string(),
             person: Vec::new(),
             hands_over: String::new(),
+            priority: Priority::Unsaid,
+            issue: 0,
         };
         let learned = What::Learned {
             id: "aaaaaa".to_string(),
@@ -629,6 +676,7 @@ mod tests {
         let answered = What::Answered {
             id: "bbbbbb".to_string(),
             answer: "It holds".to_string(),
+            by: String::new(),
         };
         let said = [
             ("one", touching("pay.ts")),

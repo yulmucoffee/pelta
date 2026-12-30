@@ -2,6 +2,7 @@
 //! off is work without a session, and a request is work with someone it is put to.
 
 use super::text::{one_line, short_name};
+use super::wire::ANYONE;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -28,6 +29,42 @@ pub enum State {
     Done,
     /// The change is gone, and the main branch does not have it.
     Dropped,
+}
+
+/// What the person said of it. Nobody is asked, so it is mostly not said.
+#[derive(Serialize, Deserialize, Default, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum Priority {
+    Urgent,
+    Low,
+    #[default]
+    #[serde(other)]
+    Unsaid,
+}
+
+impl Priority {
+    pub fn is_unsaid(&self) -> bool {
+        *self == Priority::Unsaid
+    }
+
+    pub fn named(word: &str) -> Option<Priority> {
+        match word {
+            "urgent" => Some(Priority::Urgent),
+            "low" => Some(Priority::Low),
+            _ => None,
+        }
+    }
+}
+
+/// Where something comes in a list, the smallest first, and why it is not simply in its turn.
+pub fn turn(priority: Priority, waiting: usize) -> (u8, String) {
+    match (priority, waiting) {
+        (Priority::Urgent, _) => (0, " (urgent)".to_string()),
+        (Priority::Low, _) => (3, " (can wait)".to_string()),
+        (_, 0) => (2, String::new()),
+        (_, 1) => (1, " (1 other waits for it)".to_string()),
+        (_, some) => (1, format!(" ({some} others wait for it)")),
+    }
 }
 
 impl State {
@@ -72,11 +109,14 @@ pub struct Work {
     pub after: String,
     /// The agent this is put to, or the teammate, and the answer.
     pub to: String,
-    /// The ids of that teammate, one for each of their computers.
+    /// The ids of that teammate, one for each of their computers, or that it is for anyone.
     pub person: Vec<String>,
     /// The work that goes to them with it.
     pub hands_over: String,
     pub answer: String,
+    pub priority: Priority,
+    /// The number of its issue on GitHub, or 0.
+    pub issue: u64,
 }
 
 /// The last command that shows whether the work holds, such as its tests.
@@ -104,6 +144,10 @@ impl Work {
 
     pub fn is_put_to_a_person(&self) -> bool {
         !self.person.is_empty()
+    }
+
+    pub fn is_for_anyone(&self) -> bool {
+        self.person == [ANYONE]
     }
 
     /// Whether a teammate was asked and has not said what came of it.
@@ -211,6 +255,13 @@ mod tests {
             code_names("render_many는 Cart.payOut 뒤에. Use it with README.md and v1.2.3, not _x"),
             ["payOut", "render_many"]
         );
+    }
+
+    #[test]
+    fn a_priority_this_pelta_does_not_know_is_one_nobody_said() {
+        let read = |text| serde_json::from_str::<Priority>(text).unwrap();
+        assert_eq!(read("\"urgent\""), Priority::Urgent);
+        assert_eq!(read("\"p0\""), Priority::Unsaid);
     }
 
     #[test]

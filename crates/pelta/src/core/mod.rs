@@ -16,6 +16,7 @@ pub mod git;
 pub mod guide;
 pub mod hook;
 pub mod init;
+pub mod issues;
 pub mod journal;
 pub mod ledger;
 pub mod notes;

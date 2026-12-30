@@ -2,7 +2,7 @@
 //! which something from another computer comes in.
 
 use super::text::one_line;
-use super::work::{GOAL, LINE, TOPIC};
+use super::work::{Priority, GOAL, LINE, TOPIC};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -18,6 +18,8 @@ const MOST_PLACES: usize = 10;
 const UNCOUNTED: usize = 99_999;
 const ID_OF_ASK: usize = 6;
 const ID_OF_STATE: usize = 16;
+/// Stands where the ids of whoever is asked do, when the first to take it on is to have it.
+pub const ANYONE: &str = "anyone";
 
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
 #[serde(default)]
@@ -69,6 +71,12 @@ pub struct Ask {
     pub at: i64,
     /// The work that is handed over with it.
     pub work: Option<HandedOver>,
+    #[serde(skip_serializing_if = "Priority::is_unsaid")]
+    pub priority: Priority,
+    /// How much the asker put off until this is over.
+    pub waiting: usize,
+    /// The number of its issue on GitHub, or 0.
+    pub issue: u64,
 }
 
 /// The facts of a piece of work, for whoever takes it on. The agent's own words are not among them.
@@ -117,6 +125,12 @@ fn is_id(id: &str, length: usize) -> bool {
 
 pub fn is_id_of_state(id: &str) -> bool {
     is_id(id, ID_OF_STATE)
+}
+
+impl Ask {
+    pub fn is_for_anyone(&self) -> bool {
+        self.to == [ANYONE]
+    }
 }
 
 impl Shared {
@@ -176,9 +190,10 @@ impl State {
         }
         self.work.truncate(MOST_WORK);
         self.work = self.work.into_iter().map(|work| work.tidy(now)).collect();
+        let is_someone = |to: &String| to == ANYONE || is_id_of_state(to);
         // Whoever reads an id writes it into a command line, so it is only ever this.
         self.asks
-            .retain(|ask| is_id(&ask.id, ID_OF_ASK) && ask.to.iter().all(|to| is_id_of_state(to)));
+            .retain(|ask| is_id(&ask.id, ID_OF_ASK) && ask.to.iter().all(is_someone));
         self.answers
             .retain(|answer| is_id(&answer.id, ID_OF_ASK) && is_id_of_state(&answer.to));
         // The latest come last, and what matters most to whoever asked.
@@ -190,6 +205,7 @@ impl State {
             ask.to.truncate(MOST_ASKS);
             ask.what = one_line(&ask.what, LINE);
             ask.at = ask.at.clamp(0, now);
+            ask.waiting = ask.waiting.min(UNCOUNTED);
             ask.work = ask.work.take().map(HandedOver::tidy);
         }
         for answer in &mut self.answers {

@@ -7,6 +7,7 @@ use super::check::{check_in, says_it_failed};
 use super::checkout::Checkout;
 use super::commands;
 use super::desk::{now, Desk};
+use super::issues::Issues;
 use super::journal::{Line, What};
 use super::ledger::{Ledger, TURN};
 use super::say::{self, Word};
@@ -163,6 +164,7 @@ impl Hook<'_> {
                 note.files.iter().any(|file| names.contains(file)) || has_a_name_in(note, text)
             }));
             ledger.apply(&line);
+            words.extend(nobody_is_at(&desk, &ledger, self.session));
             words.extend(ask_for_a_goal(&ledger, self.session));
             let words = self.new_to_it(&ledger, words);
             line.told = keys(&words);
@@ -293,6 +295,7 @@ impl Hook<'_> {
             words.extend(self.held(&ledger, &checkout, &files));
             words.extend(self.held_by_teammates(&desk, &ledger, &files));
             // Changes that no command named are found beside the agent, after the one that made them.
+            words.extend(nobody_is_at(&desk, &ledger, self.session));
             words.extend(ask_for_a_goal(&ledger, self.session));
         }
         let (files, _) = named_in(command, took, self.cwd, &checkout);
@@ -459,8 +462,8 @@ impl Hook<'_> {
             let Ok((desk, said)) = commands::addressed(&checkout, said) else {
                 continue;
             };
-            // What a teammate would get is not taken back by refusing the line afterwards.
-            if is_all_ours || !commands::is_for_teammates(&said, &desk.ledger()) {
+            // What others would get is not taken back by refusing the line afterwards.
+            if is_all_ours || !commands::leaves_this_computer(&said, &desk.ledger()) {
                 let me = self.agent.name();
                 let _ = commands::note(&desk, &checkout, me, self.session, said);
             }
@@ -480,6 +483,9 @@ fn said_in(command: &str) -> Option<Option<What>> {
     };
     let argv = shell::plain(&command).filter(|argv| is_this_program(&argv[0]))?;
     let args: Vec<&str> = argv[1..].iter().map(String::as_str).collect();
+    if commands::makes_an_issue(&args) {
+        return None;
+    }
     match commands::read(&args) {
         Some(said) => Some(said.ok()),
         None => matches!(
@@ -530,6 +536,22 @@ fn checked(command: &str, failed: bool, output: &str, folder: &Path) -> What {
         error,
     };
     scrub::clean(ran, folder)
+}
+
+/// An agent that begins with something from a list is to say so, and may not know of the list.
+fn nobody_is_at(desk: &Desk, ledger: &Ledger, session: &str) -> Option<Word> {
+    let others = Others::of(desk);
+    let of_teammates = others.as_ref().map_or(0, |others| {
+        let asked = others.asked(&ledger.replies).into_iter();
+        let put_to_them = asked.filter(|asked| asked.taken.is_none()).count();
+        put_to_them + others.open_to_anyone(&ledger.replies).len()
+    });
+    let issues = Issues::of(desk);
+    let issues = Issues::not_linked(&issues.mine, ledger, others.as_ref()).len();
+    let work = ledger.work_of(session)?;
+    let is_known = work.issue != 0 || ledger.replies.values().any(|reply| reply.work == work.id);
+    let all = of_teammates + issues;
+    (all > 0 && !is_known).then(|| say::nobody_is_at(all))
 }
 
 fn ask_for_a_goal(ledger: &Ledger, session: &str) -> Option<Word> {

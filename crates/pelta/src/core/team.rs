@@ -6,10 +6,11 @@ use super::ledger::{Ledger, Reply};
 use super::say::{self, Word, NEWS};
 use super::text::{one_line, short_name};
 use super::wire::{Answer, Ask, Progress, Shared, Stage, State, NAME};
-use super::work::Work;
+use super::work::{Priority, Work};
 use super::{cannot, Outcome};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
 
 const DAY: i64 = 24 * 60 * 60;
 /// Work left alone for longer than this holds no file.
@@ -22,6 +23,8 @@ const MOST_FILES: usize = 3_000;
 const MOST_ASKED: usize = 200;
 const NUMBER: usize = 8;
 const SHORTEST_NAME: usize = 2;
+/// Who is asked when it does not matter who does it.
+pub const TEAM: &str = "team";
 
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
 #[serde(default)]
@@ -76,6 +79,13 @@ pub struct Asked<'a> {
     pub taken: Option<i64>,
 }
 
+/// Who of a team was first. Every computer comes to the same one, whatever it read last.
+type Turn<'a> = (bool, i64, &'a str);
+
+fn turn_of<'a>(id: &'a str, stage: Progress, at: i64) -> Turn<'a> {
+    (stage != Progress::Answered, at, id)
+}
+
 impl Asked<'_> {
     /// What it is answered to. The asker chose the id in the request, and another could choose the
     /// same.
@@ -125,9 +135,26 @@ impl Others {
                 room -= work.files.len();
             }
             let state = &mut person.state;
-            state.asks.retain(|ask| ask.to.contains(&self.me));
-            state.answers.retain(|answer| answer.to == self.me);
+            state
+                .asks
+                .retain(|ask| ask.is_for_anyone() || ask.to.contains(&self.me));
             state.asks.drain(..state.asks.len().saturating_sub(asks));
+        }
+        let for_anyone: BTreeSet<(String, String, i64)> = self
+            .all_asked()
+            .filter(|asked| asked.ask.is_for_anyone())
+            .map(|asked| (asked.by.to_string(), asked.ask.id.clone(), asked.ask.at))
+            .collect();
+        for person in self.people.values_mut() {
+            person.state.answers.retain_mut(|answer| {
+                if answer.to == self.me {
+                    return true;
+                }
+                // That it is taken concerns everyone. What came of it is for whoever asked.
+                answer.what.clear();
+                let asked = (answer.to.clone(), answer.id.clone(), answer.asked);
+                for_anyone.contains(&asked)
+            });
         }
     }
 
@@ -142,11 +169,76 @@ impl Others {
         })
     }
 
-    /// Oldest first.
+    /// The teammate who has what was put to anyone, unless it is this person or nobody.
+    fn taken_by_another(&self, asked: &Asked, reply: Option<&Reply>) -> Option<&Person> {
+        if !asked.ask.is_for_anyone() {
+            return None;
+        }
+        let claims = self.people.iter().flat_map(|(id, person)| {
+            let answers = person.state.answers.iter().filter(|answer| {
+                let is_of_it = answer.id == asked.ask.id && answer.asked == asked.ask.at;
+                is_of_it && answer.to == asked.by && answer.stage != Progress::Seen
+            });
+            answers.map(move |answer| (turn_of(id, answer.stage, answer.at), person))
+        });
+        let (turn, first) = claims.min_by_key(|(turn, _)| *turn)?;
+        let mine = reply.map(|reply| turn_of(&self.me, reply.stage, reply.at));
+        mine.is_none_or(|mine| turn < mine).then_some(first)
+    }
+
+    /// The name of that teammate, by the number of the request.
+    pub fn who_was_first(&self, number: &str, ledger: &Ledger) -> Option<String> {
+        let asked = self.all_asked().find(|asked| asked.number() == number)?;
+        let first = self.taken_by_another(&asked, ledger.replies.get(number))?;
+        Some(first.called())
+    }
+
+    /// Whether this was put to anyone and this person did not take it on.
+    pub fn is_left_to_the_team(&self, number: &str, ledger: &Ledger) -> bool {
+        let mut asked = self.all_asked().filter(|asked| asked.ask.is_for_anyone());
+        asked.any(|asked| asked.number() == number) && !ledger.replies.contains_key(number)
+    }
+
+    /// What nobody has taken on, oldest first.
+    pub fn open_to_anyone(&self, replies: &BTreeMap<String, Reply>) -> Vec<Asked<'_>> {
+        let mut open: Vec<Asked> = self
+            .all_asked()
+            .filter(|asked| asked.ask.is_for_anyone() && now() - asked.ask.at < UNANSWERED)
+            .filter(|asked| !replies.contains_key(&asked.number()))
+            .filter(|asked| self.taken_by_another(asked, None).is_none())
+            .collect();
+        open.sort_by_key(|asked| asked.ask.at);
+        open
+    }
+
+    /// What this person took on when someone else just had, with who that is.
+    fn overtaken(&self, replies: &BTreeMap<String, Reply>) -> Vec<(String, Asked<'_>)> {
+        let mut all = Vec::new();
+        for asked in self.all_asked() {
+            let reply = replies.get(&asked.number());
+            let is_at_it = reply.is_some_and(|reply| reply.stage == Progress::Taken);
+            if let Some(first) = self.taken_by_another(&asked, reply).filter(|_| is_at_it) {
+                all.push((first.called(), asked));
+            }
+        }
+        all
+    }
+
+    /// Whether teammates are told of this issue as something one of them asks.
+    pub fn is_asked_as(&self, issue: u64) -> bool {
+        self.all_asked().any(|asked| asked.ask.issue == issue)
+    }
+
+    /// What this person is to do for teammates, oldest first.
     pub fn asked<'a>(&'a self, replies: &BTreeMap<String, Reply>) -> Vec<Asked<'a>> {
         let mut asked: Vec<Asked> = self
             .all_asked()
             .filter(|asked| now() - asked.ask.at < UNANSWERED)
+            .filter(|asked| {
+                let reply = replies.get(&asked.number());
+                let is_theirs = !asked.ask.is_for_anyone() || reply.is_some();
+                is_theirs && self.taken_by_another(asked, reply).is_none()
+            })
             .filter_map(|asked| match replies.get(&asked.number()) {
                 Some(reply) if reply.stage == Progress::Answered => None,
                 reply => Some(Asked {
@@ -173,7 +265,11 @@ impl Others {
             .filter_map(|asked| {
                 let number = asked.number();
                 let reply = ledger.replies.get(&number).cloned();
-                let reply = reply.or_else(|| seen(&number))?;
+                let reply = reply.or_else(|| match asked.ask.is_for_anyone() {
+                    // Everyone sees it, so that says nothing.
+                    true => None,
+                    false => seen(&number),
+                })?;
                 Some(Answer {
                     to: asked.by.to_string(),
                     id: asked.ask.id.clone(),
@@ -187,14 +283,20 @@ impl Others {
     }
 
     /// What was last said of something this person asked. Only those it was put to can give one.
-    pub fn answer_to(&self, work: &Work) -> Option<&Answer> {
-        let of_each_computer = work.person.iter().filter_map(|id| {
-            let answers = self.people.get(id)?.state.answers.iter();
-            answers
-                .filter(|answer| answer.id == work.id && answer.asked == work.began)
-                .max_by_key(|answer| answer.stage)
+    pub fn answer_to(&self, work: &Work) -> Option<(String, &Answer)> {
+        let asked = self
+            .people
+            .iter()
+            .filter(|(id, _)| work.is_for_anyone() || work.person.contains(id));
+        let answers = asked.flat_map(|(id, person)| {
+            let answers = person.state.answers.iter().filter(|answer| {
+                answer.to == self.me && answer.id == work.id && answer.asked == work.began
+            });
+            answers.map(move |answer| (id, person, answer))
         });
-        of_each_computer.max_by_key(|answer| answer.stage)
+        let (_, person, answer) =
+            answers.max_by_key(|(id, _, answer)| (answer.stage, Reverse((answer.at, *id))))?;
+        Some((person.called(), answer))
     }
 
     /// Numbers what came since the last time, and lets go of what is not there any more.
@@ -205,7 +307,13 @@ impl Others {
             .map(|asked| key_of_request(&asked.number()))
             .collect();
         there.extend(answered(ledger).map(key_of_answer));
-        there.extend(self.taken_on(ledger).map(key_of_start));
+        there.extend(self.taken_on(ledger).map(|(_, work)| key_of_start(work)));
+        there.extend(
+            self.urgent(ledger)
+                .map(|asked| key_of_request(&asked.number())),
+        );
+        let overtaken = self.overtaken(&ledger.replies);
+        there.extend(overtaken.iter().map(|(_, asked)| key_of_loss(asked)));
         self.heard = self.heard_in(ledger);
         self.arrived.retain(|key, _| there.contains(key));
         let mut last = self.arrived.values().copied().max().unwrap_or_default();
@@ -232,7 +340,8 @@ impl Others {
         let is_new = |key: &str| self.arrived.get(key).is_some_and(|at| *at > heard);
         let asked = self.asked(&ledger.replies);
         let requests: Vec<(String, &str)> = asked
-            .iter()
+            .into_iter()
+            .chain(self.urgent(ledger))
             .filter(|asked| asked.taken.is_none() && is_new(&key_of_request(&asked.number())))
             .map(|asked| (asked.name.clone(), asked.ask.what.as_str()))
             .collect();
@@ -242,17 +351,24 @@ impl Others {
             .collect();
         let started: Vec<(String, &str)> = self
             .taken_on(ledger)
-            .filter(|work| is_new(&key_of_start(work)))
-            .map(|work| (work.to.clone(), work.goal.as_str()))
+            .filter(|(_, work)| is_new(&key_of_start(work)))
+            .map(|(who, work)| (who, work.goal.as_str()))
+            .collect();
+        let overtaken: Vec<(String, &str)> = self
+            .overtaken(&ledger.replies)
+            .into_iter()
+            .filter(|(_, asked)| is_new(&key_of_loss(asked)))
+            .map(|(who, asked)| (who, asked.ask.what.as_str()))
             .collect();
         let last = self.arrived.values().copied().max()?;
-        (requests.len() + answers.len() + started.len() > 0).then(|| {
+        (requests.len() + answers.len() + started.len() + overtaken.len() > 0).then(|| {
             say::news(
                 format!("{NEWS}{last}"),
                 &one_line(&self.project, NAME),
                 &requests,
                 &answers,
                 &started,
+                &overtaken,
             )
         })
     }
@@ -264,20 +380,27 @@ impl Others {
             return None;
         }
         let asked = self.asked(&ledger.replies).len();
+        let of_anyone = self.open_to_anyone(&ledger.replies).len();
         let open = |work: &&Work| work.is_open_with_a_person() && work.session != session;
         let asking = ledger.work.iter().filter(open).count();
-        (asked + asking > 0).then(|| say::open_with_teammates(asked, asking))
+        (asked + of_anyone + asking > 0).then(|| say::open_with_teammates(asked, of_anyone, asking))
     }
 
-    /// What this person asked and a teammate is doing now.
-    fn taken_on<'a>(&'a self, ledger: &'a Ledger) -> impl Iterator<Item = &'a Work> {
+    /// What nobody has taken on is news only when it is urgent.
+    fn urgent(&self, ledger: &Ledger) -> impl Iterator<Item = Asked<'_>> {
+        let open = self.open_to_anyone(&ledger.replies).into_iter();
+        open.filter(|asked| asked.ask.priority == Priority::Urgent)
+    }
+
+    /// What this person asked and a teammate is doing now, with who that is.
+    fn taken_on<'a>(&'a self, ledger: &'a Ledger) -> impl Iterator<Item = (String, &'a Work)> {
         let open = ledger
             .work
             .iter()
             .filter(|work| work.is_open_with_a_person());
-        open.filter(|work| {
-            let answer = self.answer_to(work);
-            answer.is_some_and(|answer| answer.stage == Progress::Taken)
+        open.filter_map(|work| {
+            let (who, answer) = self.answer_to(work)?;
+            (answer.stage == Progress::Taken).then_some((who, work))
         })
     }
 
@@ -305,7 +428,7 @@ impl Others {
                 work.map(move |work| (person.called(), work))
             })
             .collect();
-        work.sort_by_key(|(_, work)| std::cmp::Reverse(work.at));
+        work.sort_by_key(|(_, work)| Reverse(work.at));
         work
     }
 
@@ -394,6 +517,10 @@ fn answered(ledger: &Ledger) -> impl Iterator<Item = &Work> {
 
 fn key_of_request(number: &str) -> String {
     format!("ask {number}")
+}
+
+fn key_of_loss(asked: &Asked) -> String {
+    format!("first {}", asked.number())
 }
 
 fn key_of_start(work: &Work) -> String {
@@ -517,7 +644,7 @@ mod tests {
             .state
             .answers
             .push(answer(5));
-        assert_eq!(all.answer_to(&work), Some(&answer(5)));
+        assert_eq!(all.answer_to(&work), Some(("Jaewoo".into(), &answer(5))));
     }
 
     #[test]
