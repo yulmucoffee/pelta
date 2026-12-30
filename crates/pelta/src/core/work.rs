@@ -2,6 +2,7 @@
 //! off is work without a session, and a request is work with someone it is put to.
 
 use super::text::{one_line, short_name};
+use super::wire::HandedOver;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -79,6 +80,8 @@ pub struct Work {
     pub person: Vec<String>,
     /// The work that goes to them with it.
     pub hands_over: String,
+    /// What it was for, and how it stood, when they were asked. They agree to that, so it stays.
+    pub given: HandedOver,
     pub answer: String,
     /// Whoever of those that go by the teammate's name gave it.
     pub answered_by: String,

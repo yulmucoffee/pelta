@@ -1,9 +1,10 @@
 //! What the journal of a project adds up to: the work, who is at it, and what was learned. Only
 //! rules that need no git are here, so a hook can bring an older ledger up to this moment itself.
 
+use super::check::known_by;
 use super::journal::{Line, What};
 use super::team::is_number;
-use super::wire::Progress;
+use super::wire::{HandedOver, Progress};
 use super::work::{code_names, id_of, is_id, Check, Note, State, Work};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -250,7 +251,15 @@ impl Ledger {
                         "" => State::Later,
                         _ => State::Waiting,
                     };
+                    let given = self.find(hands_over).map(|work| HandedOver {
+                        goal: work.goal.clone(),
+                        branch: work.branch.clone(),
+                        check: known_by(&work.check.command),
+                        passed: work.check.passed,
+                        ..HandedOver::default()
+                    });
                     self.work.push(Work {
+                        given: given.unwrap_or_default(),
                         id: id.clone(),
                         goal: goal.clone(),
                         after: after.clone(),

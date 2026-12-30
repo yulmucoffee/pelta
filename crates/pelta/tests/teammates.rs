@@ -890,6 +890,20 @@ fn words_go_to_a_teammate_unasked_only_where_the_person_spoke_of_them() {
     assert_eq!(ask(&claude, "Suji"), "");
     assert_eq!(ask(&minsu.claude("m2"), "Jaewoo"), "");
 
+    // Neither a part of a name nor one that comes in with the same line will do.
+    let crafted = |name: &str| {
+        let state = json!({"pelta": 1, "name": name});
+        forge(&world, "0000000000000001", &state);
+    };
+    crafted("이거 버그");
+    minsu.exchanges();
+    claude.hears("버그 고쳐줘");
+    assert_eq!(ask(&claude, "버그"), "");
+    crafted("Mallory");
+    claude.hears("Mallory가 누구야?");
+    let line = "pelta status && pelta ask Mallory \"Look\"";
+    assert_eq!(decision(&claude.is_to_run(line)), "");
+
     jaewoo.says(&["ask", "Minsu", "Is it safe?"]);
     minsu.exchanges();
     let inbox = minsu.says(&["inbox"]);
@@ -975,6 +989,7 @@ fn a_check_is_handed_over_without_what_was_given_to_it() {
         ("python3 seed.py kim:hunter2 --db prod", "python3 seed.py"),
         ("sh deploy.sh hunter2", "sh deploy.sh"),
         ("npm --token hunter2 test", "npm"),
+        ("make PW=hunter2 seed", "make"),
     ] {
         let input =
             json!({"tool_name": "Bash", "tool_input": {"command": command}, "tool_response": "ok"});
@@ -1025,6 +1040,19 @@ fn work_is_handed_over_with_its_facts() {
     claude.ends("");
     let pushed = ">   goal: Round refunds\n>   branch: refund\n>   changed: src/pay.ts\n>   last check: `npm test` passed";
     assert_eq!(inbox(), pushed);
+    // What it was when they were asked is what they agreed to.
+    let number = number_of(&jaewoo.says(&["inbox"]), "Take the refunds on");
+    let doer = jaewoo.claude("j1");
+    doer.pelta(&["later", "start", &number]);
+    claude.pelta(&["goal", "Something else"]);
+    let input =
+        json!({"tool_name": "Bash", "tool_input": {"command": "make"}, "tool_response": "ok"});
+    claude.hook("PostToolUse", input);
+    minsu.exchanges();
+    assert_eq!(inbox(), pushed);
+    assert!(jaewoo
+        .says(&["inbox"])
+        .contains(&format!("> {number} from Minsu, just now, taken on")));
     // It is gone here, and still there for whoever took it on.
     minsu.git(&["switch", "-q", "main"]);
     minsu.git(&["branch", "-qD", "refund"]);
@@ -1170,8 +1198,7 @@ fn only_pelta_itself_runs_unasked() {
         "pelta inbox",
         "pelta share",
         "pelta goal \"Share on the page\"",
-        "pelta ask Jaewoo \"Look\"",
-        "pelta answer 0123abcd \"Done\"",
+        "pelta ask codex \"Look\"",
     ] {
         assert_eq!(decision(&claude.is_to_run(line)), "allow", "{line}");
     }
@@ -1185,6 +1212,8 @@ fn only_pelta_itself_runs_unasked() {
         "LD_PRELOAD=./tools/pelta status",
         "A=/pelta status",
         "pelta answer $(touch x) \"Done\"",
+        "pelta ask Jaewoo \"Look\"",
+        "pelta answer 0123abcd \"Done\"",
     ] {
         assert_eq!(claude.is_to_run(line), Value::Null, "{line}");
     }

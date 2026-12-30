@@ -53,10 +53,10 @@ impl Agent for ClaudeCode {
         self.file()
             .is_some_and(|file| json_hooks::has_the_plugin(&file))
     }
-    /// One that was started for a single answer would not end while something waits beside it.
     fn shuts_its_commands_in(&self) -> bool {
         false
     }
+    /// One that was started for a single answer would not end while something waits beside it.
     fn can_be_woken(&self) -> bool {
         let is_for_a_program = std::env::var("CLAUDE_CODE_ENTRYPOINT")
             .is_ok_and(|entrypoint| entrypoint.starts_with("sdk-"));

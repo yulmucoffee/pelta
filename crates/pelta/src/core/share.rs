@@ -2,7 +2,6 @@
 //! kept up to date beside their agents. No hook an agent waits for comes through here.
 
 use super::agent::{self, Moment};
-use super::check::known_by;
 use super::checkout::Checkout;
 use super::courier::{readers, shown, sweep, Courier, Readers};
 use super::desk::{self, now, Desk};
@@ -561,8 +560,8 @@ fn shared(work: &Work, since: i64, at: i64) -> Shared {
     }
 }
 
-/// The facts of the work as they are now. Once it is over here, whoever took it on still finds
-/// what they were given.
+/// The work as it was when it was given, and its files as they are now. Once it is over here,
+/// whoever took it on still finds what they were given.
 fn handed_over(ledger: &Ledger, sharing: &Sharing, ask: &Work) -> Option<HandedOver> {
     if ask.hands_over.is_empty() {
         return None;
@@ -577,13 +576,11 @@ fn handed_over(ledger: &Ledger, sharing: &Sharing, ask: &Work) -> Option<HandedO
     let secrets = Secrets::of(&work.folder);
     Some(HandedOver {
         // Handing it over is saying it to them.
-        goal: secrets.hide(&work.goal),
-        branch: work.branch.clone(),
+        goal: secrets.hide(&ask.given.goal),
+        check: secrets.hide(&ask.given.check),
         files: work.seen_files().map(|(file, _)| file.clone()).collect(),
-        more: 0,
         uncommitted: work.uncommitted,
-        check: secrets.hide(&known_by(&work.check.command)),
-        passed: work.check.passed,
+        ..ask.given.clone()
     })
 }
 

@@ -378,7 +378,7 @@ impl Hook<'_> {
             let is_here = here.as_ref() == Some(desk);
             let others = is_here.then(|| Others::of(desk)).flatten();
             let named = match (&others, prompt) {
-                (Some(others), Some(prompt)) => others.named_in(prompt),
+                (Some(others), Some(prompt)) => others.named_in_full(prompt),
                 _ => Vec::new(),
             };
             if can_hear {
@@ -387,11 +387,11 @@ impl Hook<'_> {
                     let files: Vec<String> = work.files.keys().cloned().collect();
                     words.extend(self.held_by_teammates(desk, &ledger, &files));
                 }
-                if let Some(others) = others.filter(|_| is_prompted) {
+                if let (Some(others), Some(prompt)) = (others, prompt) {
                     let is_told_now = words.iter().any(Word::is_news);
                     let open = others.still_open(&ledger, self.session);
                     let mut about = Vec::from_iter(open.filter(|_| !is_told_now));
-                    if !named.is_empty() {
+                    if others.is_one_named_in(prompt) {
                         about.push(say::a_teammate_is_named());
                     }
                     words.extend(self.new_to_it(&ledger, about));
@@ -475,11 +475,17 @@ impl Hook<'_> {
                 folder = folder.and_then(|folder| folder_after(command, folder));
                 continue;
             };
+            let Some(said) = said else {
+                continue;
+            };
             let checkout = folder.as_deref().and_then(Checkout::around);
-            all_said.extend(checkout.zip(said).and_then(|(checkout, said)| {
+            let addressed = checkout.and_then(|checkout| {
                 let (desk, said) = commands::addressed(&checkout, said).ok()?;
                 Some((checkout, desk, said))
-            }));
+            });
+            // What goes nowhere yet may go to someone once the commands before it ran.
+            is_all_ours &= addressed.is_some();
+            all_said.extend(addressed);
         }
         let is_let = is_all_ours
             && all_said
