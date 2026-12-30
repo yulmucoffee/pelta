@@ -69,7 +69,7 @@ events and waits for it, so this time is added to every tool call.
   1.77 to 1.93 ms in both builds, 300 runs each, twice. Two events write one row more than before.
   A session's start: 4.11 to 4.18 ms, against 3.99 to 4.16 ms. The event before a command that
   starts another agent: 4.00 to 4.11 ms, where the build before did nothing in 1.86 to 1.90 ms.
-  The file grew by 65 KB.
+  The file grew by 75 KB.
 - Linux 6.18 x86_64, 4 virtual cores (Intel Xeon 2.30 GHz), release build, 2026-12-29 and, for
   the tree, 2026-12-30.
 - Pelta's own work is the difference from the first row: up to 0.35 ms.
@@ -80,7 +80,7 @@ events and waits for it, so this time is added to every tool call.
 
 ## Binary size
 
-3.16 MB: `pelta` with SQLite and the screen's page built in, Linux x86_64, glibc. Release profile: `opt-level = 3`,
+3.17 MB: `pelta` with SQLite and the screen's page built in, Linux x86_64, glibc. Release profile: `opt-level = 3`,
 fat LTO, one codegen unit, `panic = "abort"`, stripped.
 
 ## The screen
