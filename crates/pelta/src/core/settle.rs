@@ -2,7 +2,7 @@
 //! outside the main branch, or in it, or gone.
 
 use super::checkout::Checkout;
-use super::git::{self, Pending};
+use super::git::{self, Made, Pending};
 use super::ledger::{Ledger, TURN};
 use super::wire::Progress;
 use super::work::{State, Work};
@@ -12,6 +12,8 @@ use std::time::UNIX_EPOCH;
 
 /// An agent says which file it is about to change, and then its person may be asked first.
 const UNTIL_CHANGED: i64 = 10 * 60;
+/// An agent may open the first file before it says that it takes something on.
+const JUST_BEFORE: i64 = 2 * 60;
 const DAY: i64 = 24 * 60 * 60;
 /// Ended work stays at hand this long, for whoever asks what became of it.
 const AT_HAND: i64 = 3 * DAY;
@@ -28,7 +30,8 @@ type Place = (PathBuf, String);
 pub fn settle(ledger: &mut Ledger, now: i64) -> Vec<Work> {
     let mut places: HashMap<Place, Option<Pending>> = HashMap::new();
     let mut latest: HashMap<Place, (i64, String)> = HashMap::new();
-    for work in ledger.work.iter().filter(|work| work.is_under_way()) {
+    for work in ledger.work.iter_mut().filter(|work| work.is_under_way()) {
+        come_along(work);
         let place = (work.folder.clone(), work.branch.clone());
         places
             .entry(place.clone())
@@ -68,6 +71,10 @@ pub fn settle(ledger: &mut Ledger, now: i64) -> Vec<Work> {
             }
             // It changed nothing yet, or its person said no.
             None => {
+                // It was taken back. What is committed after that is not this change.
+                if std::mem::take(&mut work.was_seen) {
+                    work.touched.clear();
+                }
                 now - work.at
                     < if work.goal.is_empty() {
                         UNTIL_CHANGED
@@ -94,9 +101,12 @@ pub fn settle(ledger: &mut Ledger, now: i64) -> Vec<Work> {
     }
 
     for reply in ledger.replies.values_mut() {
-        let mut done = ledger.work.iter().filter(|work| work.state == State::Done);
+        let mut done = ledger.work.iter().filter(|work| work.is_its_own);
         // The session may have been at the work before it took this on as well.
-        let is_what_was_asked = |work: &Work| work.touched.values().any(|since| *since >= reply.at);
+        let is_what_was_asked = |work: &Work| {
+            let mut touched = work.touched.values();
+            touched.any(|since| *since + JUST_BEFORE >= reply.at)
+        };
         if let Some(work) = done.find(|work| work.id == reply.work) {
             if reply.stage == Progress::Taken && is_what_was_asked(work) {
                 reply.stage = Progress::Answered;
@@ -121,6 +131,23 @@ pub fn settle(ledger: &mut Ledger, now: i64) -> Vec<Work> {
 pub fn put_away(past: &mut Vec<Work>, away: Vec<Work>, now: i64) {
     past.retain(|work| now - work.ended < PAST && away.iter().all(|new| new.id != work.id));
     past.extend(away);
+}
+
+/// What was not committed yet goes to the new branch with whoever makes one, often in the command
+/// that commits it. A branch that was only looked at has none of it.
+fn come_along(work: &mut Work) {
+    let is_loose = !work.is_committed && !work.files.is_empty();
+    let here = Checkout::around(&work.folder).map(|checkout| checkout.branch());
+    let is_new = |here: &String| is_loose && !here.is_empty() && *here != work.branch;
+    let Some(here) = here.filter(is_new) else {
+        return;
+    };
+    let is_there = |file: &String| work.files.contains_key(file);
+    let came = git::pending(&work.folder, &here, true)
+        .is_some_and(|pending| pending.uncommitted.iter().any(is_there));
+    if came || made(work, &work.folder, &here).is_some() {
+        work.branch = here;
+    }
 }
 
 /// `None` where the folder or the branch is gone, and with it the work.
@@ -158,10 +185,22 @@ fn look(work: &mut Work, left: Option<&Pending>, takes_the_rest: bool, now: i64)
     }
     let is_changed = !files.is_empty();
     if !is_changed && !work.was_seen && left.is_some() && now - work.at < UNTIL_CHANGED {
-        return;
+        // One command may change a file, commit it and push it.
+        match newly_made(work, left_here) {
+            Some(made) => work.made = made,
+            None => return,
+        }
     }
     work.uncommitted = uncommitted.len();
     work.is_committed = !committed.is_empty();
+    if let Some(made) = newly_made(work, left_here) {
+        work.made = made;
+    }
+    if work.left_at != work.at || uncommitted.is_empty() {
+        let loose: Vec<&str> = uncommitted.iter().map(|file| file.as_str()).collect();
+        work.left = git::contents(&work.folder, &loose);
+        work.left_at = work.at;
+    }
     if is_changed {
         work.was_seen = true;
         work.tip.clone_from(&left_here.commit);
@@ -174,6 +213,28 @@ fn look(work: &mut Work, left: Option<&Pending>, takes_the_rest: bool, now: i64)
     work.unseen.clear();
 }
 
+fn newly_made(work: &mut Work, left_here: &Pending) -> Option<String> {
+    let here = (left_here.commit.clone(), work.touched.len());
+    if std::mem::replace(&mut work.looked_at, here.clone()) == here {
+        return None;
+    }
+    made(work, &work.folder, &work.branch)
+}
+
+/// The last commit on this branch that this work's changes went into. One made while no agent was at
+/// it may hold something else, so it has to have what was left there.
+fn made(work: &Work, folder: &Path, branch: &str) -> Option<String> {
+    let first = work.touched.values().min()?;
+    let files: Vec<&str> = work.touched.keys().map(String::as_str).collect();
+    let made = git::made_since(folder, branch, *first, &files);
+    let is_this = |made: &Made| {
+        let is_as_left = |(file, blob): (&String, &String)| work.left.get(file) == Some(blob);
+        let is_at_work = work.state == State::Working || made.at <= work.at;
+        (is_at_work && made.at >= work.resumed) || made.files.iter().all(is_as_left)
+    };
+    made.into_iter().find(is_this).map(|made| made.commit)
+}
+
 fn end(work: &mut Work, somewhere: Option<&Path>) -> Option<State> {
     if work.touched.is_empty() {
         return None;
@@ -184,6 +245,8 @@ fn end(work: &mut Work, somewhere: Option<&Path>) -> Option<State> {
     };
     let files: Vec<&str> = work.touched.keys().map(String::as_str).collect();
     if let Some((commit, at)) = git::landed(folder, &work.branch, work.began, &files) {
+        work.is_its_own = !work.made.is_empty()
+            && git::is_what_landed(folder, &work.branch, &work.made, &commit, &files);
         work.landed = commit;
         work.ended = at;
         return Some(State::Done);

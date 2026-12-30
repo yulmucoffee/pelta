@@ -109,7 +109,8 @@ fn of_session<'a>(ledger: &'a Ledger, session: &'a str) -> impl Iterator<Item = 
 fn waits_for_something(ledger: &Ledger, session: &str) -> bool {
     of_session(ledger, session).any(|work| match work.state {
         State::Waiting => true,
-        State::Later => !work.to.is_empty(),
+        // Whoever takes on what is for anyone may do so next week.
+        State::Later => !work.to.is_empty() && !work.is_for_anyone(),
         _ => false,
     })
 }

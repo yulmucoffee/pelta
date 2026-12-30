@@ -2,7 +2,7 @@
 //! off is work without a session, and a request is work with someone it is put to.
 
 use super::text::{one_line, short_name};
-use super::wire::HandedOver;
+use super::wire::{HandedOver, ANYONE};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -29,6 +29,42 @@ pub enum State {
     Done,
     /// The change is gone, and the main branch does not have it.
     Dropped,
+}
+
+/// What the person said of it. Nobody is asked, so it is mostly not said.
+#[derive(Serialize, Deserialize, Default, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum Priority {
+    Urgent,
+    Low,
+    #[default]
+    #[serde(other)]
+    Unsaid,
+}
+
+impl Priority {
+    pub fn is_unsaid(&self) -> bool {
+        *self == Priority::Unsaid
+    }
+
+    pub fn named(word: &str) -> Option<Priority> {
+        match word {
+            "urgent" => Some(Priority::Urgent),
+            "low" => Some(Priority::Low),
+            _ => None,
+        }
+    }
+}
+
+/// Where something comes in a list, the smallest first, and why it is not simply in its turn.
+pub fn turn(priority: Priority, waiting: usize) -> (u8, String) {
+    match (priority, waiting) {
+        (Priority::Urgent, _) => (0, " (urgent)".to_string()),
+        (Priority::Low, _) => (3, " (can wait)".to_string()),
+        (_, 0) => (2, String::new()),
+        (_, 1) => (1, " (1 other waits for it)".to_string()),
+        (_, some) => (1, format!(" ({some} others wait for it)")),
+    }
 }
 
 impl State {
@@ -69,6 +105,17 @@ pub struct Work {
     /// The last commit of its branch, and the commit that brought it to the main branch.
     pub tip: String,
     pub landed: String,
+    /// When the turn began that it was last worked on in.
+    pub resumed: i64,
+    /// What was in its files that were not committed, by the name git has for that.
+    pub left: BTreeMap<String, String>,
+    pub left_at: i64,
+    /// For which commit, and how many files, git was last asked what was made. Asking takes a while.
+    pub looked_at: (String, usize),
+    /// The last commit that its changes went into on this computer.
+    pub made: String,
+    /// What landed is what was made here, and not someone else's change of the same files.
+    pub is_its_own: bool,
     pub check: Check,
     /// How the agent's last answer began. It never leaves this computer.
     pub last_words: String,
@@ -76,13 +123,17 @@ pub struct Work {
     pub after: String,
     /// The agent this is put to, or the teammate, and the answer.
     pub to: String,
-    /// The ids of that teammate, one for each of their computers.
+    /// The ids of that teammate, one for each of their computers, or that it is for anyone.
     pub person: Vec<String>,
     /// The work that goes to them with it.
     pub hands_over: String,
     /// What it was for, and how it stood, when they were asked. They agree to that, so it stays.
     pub given: HandedOver,
     pub answer: String,
+    pub priority: Priority,
+    /// The number of its issue on GitHub, or 0, and the repository the issue is in.
+    pub issue: u64,
+    pub issue_in: String,
     /// Whoever of those that go by the teammate's name gave it.
     pub answered_by: String,
 }
@@ -101,6 +152,14 @@ impl Work {
         self.session == session && matches!(self.state, State::Working | State::Yours)
     }
 
+    pub fn goes_on(&mut self, at: i64) {
+        if self.state != State::Working {
+            self.resumed = at;
+        }
+        self.state = State::Working;
+        self.at = at;
+    }
+
     /// Whether an agent is or was at it, and the end is not reached.
     pub fn is_under_way(&self) -> bool {
         matches!(self.state, State::Working | State::Yours)
@@ -112,6 +171,10 @@ impl Work {
 
     pub fn is_put_to_a_person(&self) -> bool {
         !self.person.is_empty()
+    }
+
+    pub fn is_for_anyone(&self) -> bool {
+        self.person == [ANYONE]
     }
 
     /// Whether a teammate was asked and has not said what came of it.
@@ -233,6 +296,13 @@ mod tests {
             code_names("render_many는 Cart.payOut 뒤에. Use it with README.md and v1.2.3, not _x"),
             ["payOut", "render_many"]
         );
+    }
+
+    #[test]
+    fn a_priority_this_pelta_does_not_know_is_one_nobody_said() {
+        let read = |text| serde_json::from_str::<Priority>(text).unwrap();
+        assert_eq!(read("\"urgent\""), Priority::Urgent);
+        assert_eq!(read("\"p0\""), Priority::Unsaid);
     }
 
     #[test]

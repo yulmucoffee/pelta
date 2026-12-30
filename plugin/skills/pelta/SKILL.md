@@ -1,6 +1,6 @@
 ---
 name: pelta
-description: Your person installed Pelta, the memory their agents share about a project. Lines that begin with "Pelta:" come from it. Use this skill when they ask to install Pelta or mention it, ask what is in their inbox, where things were left, what got done, what a teammate is doing, to share this project with teammates, to give a teammate something to do or ask them, to do what a teammate asked, to carry on from another agent, to have another agent look at something, or to keep something for later or as a rule.
+description: Your person installed Pelta, the memory their agents share about a project. Lines that begin with "Pelta:" come from it. Use this skill when they ask to install Pelta or mention it, ask what is in their inbox, where things were left, what got done, what a teammate is doing, to share this project with teammates, to give a teammate or the team something to do or ask them, to do what a teammate asked, to carry on from another agent, to have another agent look at something, to note something to be done later or see what is to be done, to put such a thing on GitHub as an issue, or to keep a rule.
 ---
 
 Your person uses more than one agent, or more than one session. Pelta tells each what the others
@@ -12,13 +12,17 @@ it is told stays on this computer, unless your person shares the project with th
 | to know what waits for them | `pelta inbox` |
 | to know where things were left, or to carry on | `pelta status`, or `pelta status all` for every project |
 | to know what got done | `pelta status week` |
-| something kept for later | `pelta later "<what>"` |
+| something kept for later | `pelta later "<what>"`, with `--after <id>` when it waits for something listed |
 | another agent to look at something | `pelta ask <agent> "<what, and how it can tell that it is done>"` |
 | something done or answered by a teammate | `pelta ask <name> "<what, and how they can tell that it is done>"`, with `--with <id>` to hand over work that `pelta status` lists |
+| something done by whoever in the team takes it first | `pelta ask team "<what>"` |
+| one of those to be urgent, or to be able to wait | add `--priority urgent` or `--priority low`. Only when they say so: do not ask, and do not guess |
+| one of those to be an issue on GitHub | add `--issue new`, or `--issue <number>` for one that is there |
 | to know how far a teammate is with it | `pelta status` |
-| what a teammate asked done | `pelta inbox` for its id, `pelta later start <id>` before you begin |
+| to do what a teammate asked, what nobody has taken on, or an issue | `pelta inbox` for its id, `pelta later start <id>` before you begin |
 | a teammate to know what came of it, or that it is turned down | `pelta answer <id> "<what came of it>"` |
 | teammates to see what goes on here, or no longer | `pelta share on`, `pelta share off` |
+| this project's GitHub issues in those lists, where it is not shared | `pelta issues on` |
 | a rule kept for every agent | `pelta learned --rule "<the rule and why, in one line>"` |
 | to see it | `pelta show` |
 | anything else | `pelta --help` |
@@ -34,6 +38,6 @@ person says so.
 ## When `pelta` is not found, or knows no such command
 
 Run `~/.local/bin/pelta` instead: this program may have started before it was installed. If that is
-not there either, or `pelta --help` lacks a command of the table above, tell your person that this fetches one program of about 1.4 MB from
+not there either, or `pelta --help` lacks a command of the table above, tell your person that this fetches one program of about 1.6 MB from
 github.com/yulmucoffee/pelta into `~/.local/bin`, and once they say so run the `install.sh` that is in
 the same folder as this file, with `sh`. It takes the file only if it is the one this plugin names.

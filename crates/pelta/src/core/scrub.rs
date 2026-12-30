@@ -331,6 +331,7 @@ pub fn clean(what: What, folder: &Path) -> What {
             to,
             person,
             hands_over,
+            priority,
         } => What::Kept {
             id,
             goal: brief(goal, if to.is_empty() { GOAL } else { LINE }),
@@ -338,6 +339,7 @@ pub fn clean(what: What, folder: &Path) -> What {
             to,
             person,
             hands_over,
+            priority,
         },
         What::Answered { id, answer, by } => What::Answered {
             id,
@@ -349,6 +351,8 @@ pub fn clean(what: What, folder: &Path) -> What {
         | What::Touching(_)
         | What::Unlearned(_)
         | What::Taken(_)
+        | What::Picked { .. }
+        | What::Linked { .. }
         | What::Crossed(_) => what,
     }
 }

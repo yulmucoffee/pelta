@@ -4,7 +4,7 @@ Your coding agents work in the same project and know nothing of each other. Pelt
 memory: what each is working on, where it left off, and what it learned.
 
 You keep using Claude Code, Codex and Grok as you do now. There is no account, no server, nothing running
-in the background, and no model that Pelta calls. It is one program of 1.5 MB.
+in the background, and no model that Pelta calls. It is one program of 1.6 MB.
 
 ## What changes for you
 
@@ -79,6 +79,10 @@ only when you agree. Codex runs a hook only after you allowed it: type
 | "Share this with my teammates" | `pelta share on`, and `pelta share off` to stop |
 | "Leave this to Jaewoo" | `pelta ask Jaewoo "<what>"` |
 | "Do what was asked of me" | `pelta inbox`, then `pelta later start <id>` and `pelta answer <id>` |
+| "That one is urgent" | the same with `--priority urgent`. What other tasks wait for comes first by itself |
+| "Put it on GitHub as an issue" | the same with `--issue new`. Your agent asks you first. The issue is assigned to you when work on it begins, and closed when that work is in the main branch |
+| "Show me my GitHub issues there too" | `pelta issues on` |
+| "Whoever has time should do this" | `pelta ask team "<what>"`, in a project you share. All see it until someone takes it on |
 | "Show me Pelta" | `pelta show`, a page in your browser |
 
 ![The page: each project with a line for each topic over three days, and what waits for you at its end](docs/screen.png)
@@ -86,7 +90,7 @@ only when you agree. Codex runs a hook only after you allowed it: type
 ## What it writes down, and where
 
 Everything is in `~/.pelta`, readable by your account only. None of it leaves this computer unless you share a
-project.
+project, or have a task put on GitHub, which goes there through the `gh` you are signed in with.
 
 | | |
 | --- | --- |
