@@ -132,6 +132,9 @@ With many projects, say it once: "share everything I work on with Jaewoo". Pelta
 work in from their commits, and one question names every one of them. A public one is not turned on along
 with the rest, and neither is one you said no to before.
 
+The page that "show me Pelta" opens draws their work beside yours, each person in a colour of their own.
+A switch on it leaves only yours.
+
 There is no server. What you share goes through the repository that you already share, where each person
 has one small file of their own outside the branches: `refs/pelta/state/<a random name>`. It starts no
 checks, is not in anyone's clone, and is replaced each time, so the repository does not grow.
