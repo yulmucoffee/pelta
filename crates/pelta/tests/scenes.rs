@@ -745,7 +745,8 @@ fn a_secret_is_not_kept() {
     std::fs::write(world.shop.join(".env"), "SHOP_KEY=blue-harbour-9312-lamp\n").unwrap();
     let claude = world.claude("c1");
     let said = claude.says(&["learned", "The shop answers only to blue-harbour-9312-lamp"]);
-    claude.says(&["goal", "Use sk-ant-REDACTED"]);
+    let key = format!("sk-{}", "abcdefghij".repeat(3));
+    claude.says(&["goal", &format!("Use {key}")]);
     id_in(&said);
     claude.runs(
         "npm test -- --key blue-harbour-9312-lamp",
