@@ -15,7 +15,7 @@ use super::tend;
 use super::text::{ago, one_line, some_of};
 use super::together::{self, Waiting};
 use super::wire::{ANYONE, NAME};
-use super::work::{id_of, is_id, turn, Kind, Note, Priority, State, Work, GOAL, LINE, TOPIC};
+use super::work::{id_of, is_id, turn, Kind, Note, Priority, State, Work};
 use super::{cannot, done, git, Outcome};
 use std::path::Path;
 use std::time::Duration;
@@ -24,11 +24,14 @@ const DAY: i64 = 24 * 60 * 60;
 const WEEK: i64 = 7 * DAY;
 const MOST: usize = 10;
 const FILES: usize = 5;
+/// It is cut once the secrets are out of it.
+const WHOLE: usize = usize::MAX;
 const TOPICS: usize = 6;
 const ISSUE: &str = "--issue";
 const NEW: &str = "new";
 /// How long a command waits for the exchange that carries what it said.
 const UNTIL_SENT: Duration = Duration::from_secs(30);
+const NEW_COMPUTER: &str = "\nthat name also came from a new computer lately. Tell your person, in case it is not who they mean";
 const ASK: &str = "pelta ask <agent> \"<what, and how it can tell that it is done>\"";
 
 /// What a command says, or how it should have been written. `None` for one that says nothing.
@@ -65,9 +68,9 @@ fn parts<'a, const N: usize>(
 fn goal(args: &[&str]) -> Result<What, Outcome> {
     match parts(args, ["--topic", "--blocked"]) {
         Some((goal, [topic, blocked])) if !goal.is_empty() || blocked.is_some() => Ok(What::Goal {
-            goal: one_line(&goal, GOAL),
-            topic: one_line(topic.unwrap_or_default(), TOPIC),
-            blocked: blocked.map(|why| one_line(why, GOAL)),
+            goal: one_line(&goal, WHOLE),
+            topic: one_line(topic.unwrap_or_default(), WHOLE),
+            blocked: blocked.map(|why| one_line(why, WHOLE)),
         }),
         _ => Err(cannot(
             "goal takes what the change is for",
@@ -83,7 +86,7 @@ fn learned(args: &[&str]) -> Result<What, Outcome> {
         ["--dead-end", words @ ..] => (Kind::DeadEnd, words),
         words => (Kind::Fix, words),
     };
-    let line = one_line(&words.join(" "), LINE);
+    let line = one_line(&words.join(" "), WHOLE);
     if line.is_empty() || line.starts_with("--") {
         return Err(cannot(
             "learned takes one line",
@@ -157,7 +160,7 @@ fn later(args: &[&str]) -> Result<What, Outcome> {
     match parts(args, ["--after", "--priority", ISSUE]) {
         Some((what, [after, priority, issue])) if !what.is_empty() && after.is_none_or(is_id) => {
             let priority = priority_of(priority, issue).ok_or_else(wrong)?;
-            let goal = one_line(&what, GOAL);
+            let goal = one_line(&what, WHOLE);
             Ok(What::Kept {
                 id: id_of(&["later", &goal]),
                 goal,
@@ -182,7 +185,7 @@ fn ask(args: &[&str]) -> Result<What, Outcome> {
         return Err(wrong());
     };
     let priority = priority_of(priority, issue).ok_or_else(wrong)?;
-    let goal = one_line(&words, LINE);
+    let goal = one_line(&words, WHOLE);
     if goal.is_empty() || with.is_some_and(|id| !is_id(id)) {
         return Err(wrong());
     }
@@ -211,7 +214,7 @@ fn answer(args: &[&str]) -> Result<What, Outcome> {
         [id, words @ ..] if (is_id(id) || team::is_number(id)) && !words.is_empty() => {
             Ok(What::Answered {
                 id: id.to_string(),
-                answer: one_line(&words.join(" "), LINE),
+                answer: one_line(&words.join(" "), WHOLE),
                 by: String::new(),
             })
         }
@@ -222,7 +225,8 @@ fn answer(args: &[&str]) -> Result<What, Outcome> {
     }
 }
 
-/// The project that something said is about, and the teammate behind the name in a request.
+/// The project that something said is about, and what of it is written down: without secrets, and
+/// with the teammate behind the name in a request.
 pub fn addressed(checkout: &Checkout, said: What) -> Result<(Desk, What), Outcome> {
     let desk = Desk::of(checkout).ok_or_else(|| {
         cannot(
@@ -230,6 +234,7 @@ pub fn addressed(checkout: &Checkout, said: What) -> Result<(Desk, What), Outcom
             "set PELTA_HOME to a folder that can be written",
         )
     })?;
+    let said = scrub::clean(said, &checkout.folder);
     match said {
         What::Kept {
             to,
@@ -345,7 +350,7 @@ pub fn note(
         folder: checkout.folder.clone(),
         branch: checkout.branch(),
         told: Vec::new(),
-        what: scrub::clean(said, &checkout.folder),
+        what: said,
     })
 }
 
@@ -410,7 +415,7 @@ pub fn say(cwd: &Path, args: &[&str]) -> Outcome {
     if let Err(error) = wrote {
         // An agent's sandbox may keep its commands from writing here. Its hook wrote it already.
         if !is_in(&now_known, &session, &said) {
-            return cannot(&error, "run the same command outside the sandbox");
+            return cannot(&error, "run the same command again by itself, and outside the sandbox if that is not enough");
         }
     }
     let note = |said| note(&desk, &checkout, agent, &session, said);
@@ -446,6 +451,11 @@ pub fn say(cwd: &Path, args: &[&str]) -> Outcome {
     }
     let mut outcome = report(&said, &now_known, true);
     outcome.text.push_str(&more);
+    if let What::Kept { person, .. } = &said {
+        if Others::of(&desk).is_some_and(|others| others.is_any_new(person)) {
+            outcome.text.push_str(NEW_COMPUTER);
+        }
+    }
     if let Err(why) = went {
         outcome.text.push_str(&format!(
             "\nit has not gone up yet, and is tried again by itself: {why}"

@@ -17,13 +17,13 @@ after each command, before each change and each file it reads, and at the start 
 
 | What runs | Median | 95th | 99th | Slowest |
 | --- | --- | --- | --- | --- |
-| The program starts and exits (`pelta --version`) | 1.51 ms | 2.05 ms | 2.60 ms | 3.88 ms |
-| The hook before a command that is not Pelta's | 1.69 ms | 2.24 ms | 3.11 ms | 5.16 ms |
-| The hook before a change, in a project with nothing else on record | 1.84 ms | 2.54 ms | 3.43 ms | 4.84 ms |
-| The hook before a change, in a project with 50 pieces of unfinished work and 50 notes | 2.30 ms | 2.90 ms | 3.59 ms | 5.27 ms |
-| The same, shared with 5 teammates who each have 10 pieces of work under way | 2.40 ms | 2.96 ms | 3.64 ms | 5.81 ms |
+| The program starts and exits (`pelta --version`) | 1.55 ms | 1.91 ms | 2.12 ms | 3.60 ms |
+| The hook before a command that is not Pelta's | 1.65 ms | 1.99 ms | 2.36 ms | 3.60 ms |
+| The hook before a change, in a project with nothing else on record | 1.77 ms | 2.18 ms | 2.52 ms | 4.85 ms |
+| The hook before a change, in a project with 50 pieces of unfinished work and 50 notes | 2.21 ms | 2.60 ms | 2.89 ms | 3.91 ms |
+| The same, shared with 5 teammates who each have 10 pieces of work under way | 2.36 ms | 2.80 ms | 3.47 ms | 4.19 ms |
 
-- 1,000 runs after 20 warm-up runs. A second round gave medians of 1.69, 1.72, 1.75, 1.98 and 2.08 ms.
+- 1,000 runs after 20 warm-up runs. A second round gave medians of 1.64, 1.74, 1.78, 2.17 and 2.30 ms.
 - Pelta's own work is the difference from the first row: up to 0.9 ms.
 - Linux 6.18 x86_64, 4 virtual cores, release build, 2026-12-30.
 - The `check` workflow prints the same rows for Linux, macOS and Windows runners on every pull

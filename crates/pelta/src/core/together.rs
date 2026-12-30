@@ -7,7 +7,7 @@ use super::issues::{self, Issue, Issues};
 use super::ledger::Ledger;
 use super::team::{Asked, Others};
 use super::text::{ago, one_line, some_of};
-use super::wire::{HandedOver, Progress, Shared, Stage};
+use super::wire::{HandedOver, Shared, Stage};
 use super::work::{turn, Work};
 
 const DAY: i64 = 24 * 60 * 60;
@@ -49,7 +49,7 @@ fn request(asked: &Asked, place: &str) -> (u8, String) {
         "> {} from {}, {}{taken}{issue}{place}: {}{why}",
         asked.number(),
         asked.name,
-        ago(at - asked.ask.at),
+        ago(at - asked.at()),
         asked.ask.what
     )];
     lines.extend(asked.ask.work.iter().flat_map(handed_over));
@@ -191,24 +191,21 @@ fn open(others: &Others, ledger: &Ledger, place: &str, at: i64) -> Vec<String> {
     let work = ledger.work.iter().rev();
     work.filter(|work| work.is_open_with_a_person())
         .map(|work| {
-            let how = match others.answer_to(work) {
-                Some((who, answer)) if answer.stage == Progress::Taken => {
-                    let by = match work.is_for_anyone() {
-                        true => format!(" by {who}"),
-                        false => String::new(),
-                    };
-                    format!("taken on {}{by}", ago(at - answer.at))
+            let when = ago(at - work.began);
+            let to = &work.to;
+            let how = match (others.taken_by(work), others.answer_to(work)) {
+                (Some((who, since)), _) if work.is_for_anyone() => {
+                    format!("{to}, {when}, taken on {} by {who}", ago(at - since))
                 }
-                _ if work.is_for_anyone() => "nobody has taken it on yet".to_string(),
-                Some(_) => "seen".to_string(),
-                None => "not seen yet".to_string(),
+                (Some((who, since)), _) => {
+                    format!("{who}, {when}, taken on {}", ago(at - since))
+                }
+                _ if work.is_for_anyone() => format!("{to}, {when}, nobody has taken it on yet"),
+                (_, Some((person, _))) => format!("{}, {when}, seen", person.called()),
+                (_, None) => format!("{to}, {when}, not seen yet"),
             };
             let (_, why) = turn(work.priority, ledger.waiting_for(&work.id));
-            let when = ago(at - work.began);
-            format!(
-                "> {} to {}, {when}, {how}{place}: {}{why}",
-                work.id, work.to, work.goal
-            )
+            format!("> {} to {how}{place}: {}{why}", work.id, work.goal)
         })
         .collect()
 }
@@ -248,7 +245,7 @@ impl Waiting {
         for work in ledger.work.iter().rev().filter(is_answered) {
             self.answered.push(format!(
                 "> {}, {}{place}: {} (your person asked: {})",
-                work.to,
+                work.who_answered(),
                 ago(at - work.ended),
                 work.answer,
                 one_line(&work.goal, 80)

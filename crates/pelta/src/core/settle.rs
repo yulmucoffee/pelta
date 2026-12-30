@@ -194,6 +194,7 @@ fn look(work: &mut Work, left: Option<&Pending>, takes_the_rest: bool, now: i64)
         }
     }
     work.files = files;
+    work.unseen.clear();
 }
 
 /// The commit that this work's changes went into on its branch.

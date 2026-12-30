@@ -36,6 +36,10 @@ pub trait Agent: Sync {
     fn can_be_woken(&self) -> bool {
         false
     }
+    /// Whether the commands it runs may be kept from writing where Pelta does. Its hooks are not.
+    fn shuts_its_commands_in(&self) -> bool {
+        true
+    }
     fn connect(&self, file: &Path, exe: &str) -> Result<(), String>;
     fn disconnect(&self, file: &Path) -> Result<(), String>;
     fn is_connected(&self, file: &Path) -> bool;

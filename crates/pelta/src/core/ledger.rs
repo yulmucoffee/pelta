@@ -331,12 +331,10 @@ impl Ledger {
                 self.replies.insert(id.clone(), reply);
             }
             What::Answered { id, answer, by } => {
-                self.end(id, line.at, State::Done, answer);
                 if let Some(work) = self.work.iter_mut().find(|work| work.id == *id) {
-                    if !by.is_empty() {
-                        work.to = by.clone();
-                    }
+                    work.answered_by.clone_from(by);
                 }
+                self.end(id, line.at, State::Done, answer);
             }
             What::Crossed(id) => self.end(id, line.at, State::Dropped, ""),
         }
@@ -415,7 +413,10 @@ impl Ledger {
         for file in files {
             if work.touched.len() < MOST_FILES || work.touched.contains_key(file) {
                 work.touched.entry(file.clone()).or_insert(line.at);
-                work.files.entry(file.clone()).or_insert(line.at);
+                if !work.files.contains_key(file) {
+                    work.files.insert(file.clone(), line.at);
+                    work.unseen.insert(file.clone());
+                }
             }
         }
         let id = work.id.clone();
@@ -462,7 +463,10 @@ impl Ledger {
         let was_left_off = work.state == State::Yours;
         for (file, since) in begun.iter().flatten() {
             work.touched.entry(file.clone()).or_insert(*since);
-            work.files.entry(file.clone()).or_insert(*since);
+            if !work.files.contains_key(file) {
+                work.files.insert(file.clone(), *since);
+                work.unseen.insert(file.clone());
+            }
         }
         if work.is_kept() {
             work.folder.clone_from(&line.folder);

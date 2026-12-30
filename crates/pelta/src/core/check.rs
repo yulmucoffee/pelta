@@ -81,6 +81,19 @@ pub fn check_in(line: &str) -> Option<String> {
         })
 }
 
+/// The program of a check and what it is told to do, for someone else to know it by. What follows
+/// may hold a password that looks like any other word.
+pub fn known_by(command: &str) -> String {
+    let mut words = command.split_whitespace();
+    let program = words.next().unwrap_or_default();
+    let mut known = vec![program];
+    known.extend(words.next().filter(|word| !word.starts_with('-')));
+    if known.last() == Some(&"run") {
+        known.extend(words.next().filter(|word| !word.starts_with('-')));
+    }
+    known.join(" ")
+}
+
 /// Whether a check that ended well says in its output that it did not: at the end of a pipe the
 /// agent is told how the last program ended, and some agents are not told at all.
 pub fn says_it_failed(output: &str) -> bool {

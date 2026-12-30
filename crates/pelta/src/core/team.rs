@@ -32,6 +32,8 @@ pub struct Others {
     /// The id of this person's own state, and the name in it.
     pub me: String,
     pub my_name: String,
+    /// Known on this computer alone, so that nobody elsewhere can tell what number a request gets.
+    pub mark: String,
     /// The project and the repository it is shared through, as people say them.
     pub project: String,
     pub place: String,
@@ -61,9 +63,12 @@ pub struct Person {
 }
 
 impl Person {
+    fn is_new(&self) -> bool {
+        self.is_new_since.is_some_and(|since| now() - since < NEW)
+    }
+
     pub fn called(&self) -> String {
-        let is_new = self.is_new_since.is_some_and(|since| now() - since < NEW);
-        match is_new {
+        match self.is_new() {
             true => format!("{} (on a new computer)", self.state.name),
             false => self.state.name.clone(),
         }
@@ -72,6 +77,7 @@ impl Person {
 
 /// Something asked of this person that they have not answered.
 pub struct Asked<'a> {
+    mark: &'a str,
     pub by: &'a str,
     pub name: String,
     pub ask: &'a Ask,
@@ -83,16 +89,25 @@ pub struct Asked<'a> {
 
 impl Asked<'_> {
     /// What it is answered to. The asker chose the id in the request, and another could choose the
-    /// same.
+    /// same. What the person agreed to is in it: with other words it is another request.
     pub fn number(&self) -> String {
-        number(self.by, self.ask)
+        let ask = self.ask;
+        let work = ask.work.as_ref();
+        let (goal, branch) = work.map_or(("", ""), |work| (&work.goal, &work.branch));
+        let (id, at, what) = (&ask.id, ask.at, &ask.what);
+        let asked = format!(
+            "{}\n{} {id} {at} {}\n{what}\n{goal}\n{branch}",
+            self.mark, self.by, ask.issue
+        );
+        // Twice, since words can be made up that change nothing where only one mark comes before them.
+        let mut number = short_name(&format!("{asked}\n{asked}"));
+        number.truncate(NUMBER);
+        number
     }
-}
 
-pub fn number(by: &str, ask: &Ask) -> String {
-    let mut number = short_name(&format!("{by} {} {} {}", ask.id, ask.at, ask.issue));
-    number.truncate(NUMBER);
-    number
+    pub fn at(&self) -> i64 {
+        self.ask.at.min(now())
+    }
 }
 
 pub fn is_number(word: &str) -> bool {
@@ -154,8 +169,9 @@ impl Others {
     }
 
     fn all_asked(&self) -> impl Iterator<Item = Asked<'_>> {
-        self.people.iter().flat_map(|(by, person)| {
+        self.people.iter().flat_map(move |(by, person)| {
             person.state.asks.iter().map(move |ask| Asked {
+                mark: &self.mark,
                 by,
                 name: person.called(),
                 ask,
@@ -215,11 +231,11 @@ impl Others {
     pub fn open_to_anyone(&self, replies: &BTreeMap<String, Reply>) -> Vec<Asked<'_>> {
         let mut open: Vec<Asked> = self
             .all_asked()
-            .filter(|asked| asked.ask.is_for_anyone() && now() - asked.ask.at < UNANSWERED)
+            .filter(|asked| asked.ask.is_for_anyone() && now() - asked.at() < UNANSWERED)
             .filter(|asked| !replies.contains_key(&asked.number()))
             .filter(|asked| self.at_what(asked).is_empty())
             .collect();
-        open.sort_by_key(|asked| asked.ask.at);
+        open.sort_by_key(Asked::at);
         open
     }
 
@@ -240,7 +256,7 @@ impl Others {
     pub fn asked<'a>(&'a self, replies: &BTreeMap<String, Reply>) -> Vec<Asked<'a>> {
         let mut asked: Vec<Asked> = self
             .all_asked()
-            .filter(|asked| now() - asked.ask.at < UNANSWERED)
+            .filter(|asked| now() - asked.at() < UNANSWERED)
             .filter(|asked| !asked.ask.is_for_anyone() || replies.contains_key(&asked.number()))
             .filter_map(|asked| match replies.get(&asked.number()) {
                 Some(reply) if reply.stage == Progress::Answered => None,
@@ -251,7 +267,7 @@ impl Others {
                 }),
             })
             .collect();
-        asked.sort_by_key(|asked| asked.ask.at);
+        asked.sort_by_key(Asked::at);
         asked
     }
 
@@ -286,8 +302,9 @@ impl Others {
             .collect()
     }
 
-    /// What was last said of something this person asked. Only those it was put to can give one.
-    pub fn answer_to(&self, work: &Work) -> Option<(String, &Answer)> {
+    /// What was last said of something this person asked, and by whom. Only those it was put to can
+    /// give one.
+    pub fn answer_to(&self, work: &Work) -> Option<(&Person, &Answer)> {
         let asked = self
             .people
             .iter()
@@ -300,11 +317,30 @@ impl Others {
         });
         let (_, person, answer) =
             answers.max_by_key(|(id, _, answer)| (answer.stage, Reverse((answer.at, *id))))?;
-        let who = match work.is_for_anyone() && answer.stage == Progress::Taken {
-            true => self.at_it(&self.me, &work.id, work.began).join(" and "),
-            false => person.called(),
-        };
-        Some((who, answer))
+        Some((person, answer))
+    }
+
+    /// Whether what this session asked was answered and nobody was told of it yet.
+    pub fn is_answer_new(&self, ledger: &Ledger, session: &str) -> bool {
+        let heard = self.heard_in(ledger);
+        let mut answered = answered(ledger).filter(|work| work.session == session);
+        answered.any(|work| {
+            let came = self.arrived.get(&key_of_answer(work));
+            came.is_some_and(|came| *came > heard)
+        })
+    }
+
+    /// The numbers of the open requests that these words show.
+    pub fn numbers_in(&self, words: &str, ledger: &Ledger) -> Vec<String> {
+        let asked = self.asked(&ledger.replies);
+        let numbers = asked.iter().map(Asked::number);
+        numbers.filter(|number| words.contains(number)).collect()
+    }
+
+    /// Whether one of these computers came only lately to go by a name that was known already.
+    pub fn is_any_new(&self, ids: &[String]) -> bool {
+        let mut people = ids.iter().filter_map(|id| self.people.get(id));
+        people.any(Person::is_new)
     }
 
     /// Numbers what came since the last time, and lets go of what is not there any more.
@@ -355,7 +391,7 @@ impl Others {
             .collect();
         let answers: Vec<(String, &str)> = answered(ledger)
             .filter(|work| is_new(&key_of_answer(work)))
-            .map(|work| (work.to.clone(), work.answer.as_str()))
+            .map(|work| (work.who_answered().to_string(), work.answer.as_str()))
             .collect();
         let started: Vec<(String, &str)> = self
             .taken_on(ledger)
@@ -400,6 +436,16 @@ impl Others {
         open.filter(|asked| asked.ask.priority == Priority::Urgent)
     }
 
+    /// Who took on something this person asked, and when the last of them did.
+    pub fn taken_by(&self, work: &Work) -> Option<(String, i64)> {
+        let (person, answer) = self.answer_to(work)?;
+        let who = match work.is_for_anyone() {
+            true => self.at_it(&self.me, &work.id, work.began).join(" and "),
+            false => person.called(),
+        };
+        (answer.stage == Progress::Taken).then_some((who, answer.at))
+    }
+
     /// What this person asked and a teammate is doing now, with who that is.
     fn taken_on<'a>(&'a self, ledger: &'a Ledger) -> impl Iterator<Item = (String, &'a Work)> {
         let open = ledger
@@ -407,17 +453,19 @@ impl Others {
             .iter()
             .filter(|work| work.is_open_with_a_person());
         open.filter_map(|work| {
-            let (who, answer) = self.answer_to(work)?;
-            (answer.stage == Progress::Taken).then_some((who, work))
+            let (who, _) = self.taken_by(work)?;
+            Some((who, work))
         })
     }
 
-    /// Whether what the person typed names a teammate, by all of the name or by a part people call
+    /// The teammates that what the person typed names, by all of the name or by a part people call
     /// them by.
-    pub fn is_one_named_in(&self, text: &str) -> bool {
+    pub fn named_in(&self, text: &str) -> Vec<String> {
         let text = text.to_lowercase();
-        let mut names = self.people.values().map(|person| &person.state.name);
-        names.any(|name| called_by(name).iter().any(|name| has_the_name(&text, name)))
+        let names = self.people.values().map(|person| &person.state.name);
+        let is_named =
+            |name: &&String| called_by(name).iter().any(|name| has_the_name(&text, name));
+        names.filter(is_named).cloned().collect()
     }
 
     /// Something said to the person once for the project, not once in each of their sessions.
@@ -548,6 +596,28 @@ fn called_by(name: &str) -> Vec<String> {
     names
 }
 
+/// Whether what the person typed is about whoever of the team has time for it.
+pub fn is_the_team_named(text: &str) -> bool {
+    const BY: &[&str] = &[
+        "team",
+        "anyone",
+        "anybody",
+        "someone",
+        "somebody",
+        "everyone",
+        "whoever",
+        "teammates",
+        "팀",
+        "아무나",
+        "누구",
+        "누가",
+        "다들",
+        "모두",
+    ];
+    let text = text.to_lowercase();
+    BY.iter().any(|name| has_the_name(&text, name))
+}
+
 /// Letters of another script end a name, since a particle often follows one without a space.
 fn has_the_name(text: &str, name: &str) -> bool {
     let is_letter = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
@@ -652,7 +722,10 @@ mod tests {
             .state
             .answers
             .push(answer(5));
-        assert_eq!(all.answer_to(&work), Some(("Jaewoo".into(), &answer(5))));
+        assert_eq!(
+            all.answer_to(&work).map(|(_, answer)| answer),
+            Some(&answer(5))
+        );
     }
 
     #[test]
@@ -664,10 +737,10 @@ mod tests {
             "민수 어디까지 했어?",
             "박민수에게",
         ] {
-            assert!(all.is_one_named_in(named), "{named}");
+            assert!(!all.named_in(named).is_empty(), "{named}");
         }
         for not_named in ["", "jaewoos.rs", "a test", "xkim", "수박"] {
-            assert!(!all.is_one_named_in(not_named), "{not_named}");
+            assert!(all.named_in(not_named).is_empty(), "{not_named}");
         }
     }
 

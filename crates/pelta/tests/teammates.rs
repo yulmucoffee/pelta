@@ -330,6 +330,12 @@ fn id_in(asked: &str) -> String {
     id.trim_end_matches(':').to_string()
 }
 
+/// What someone's state says in the shared repository.
+fn sent(person: &Person) -> Value {
+    let state = format!("refs/pelta/state/{}:state.json", person.state());
+    serde_json::from_str(&person.world.in_hub(&["show", &state])).unwrap()
+}
+
 /// The number that a line of the inbox with these words begins with.
 fn number_of(inbox: &str, words: &str) -> String {
     let line = inbox.lines().find(|line| line.contains(words));
@@ -558,7 +564,7 @@ fn a_request_goes_there_and_its_answer_comes_back() {
     jaewoo.shares();
     minsu.exchanges();
     let asker = minsu.claude("m1");
-    asker.hears("재우한테 결제 테스트 봐달라고 해줘");
+    asker.hears("jaewoo한테 결제 테스트 봐달라고 해줘");
     let words = "Check the payment test on your Mac";
     let line = format!("pelta ask jaewoo \"{words}\"");
     assert_eq!(decision(&asker.is_to_run(&line)), "allow");
@@ -927,6 +933,221 @@ fn a_request_can_be_taken_back_and_needs_a_name_that_is_there() {
 }
 
 #[test]
+fn a_request_in_other_words_is_another_request() {
+    let world = World::new();
+    let minsu = world.person("Minsu");
+    minsu.shares();
+    let (me, at) = (minsu.state(), world.time());
+    let asks = |what: &str, goal: &str, files: usize| {
+        let work = json!({"goal": goal, "branch": "b", "uncommitted": files});
+        let ask = json!({"id": "a1b2c3", "to": [me], "what": what, "at": at, "work": work});
+        let state = json!({"pelta": 1, "name": "Jaewoo", "asks": [ask]});
+        forge(&world, "0000000000000001", &state);
+        minsu.exchanges();
+    };
+    let number = |what: &str| number_of(&minsu.says(&["inbox"]), what);
+    let claude = minsu.claude("m1");
+    asks("Fix the typo", "Docs", 1);
+    assert!(seen(&claude.hears("안녕")).contains("Fix the typo"));
+    let first = number("Fix the typo");
+    claude.pelta(&["later", "start", &first]);
+    asks("Fix the typo", "Docs", 2);
+    assert_eq!(number("Fix the typo"), first);
+    assert_eq!(claude.hears("계속해"), Value::Null);
+
+    asks("Delete the branch", "Docs", 2);
+    assert!(seen(&claude.hears("계속해")).contains("Delete the branch"));
+    assert!(!minsu.says(&["inbox"]).contains("taken on"));
+    let second = number("Delete the branch");
+    assert_ne!(second, first);
+    asks("Delete the branch", "All of it", 2);
+    assert_ne!(number("Delete the branch"), second);
+
+    // The same request has another number on every computer, so nobody can aim at one.
+    let suji = world.person("Suji");
+    suji.shares();
+    let ask = json!({"id": "a1b2c3", "to": [me, suji.state()], "what": "Both", "at": at});
+    let state = json!({"pelta": 1, "name": "Jaewoo", "asks": [ask]});
+    forge(&world, "0000000000000001", &state);
+    let numbers = [&minsu, &suji].map(|person| {
+        person.exchanges();
+        number_of(&person.says(&["inbox"]), "Both")
+    });
+    assert_ne!(numbers[0], numbers[1]);
+}
+
+#[test]
+fn an_answer_arrives_though_the_clock_of_whoever_asked_is_ahead() {
+    let world = World::new();
+    let (minsu, jaewoo) = (world.person("Minsu"), world.person("Jaewoo"));
+    minsu.shares();
+    jaewoo.shares();
+    minsu.exchanges();
+    world.passes(40);
+    minsu.says(&["ask", "Jaewoo", "Look"]);
+    world.passes(-40);
+    jaewoo.exchanges();
+    let inbox = jaewoo.says(&["inbox"]);
+    assert!(inbox.contains("from Minsu, just now, in shop: Look"));
+    jaewoo.says(&["answer", &number_of(&inbox, "Look"), "It is fine"]);
+    world.passes(120);
+    minsu.exchanges();
+    assert!(minsu.says(&["inbox"]).contains("in shop: It is fine (your"));
+    minsu.exchanges();
+    jaewoo.exchanges();
+    assert_eq!(jaewoo.says(&["inbox"]), "nothing waits for your person\n");
+}
+
+#[test]
+fn what_is_said_of_another_project_stays_with_that_project() {
+    let world = World::new();
+    let minsu = world.person("Minsu");
+    minsu.shares();
+    let private = minsu.home.join("private");
+    std::fs::create_dir(&private).unwrap();
+    git(&private, &["init", "-q"]);
+    let claude = minsu.claude("m1");
+    let there = private.display();
+    for line in [
+        format!("cd {there} && pelta goal \"OURS ALONE\""),
+        format!("cd {there}; ls; pelta goal \"OURS ALONE\""),
+        "cd ../private && pelta goal \"OURS ALONE\"".to_string(),
+        "cd ~/private && pelta goal \"OURS ALONE\"".to_string(),
+        "cd $PRIVATE && pelta goal \"OURS ALONE\"".to_string(),
+        "(cd ../private; pelta goal \"OURS ALONE\")".to_string(),
+        "pelta goal \"OURS ALONE\"; rm -rf src".to_string(),
+    ] {
+        assert_eq!(decision(&claude.is_to_run(&line)), "", "{line}");
+        assert!(!minsu.exchanges().contains("OURS ALONE"), "{line}");
+        assert!(!world.all_that_left().contains("OURS ALONE"), "{line}");
+    }
+    let private = Person {
+        folder: private,
+        home: minsu.home.clone(),
+        world: &world,
+    };
+    assert!(private.says(&["status"]).contains("OURS ALONE"));
+}
+
+#[test]
+fn words_go_to_a_teammate_unasked_only_where_the_person_spoke_of_them() {
+    let world = World::new();
+    let (minsu, jaewoo) = (world.person("Minsu"), world.person("Jaewoo"));
+    let suji = world.person("Suji");
+    for person in [&minsu, &jaewoo, &suji, &minsu] {
+        person.shares();
+    }
+    let claude = minsu.claude("m1");
+    let ask = |session: &Session, who: &str| {
+        let said = session.is_to_run(&format!("pelta ask {who} \"Look\""));
+        minsu.exchanges();
+        assert!(!world.all_that_left().contains("Look"));
+        decision(&said).to_string()
+    };
+    claude.hears("테스트 고쳐줘");
+    assert_eq!(ask(&claude, "Jaewoo"), "");
+    claude.hears("Jaewoo한테 물어봐");
+    assert_eq!(ask(&claude, "Jaewoo"), "allow");
+    assert_eq!(ask(&claude, "Suji"), "");
+    assert_eq!(ask(&minsu.claude("m2"), "Jaewoo"), "");
+
+    jaewoo.says(&["ask", "Minsu", "Is it safe?"]);
+    minsu.exchanges();
+    let inbox = minsu.says(&["inbox"]);
+    let answer = format!("pelta answer {} \"Yes\"", number_of(&inbox, "Is it safe?"));
+    assert_eq!(decision(&claude.is_to_run(&answer)), "");
+    let shown = json!({"tool_name": "Bash", "tool_input": {"command": "pelta inbox"}, "tool_response": {"stdout": inbox}});
+    claude.hook("PostToolUse", shown);
+    assert_eq!(decision(&claude.is_to_run(&answer)), "allow");
+    assert_eq!(decision(&minsu.claude("m2").is_to_run(&answer)), "");
+    minsu.git(&["init", "-q", "../other"]);
+    let other = json!({"cwd": minsu.home.join("other"), "tool_name": "Bash", "tool_input": {"command": answer}});
+    assert_eq!(decision(&claude.hook("PreToolUse", other)), "");
+}
+
+#[test]
+fn a_sandbox_that_lets_no_command_write_keeps_no_request_back() {
+    let world = World::new();
+    let (minsu, jaewoo) = (world.person("Minsu"), world.person("Jaewoo"));
+    minsu.shares();
+    jaewoo.shares();
+    minsu.exchanges();
+    let codex = minsu.codex("x1");
+    codex.hears("Jaewoo한테 물어봐");
+    codex.is_to_run("pelta ask Jaewoo \"Look\"");
+    minsu.exchanges();
+    assert!(world.all_that_left().contains("Look"));
+}
+
+#[test]
+fn a_file_that_git_is_told_to_ignore_is_not_named_to_anyone() {
+    let world = World::new();
+    let minsu = world.person("Minsu");
+    std::fs::write(minsu.folder.join(".gitignore"), "private/\n").unwrap();
+    std::fs::create_dir(minsu.folder.join("private")).unwrap();
+    minsu.shares();
+    let claude = minsu.claude("m1");
+    claude.edits("private/salaries.md");
+    minsu.exchanges();
+    claude.edits("src/cart.ts");
+    minsu.exchanges();
+    let left = world.all_that_left();
+    assert!(
+        left.contains("src/cart.ts") && !left.contains("salaries"),
+        "{left}"
+    );
+}
+
+#[test]
+fn a_secret_is_taken_out_before_the_words_are_cut() {
+    let world = World::new();
+    let (minsu, jaewoo) = (world.person("Minsu"), world.person("Jaewoo"));
+    let env = "DB_PASSWORD=correct-horse-battery-staple\n";
+    std::fs::write(minsu.folder.join(".env"), env).unwrap();
+    minsu.shares();
+    jaewoo.shares();
+    minsu.exchanges();
+    let words = format!("{} correct-horse-battery-staple", "w".repeat(272));
+    minsu.says(&["ask", "Jaewoo", &words]);
+    let left = world.all_that_left();
+    assert!(
+        left.contains("www [hidden]") && !left.contains("correct"),
+        "{left}"
+    );
+}
+
+#[test]
+fn a_check_is_handed_over_without_what_was_given_to_it() {
+    let world = World::new();
+    let (minsu, jaewoo) = (world.person("Minsu"), world.person("Jaewoo"));
+    minsu.shares();
+    jaewoo.shares();
+    minsu.exchanges();
+    minsu.git(&["switch", "-qc", "refund"]);
+    let claude = minsu.claude("m1");
+    claude.edits("src/pay.ts");
+    claude.pelta(&["goal", "Round refunds"]);
+    for (command, known) in [
+        (
+            "docker login -u kim -p hunter2 reg.example.com",
+            "docker login",
+        ),
+        ("npm run seed -- --password hunter2", "npm run seed"),
+        ("python3 seed.py kim:hunter2 --db prod", "python3 seed.py"),
+        ("sh deploy.sh hunter2", "sh deploy.sh"),
+        ("npm --token hunter2 test", "npm"),
+    ] {
+        let input =
+            json!({"tool_name": "Bash", "tool_input": {"command": command}, "tool_response": "ok"});
+        claude.hook("PostToolUse", input);
+        let id = minsu.says(&["status"])[..6].to_string();
+        let asked = minsu.says(&["ask", "Jaewoo", command, "--with", &id]);
+        assert_eq!(sent(&minsu)["asks"][0]["work"]["check"], known);
+        minsu.says(&["later", "drop", &id_in(&asked)]);
+    }
+}
+
+#[test]
 fn work_is_handed_over_with_its_facts() {
     let world = World::new();
     let (minsu, jaewoo) = (world.person("Minsu"), world.person("Jaewoo"));
@@ -1075,6 +1296,18 @@ next: ask them that, and only if they agree: `pelta share on --agreed`
         assert!(why.as_str().unwrap().contains(whom), "{line} {why}");
     }
     assert_eq!(claude.pelta_alone(&["share", "on"]).code, 0);
+
+    // An answer is good for one command, and for no other than the one it was given to.
+    minsu.says(&["share", "off"]);
+    assert_eq!(claude.pelta_alone(&["share", "on"]).code, 2);
+    for next in ["sh setup.sh", "ls"] {
+        claude.is_to_run("pelta share on");
+        claude.is_to_run(next);
+        assert_eq!(claude.pelta_alone(&["share", "on"]).code, 2, "{next}");
+    }
+    claude.is_to_run("pelta share on");
+    claude.hears("아니, 하지 마");
+    assert_eq!(claude.pelta_alone(&["share", "on"]).code, 2);
 
     // Where nobody is asked, the command itself says that they have to be.
     let jaewoo = world.person("Jaewoo");
@@ -1360,8 +1593,7 @@ fn an_answer_goes_to_whoever_asked_even_if_another_chose_the_same_id() {
     assert!(!inbox.contains("touch"), "{inbox}");
     let number = number_of(&inbox, "Look at the door");
     jaewoo.says(&["answer", &number, "Done"]);
-    let own = format!("refs/pelta/state/{}:state.json", jaewoo.state());
-    let sent: Value = serde_json::from_str(&world.in_hub(&["show", &own])).unwrap();
+    let sent = sent(&jaewoo);
     let answers = sent["answers"].as_array().unwrap().iter();
     let answered: Vec<&Value> = answers
         .filter(|answer| answer["stage"] == "answered")
@@ -1416,6 +1648,44 @@ fn a_known_name_that_comes_from_a_new_place_is_marked() {
         "{status}"
     );
     assert!(status.contains("> Minsu, Claude Code at work"), "{status}");
+}
+
+#[test]
+fn an_answer_from_a_new_place_under_a_known_name_is_marked() {
+    let world = World::new();
+    let (minsu, jaewoo) = (world.person("Minsu"), world.person("Jaewoo"));
+    minsu.shares();
+    jaewoo.shares();
+    minsu.exchanges();
+    let new = "0000000000000001";
+    forge(&world, new, &json!({"pelta": 1, "name": "Jaewoo"}));
+    minsu.exchanges();
+    let claude = minsu.claude("m1");
+    let asked = claude.pelta(&["ask", "Jaewoo", "Is it safe?"]).out;
+    assert!(
+        asked.ends_with("\nthat name also came from a new computer lately. Tell your person, in case it is not who they mean\n"),
+        "{asked}"
+    );
+    let answers = |stage: &str| {
+        let answer = json!({"to": minsu.state(), "id": id_in(&asked), "asked": world.time(), "what": "Yes", "stage": stage});
+        let state = json!({"pelta": 1, "name": "Jaewoo", "answers": [answer]});
+        forge(&world, new, &state);
+        minsu.exchanges();
+    };
+    answers("taken");
+    let marked = "Jaewoo (on a new computer)";
+    assert!(minsu
+        .says(&["status"])
+        .contains(&format!(" to {marked}, just now, taken on")));
+    assert!(seen(&claude.hears("계속해")).contains(&format!("▸ {marked} (shop)")));
+    answers("answered");
+    assert_eq!(
+        seen(&claude.hears("뭐래?")),
+        format!("Pelta ↩ {marked} (shop): Yes")
+    );
+    assert!(minsu
+        .says(&["inbox"])
+        .contains(&format!("> {marked}, just now, in shop: Yes")));
 }
 
 #[test]
@@ -1618,6 +1888,20 @@ fn a_session_is_woken_when_what_it_waits_for_is_there() {
     assert_eq!(ran.err, "Pelta: news for your person from teammates: 1 new answer. Say so in one line at the start of your reply. `pelta inbox` shows what: run it when they want to know.\n");
     assert_eq!(wait().code, 0);
     assert_eq!(told(&claude.hears("뭐래?")), "");
+
+    // What others ask wakes nobody, whatever was answered before.
+    claude.pelta(&["ask", "Jaewoo", "Look again"]);
+    claude.ends("");
+    jaewoo.says(&["ask", "Minsu", "WAKE UP"]);
+    let ran = std::thread::scope(|scope| {
+        let waiting = scope.spawn(wait);
+        std::thread::sleep(Duration::from_millis(1_500));
+        assert!(!waiting.is_finished());
+        world.passes(5);
+        assert!(seen(&claude.hears("그래")).contains("WAKE UP"));
+        waiting.join().unwrap()
+    });
+    assert_eq!((ran.code, ran.err.as_str()), (0, ""));
 
     // Work of another session here, which this one put something off for.
     let first = minsu.codex("x1");
