@@ -86,6 +86,8 @@ record: /home/you/.claude/projects/-home-you-app/5e8dc604-a46c-4609-b286-1984717
   agent's program started from a shell, or the agent Pelta started for a request.
 - The link is not a guess. A command an agent runs carries the name of its session, and so does
   every program that command starts. A connected agent reads that name as it begins.
+- It is a record of what the programs on this computer told Pelta, not proof: a program that runs
+  as you could tell it something else. Nothing is allowed or refused because of it.
 - `not connected` is an agent's program that Pelta knows only from the command that started it,
   because that agent's hooks did not run.
 - Six agents are told apart as a command starts them, each by its own command for one piece of
@@ -168,7 +170,9 @@ pelta runner set mini mini -t {prompt} -y --exit-immediately
 pelta runner set dsh dsh --profile headless {prompt}
 ```
 
-Each is from that agent's own documentation and has not been run with Pelta yet.
+Each is from that agent's own documentation and has not been run with Pelta yet. Pelta puts no
+limit of its own on what these agents do: each runs as its command lets it, and mini's `-y` runs
+every command it thinks of without asking you.
 
 `pelta init` also connects Claude Code and Codex through their hooks, each where it is installed.
 That adds four things: a new session learns in one line that Pelta is installed, an answer that

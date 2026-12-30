@@ -69,7 +69,7 @@ events and waits for it, so this time is added to every tool call.
   1.77 to 1.93 ms in both builds, 300 runs each, twice. Two events write one row more than before.
   A session's start: 4.11 to 4.18 ms, against 3.99 to 4.16 ms. The event before a command that
   starts another agent: 4.00 to 4.11 ms, where the build before did nothing in 1.86 to 1.90 ms.
-  The file grew by 65 KB.
+  The file grew by 75 KB.
 - After teams were added, 1,000 runs each, three times in turn with an older build: 1.31 to 1.33,
   1.36 to 1.40 and 1.67 to 1.71 ms, against 1.30 to 1.33, 1.37 to 1.39 and 1.68 to 1.69 ms for the
   older build. Nothing is added on a computer that is in no team. On one that is, the hook at the
@@ -91,10 +91,10 @@ events and waits for it, so this time is added to every tool call.
 
 ## Binary size
 
-3.68 MB (3,682,680 bytes): `pelta` with SQLite and the screen's page built in, Linux x86_64, glibc.
-Release profile: `opt-level = 3`, fat LTO, one codegen unit, `panic = "abort"`, stripped. It was
-3.16 MB before teams: signing, sealing and the team's commands are 0.35 MB, and requests between
-teammates 0.17 MB.
+3.69 MB: `pelta` with SQLite and the screen's page built in, Linux x86_64, glibc. Release profile:
+`opt-level = 3`, fat LTO, one codegen unit, `panic = "abort"`, stripped. It was 3.17 MB before
+teams: signing, sealing and the team's commands are 0.35 MB, and requests between teammates
+0.17 MB.
 
 ## A team's repository
 
