@@ -1,10 +1,12 @@
 //! The repositories a person works in on this computer, found from the folders their agents ran in.
 
-use super::work::{self, Work};
-use crate::core::git;
+use super::told::{self, Told, Written};
+use super::work::{History, Work};
+use crate::core::checkout::Checkout;
+use crate::core::desk::Desk;
+use crate::core::{git, tend};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 /// An agent is often started one or two folders above the repositories it works in.
 const DEPTH: usize = 2;
@@ -27,10 +29,11 @@ const NOT_WORK: &[&str] = &[
     "vendor",
 ];
 
-pub struct Repository {
-    pub folder: PathBuf,
-    pub name: String,
-    pub work: Arc<Work>,
+pub struct Repository<'a> {
+    pub folder: &'a Path,
+    pub name: &'a str,
+    pub work: &'a Work,
+    pub told: &'a Told,
 }
 
 struct Read {
@@ -38,32 +41,39 @@ struct Read {
     name: String,
     /// The same for every clone of one repository.
     origin: Option<String>,
-    work: Option<Arc<Work>>,
+    history: Option<History>,
+    desk: Option<Desk>,
+    written: Written,
+    told: Told,
+    work: Work,
 }
 
-/// What was read stays until a branch moves, so looking again costs one git call for each repository.
+/// What was read stays until a branch moves or an agent tells more, so looking again costs one git
+/// call for each repository, and hearing whether there is more costs none.
 #[derive(Default)]
 pub struct Repositories {
+    /// Each project, and the checkout of it that was found first.
+    found: Vec<(PathBuf, PathBuf)>,
     read: HashMap<PathBuf, Read>,
 }
 
 impl Repositories {
-    pub fn look(&mut self, folders: &[PathBuf], now: i64) -> Vec<Repository> {
-        let mut found: Vec<(PathBuf, PathBuf)> = Vec::new();
+    pub fn look(&mut self, folders: &[PathBuf], now: i64) {
+        self.found.clear();
         let mut seen = HashSet::new();
         for folder in folders {
             for at in below(folder) {
-                if let Some(project) = data_of(&at) {
+                if let Some(project) = Checkout::around(&at).map(|checkout| checkout.shared) {
                     if seen.insert(project.clone()) {
-                        found.push((project, at));
+                        self.found.push((project, at));
                     }
                 }
             }
         }
-        found.truncate(MOST);
+        self.found.truncate(MOST);
         self.read.retain(|project, _| seen.contains(project));
 
-        for some in found.chunks(AT_ONCE) {
+        for some in self.found.chunks(AT_ONCE) {
             let read = &self.read;
             let fresh: Vec<(PathBuf, Read)> = std::thread::scope(|scope| {
                 let looking: Vec<_> = some
@@ -85,32 +95,73 @@ impl Repositories {
             });
             self.read.extend(fresh);
         }
+    }
 
+    /// Takes in what agents told since the last time. Says whether there was anything.
+    pub fn hear(&mut self) -> bool {
+        self.found.iter().fold(false, |is_more, (project, folder)| {
+            let read = self.read.get_mut(project);
+            read.is_some_and(|read| read.hear(folder)) || is_more
+        })
+    }
+
+    pub fn shown(&self) -> Vec<Repository<'_>> {
         let mut newest: HashMap<&str, i64> = HashMap::new();
-        for read in self.read.values() {
-            if let (Some(origin), Some(work)) = (&read.origin, &read.work) {
+        for read in self.read.values().filter(|read| read.history.is_some()) {
+            if let Some(origin) = &read.origin {
                 let last = newest.entry(origin).or_default();
-                *last = work.last.max(*last);
+                *last = read.work.last.max(*last);
             }
         }
         let mut shown = HashSet::new();
-        found
-            .into_iter()
+        self.found
+            .iter()
             .filter_map(|(project, folder)| {
-                let read = self.read.get(&project)?;
-                let work = read.work.as_ref()?;
+                let read = self.read.get(project)?;
+                read.history.as_ref()?;
                 if let Some(origin) = &read.origin {
-                    if newest.get(origin.as_str()) != Some(&work.last) || !shown.insert(origin) {
+                    if newest.get(origin.as_str()) != Some(&read.work.last) || !shown.insert(origin)
+                    {
                         return None;
                     }
                 }
                 Some(Repository {
-                    name: read.name.clone(),
-                    work: Arc::clone(work),
                     folder,
+                    name: &read.name,
+                    work: &read.work,
+                    told: &read.told,
                 })
             })
             .collect()
+    }
+}
+
+impl Read {
+    fn hear(&mut self, folder: &Path) -> bool {
+        if self.desk.is_none() {
+            self.desk = told::desk(folder);
+        }
+        let Some(desk) = &self.desk else {
+            return false;
+        };
+        let written = told::written(desk);
+        if written == self.written {
+            return false;
+        }
+        self.written = written;
+        let told = Told::of(desk);
+        if told == self.told {
+            return false;
+        }
+        self.told = told;
+        self.tell();
+        true
+    }
+
+    fn tell(&mut self) {
+        if let Some(history) = &self.history {
+            self.work = history.with(&self.told);
+        }
     }
 }
 
@@ -126,12 +177,23 @@ fn read_one(folder: &Path, refs: String, now: i64) -> Read {
                 .map(|name| name.to_string_lossy().into_owned())
         })
         .unwrap_or_default();
-    Read {
-        work: work::read(folder, &refs, now).map(Arc::new),
+    let desk = told::desk(folder);
+    if let Some(desk) = &desk {
+        // A branch moved, so work may have ended without an agent there to notice.
+        tend::look(desk);
+    }
+    let mut read = Read {
+        history: History::read(folder, &refs, now),
         origin: origin.map(|origin| origin.to_lowercase()),
+        written: desk.as_ref().map(told::written).unwrap_or_default(),
+        told: desk.as_ref().map(Told::of).unwrap_or_default(),
+        work: Work::default(),
+        desk,
         name,
         refs,
-    }
+    };
+    read.tell();
+    read
 }
 
 /// `owner/name` of the place a repository was cloned from, however the address is written.
@@ -179,21 +241,6 @@ fn search(folder: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// Where a checkout keeps its git data. A worktree has a file there that names the shared one.
-fn data_of(folder: &Path) -> Option<PathBuf> {
-    let git = folder.join(".git");
-    if git.is_dir() {
-        return git.canonicalize().ok();
-    }
-    let text = std::fs::read_to_string(&git).ok()?;
-    let named = folder.join(text.strip_prefix("gitdir:")?.trim());
-    let shared = named
-        .ancestors()
-        .find(|at| at.file_name().is_some_and(|name| name == "worktrees"))?
-        .parent()?;
-    shared.canonicalize().ok()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,6 +270,7 @@ mod tests {
             std::fs::create_dir_all(root.join(folder)).unwrap();
         }
         let two = root.join("team/two/.git").canonicalize().unwrap();
+        std::fs::write(two.join("worktrees/wip/commondir"), "../..\n").unwrap();
         std::fs::write(
             root.join("wip/.git"),
             format!(
@@ -233,8 +281,8 @@ mod tests {
         .unwrap();
         let found = search(&root);
         assert_eq!(found, ["one", "team/two", "wip"].map(|at| root.join(at)));
-        assert_eq!(data_of(&root.join("wip")), Some(two.clone()));
-        assert_eq!(data_of(&root.join("team/two")), Some(two));
+        let [wip, own] = ["wip", "team/two"].map(|at| Checkout::around(&root.join(at)).unwrap());
+        assert_eq!(wip.shared, own.shared);
         std::fs::remove_dir_all(root).unwrap();
     }
 }

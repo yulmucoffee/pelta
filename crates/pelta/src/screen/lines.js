@@ -1,15 +1,17 @@
-// What the timeline draws, worked out from the records: lines, the rows they sit on, and the time scales.
+// What the timeline draws, worked out from the records: rows, the tasks on them, and the time scales.
 const MINUTE = 60, HOUR = 60 * MINUTE, DAY = 24 * HOUR, WEEK = 7 * DAY;
 const LIVE = 20 * MINUTE, REST = 2 * HOUR, LONG_REST = 2 * WEEK;
-const TODAY = 0, YEAR = 3;
+/** Work on a topic that was left for longer than this ended there. What comes later begins again. */
+const ENDED = 5 * DAY;
+/** A shorter branch than this leaves its line for too short a time to be worth a bend. */
+const BRANCH = 2 * HOUR;
+const TODAY = 0, MONTH = 3, YEAR = 4;
+/** How many days each span is, short of the year. */
+const SPANS = [1, 3, 7, 30];
 
 const clamp = (value, low, high) => Math.min(Math.max(value, low), high);
 const mix = (a, b, k) => a + (b - a) * k;
 const own = (words, key) => (Object.hasOwn(words, key) ? words[key] : undefined);
-const firstLine = (text) => (text || '').split('\n').find((line) => line.trim()) || '';
-const lastLine = (text) => (text || '').split('\n').filter((line) => line.trim()).at(-1);
-/** Hooks call it `claude-code`, a request `claude`. It is one agent. */
-const kind = (agent) => (agent === 'claude-code' ? 'claude' : agent);
 
 function dayOf(t, days = 0, hours = 0) {
   const at = new Date(t * 1000);
@@ -18,99 +20,83 @@ function dayOf(t, days = 0, hours = 0) {
 /** Evening work belongs to the next day, so today begins the evening before. */
 const todayFrom = (now) => dayOf(now, -1, new Date(now * 1000).getHours() < 12 ? 12 : 18);
 
-/** One line is one goal. A line is live while its last commit is minutes old. */
-function linesOf(project, now) {
-  const work = project.work || { lines: [], releases: [] };
-  const lines = work.lines.map((line, i) => {
-    const last = line.parts.at(-1)[1], live = line.state !== 'merged' && now - last <= LIVE;
-    return {
-      id: `${project.folder}|${i}`, project, agent: kind(line.agent), title: line.title, state: line.state, tasks: line.tasks,
-      parts: live ? [...line.parts.slice(0, -1), [line.parts.at(-1)[0], now]] : line.parts,
-      last, live, end: live || line.state === 'open' ? now : last, marks: [], talks: [],
-    };
+/** A task is live while an agent says so, or else while its last commit is minutes old. One left for a week waits for nothing more. */
+function tasksOf(project, now) {
+  const work = project.work || { tasks: [], releases: [] };
+  const tasks = work.tasks.map((task, i) => {
+    const last = task.parts.at(-1)[1], left = task.state === 'open' && last < weekFrom(now), state = left ? 'left' : task.state;
+    const live = (state === 'open' || state === 'direct') && (task.working ?? now - last <= LIVE);
+    const parts = live ? [...task.parts.slice(0, -1), [task.parts.at(-1)[0], now]] : task.parts;
+    const job = task.of && project.told.work.find((some) => some.id === task.of);
+    const one = { ...task, job, id: `${project.folder}|${i}`, project, state, parts, last, live, start: parts[0][0], end: live || state === 'open' ? now : last, marks: [] };
+    if (state === 'merged') one.marks.push({ at: last, kind: 'done', text: task.title });
+    if (state === 'dropped') one.marks.push({ at: last, kind: 'drop', text: task.title, why: task.why });
+    return one;
   });
-  work.lines.forEach((line, i) => {
-    if (!line.from) return;
-    const [source, at] = line.from;
-    lines[i].from = { line: lines[source], at };
-  });
-  for (const line of lines) {
-    line.start = Math.min(line.parts[0][0], line.from ? line.from.at : Infinity);
-    if (line.state === 'merged') line.marks.push({ at: line.last, kind: 'done', text: line.title });
-  }
-  for (const release of work.releases) lines[release.line]?.marks.push({ at: release.at, kind: 'ship', text: release.name });
-  return lines.concat(talksOf(project, lines, now));
+  for (const release of work.releases) tasks[release.task]?.marks.push({ at: release.at, kind: 'ship', text: release.name });
+  return tasks;
 }
 
-/** An agent that was asked something gets a line of its own under the line of the one that asked. */
-function talksOf(project, lines, now) {
-  const made = new Map();
-  const line = (id, agent, at) => {
-    if (!made.has(id)) made.set(id, { id, project, agent, title: '', state: 'direct', tasks: 0, parts: [], marks: [], talks: [], start: at, last: at, end: at });
-    return made.get(id);
-  };
-  const reach = (to, from, until) => {
-    const last = to.parts.at(-1);
-    if (last && from - last[1] <= REST) last[1] = Math.max(last[1], until); else to.parts.push([from, until]);
-    to.start = Math.min(to.start, from);
-    to.last = to.end = Math.max(to.last, until);
-  };
-  for (const request of project.requests) {
-    const asker = kind(request.asker), agent = kind(request.agent), until = request.answered || now;
-    const from = lines.find((one) => one.agent === asker && one.start <= request.asked + REST && one.end >= request.asked - REST)
-      || line(`${project.folder}|${asker} asks`, asker, request.asked);
-    const to = line(`${project.folder}|${from.id} asks ${agent}`, agent, request.asked);
-    to.under = from;
-    reach(to, request.asked, until);
-    if (made.has(from.id)) reach(from, request.asked, until);
-    to.talks.push({ asked: request.asked, answered: request.answered, state: request.state, body: request.body });
-    to.live = !request.answered;
-    if (request.answered) to.marks.push({ at: request.answered, kind: request.state, text: firstLine(request.answer) || firstLine(request.note) });
-    to.title = firstLine(request.body);
-    to.answer = request.answered ? request.state : 'running';
-    if (made.has(from.id)) from.waits = request.chain_state === 'stopped' ? 'stopped' : !request.answered ? 'waiting' : request.state === 'pass' ? undefined : 'turn';
+const overlap = (a, b) => a.start < b.end && b.start < a.end;
+/** Which tasks ran beside the others of their topic. There is room for one at a time, and the longest say the most. */
+function branchesOf(tasks) {
+  const branches = [];
+  for (const task of [...tasks].sort((a, b) => b.end - b.start - (a.end - a.start) || b.start - a.start)) {
+    if (task.end - task.start < BRANCH) break;
+    if (task.state !== 'direct' && !branches.some((other) => overlap(task, other)) && tasks.some((other) => other !== task && !branches.includes(other) && overlap(task, other))) branches.push(task);
   }
-  return [...made.values()];
+  return branches;
 }
 
-/** The newest goal is on top. What ended before today shares rows, so a week needs no more of them than a day. */
-function rowsOf(lines, now) {
-  const today = todayFrom(now), rows = [];
-  const weight = (line) => line.last + (line.end === now && now - line.last < DAY ? DAY : 0);
-  const goals = lines.filter((line) => !line.under).sort((a, b) => weight(b) - weight(a));
-  for (const line of goals) {
-    let best = null;
-    if (line.last < today) {
-      for (const row of rows) {
-        const next = Math.min(...row.map((other) => other.start));
-        if (next - line.end > REST / 4 && (!best || next < best.next)) best = { row, next };
-      }
+/** One line for all of these tasks: where there was work, where it rested, and what ran beside it. */
+function rowOf(key, tasks, now, rest = ENDED) {
+  const branches = new Set(branchesOf(tasks)), stretches = [];
+  for (const task of tasks) {
+    task.branch = branches.has(task);
+    // A branch leaves its line and comes back to it, so the line reaches at least from the one to the other.
+    if (task.branch) for (const at of task.state === 'merged' ? [task.start, task.end] : [task.start]) stretches.push({ from: at, to: at, agent: task.agent });
+    else for (const [from, to] of task.parts) stretches.push({ from, to, agent: task.agent });
+  }
+  stretches.sort((a, b) => a.from - b.from);
+  const line = [];
+  let reached = null;
+  for (const { from, to, agent } of stretches) {
+    const last = line.at(-1);
+    if (reached && from > reached.to && from - reached.to <= rest) {
+      const wasShort = from - reached.to <= REST;
+      if (wasShort && last?.agent === agent && !last.rest) last.to = from;
+      else line.push({ from: reached.to, to: from, agent: reached.agent, rest: !wasShort });
     }
-    if (best) best.row.push(line); else rows.push([line]);
+    const open = line.at(-1);
+    if (open && !open.rest && open.agent === agent && from <= open.to) open.to = Math.max(open.to, to);
+    else line.push({ from, to, agent });
+    if (!reached || to >= reached.to) reached = { to, agent };
   }
-  // A source right under what began from it: the bend between them crosses nothing.
-  for (let i = 0; i < rows.length; i++) {
-    const from = rows[i][0].from?.line, at = from ? rows.findIndex((row) => row.includes(from)) : -1;
-    if (at > i + 1) rows.splice(i + 1, 0, ...rows.splice(at, 1));
-  }
-  for (const line of lines.filter((one) => one.under)) {
-    const at = rows.findIndex((row) => row.includes(line.under));
-    rows.splice(at + 1, 0, [line]);
-  }
-  return rows;
+  const waits = tasks.some((task) => task.state === 'open' && !task.branch);
+  if (waits && reached.to < now) line.push({ from: reached.to, to: now, agent: reached.agent, rest: true });
+  const newestFirst = [...tasks].sort((a, b) => b.last - a.last);
+  return { key, tasks: newestFirst, line, branches: [...branches], last: newestFirst[0].last, start: Math.min(...tasks.map((task) => task.start)), end: Math.max(...tasks.map((task) => task.end)) };
 }
 
-const rowsIn = (parts) => ({ rows: parts.flat(), newest: parts.map(([first]) => first) });
-const newest = (lines) => Math.max(0, ...lines.map((line) => line.last));
+/** The topic worked on last is on top. */
+function rowsOf(tasks, now) {
+  const rows = [...Map.groupBy(tasks, (task) => task.topic)].map(([topic, some]) => rowOf(`${some[0].project.folder}|${topic}|${some[0].by || ''}`, some, now));
+  const weight = (row) => row.last + (row.end === now ? DAY : 0);
+  return rows.sort((a, b) => weight(b) - weight(a));
+}
 
-/** The goals of the last week, by project or by agent. */
+/** All that one agent did in a project, on one line. */
+const wholeOf = (tasks, now) => rowOf(`${tasks[0].project.folder}|all|${tasks[0].by}`, tasks.map((task) => ({ ...task })), now);
+const newest = (some) => Math.max(0, ...some.map((one) => one.last));
+
+/** The rows as far back as there are tasks, by project or by agent. */
 function groupsOf(projects, by, now) {
   const groups = new Map();
   for (const project of projects) {
-    const lines = linesOf(project, now).filter((line) => line.end >= dayOf(now, -6));
-    const keys = by === 'project' ? [project.folder] : [...new Set(lines.map((line) => line.agent))];
+    const tasks = tasksOf(project, now).filter((task) => task.end >= farFrom(now));
+    const keys = by === 'project' ? [project.folder] : [...new Set(tasks.map((task) => task.agent))];
     for (const key of keys) {
-      const some = by === 'project' ? lines : lines.filter((line) => line.agent === key);
+      const some = by === 'project' ? tasks : tasks.filter((task) => task.agent === key).map((task) => ({ ...task, by: key || 'me' }));
       if (!some.length) continue;
       const group = groups.get(key) || { key, by, project: by === 'project' ? project : null, agent: by === 'agent' ? key : null, parts: [] };
       group.parts.push(some);
@@ -119,7 +105,7 @@ function groupsOf(projects, by, now) {
   }
   const made = [...groups.values()].map((group) => {
     const parts = group.parts.sort((a, b) => newest(b) - newest(a));
-    return { ...group, last: newest(parts.flat()), ...rowsIn(parts.map((lines) => rowsOf(lines, now))) };
+    return { ...group, last: newest(parts.flat()), rows: parts.flatMap((tasks) => rowsOf(tasks, now)), whole: parts.map((tasks) => wholeOf(tasks, now)) };
   });
   return made.sort((a, b) => b.last - a.last);
 }
@@ -131,10 +117,10 @@ function yearsOf(projects, by, now) {
     for (const [hour, agent, n] of project.work?.hours || []) {
       const at = hour * HOUR;
       if (at < from) continue;
-      const key = by === 'project' ? project.folder : kind(agent);
+      const key = by === 'project' ? project.folder : agent;
       const one = found.get(key) || { key, by, project: by === 'project' ? project : null, days: new Set(), agents: new Map(), weeks: [] };
       one.days.add(dayOf(at));
-      one.agents.set(kind(agent), (one.agents.get(kind(agent)) || 0) + n);
+      one.agents.set(agent, (one.agents.get(agent) || 0) + n);
       found.set(key, one);
     }
   }
@@ -147,9 +133,10 @@ function yearsOf(projects, by, now) {
     const last = days.at(-1), live = last >= dayOf(now, -1);
     parts.at(-1)[1] = live ? now : Math.min(last + DAY, now);
     const agent = [...one.agents].sort((a, b) => b[1] - a[1])[0][0];
-    const line = { id: `year ${one.key}`, project: one.project, agent, parts, start: days[0], last, end: parts.at(-1)[1], state: 'direct', marks: [], talks: [], year: true, since: live ? days[0] : null };
-    return { key: one.key, by, project: one.project, agent: by === 'agent' ? one.key : null, last, rows: [[line]] };
-  }).sort((a, b) => b.last - a.last || b.rows[0][0].start - a.rows[0][0].start);
+    const task = { id: `year ${one.key}`, project: one.project, agent, parts, start: days[0], last, end: parts.at(-1)[1], state: 'direct', marks: [] };
+    const row = { ...rowOf(task.id, [task], now, Infinity), year: true, since: live ? days[0] : null };
+    return { key: one.key, by, project: one.project, agent: by === 'agent' ? one.key : null, last, rows: [row] };
+  }).sort((a, b) => b.last - a.last || b.rows[0].start - a.rows[0].start);
 }
 
 function yearFrom(now) {
@@ -157,31 +144,49 @@ function yearFrom(now) {
   return new Date(at.getFullYear(), at.getMonth() - 11, 1).getTime() / 1000;
 }
 
-/** How far a time is from the left edge, where now is 1. Hours of the night nobody worked in are narrow. */
-function todayScale(now, projects) {
-  const from = todayFrom(now), midnight = dayOf(now), worked = new Set();
+const weekFrom = (now) => dayOf(now, -6);
+/** The first day the timeline can be moved to. */
+const farFrom = (now) => dayOf(now, -90);
+
+function workedHours(projects) {
+  const worked = new Set();
   for (const project of projects) for (const [hour] of project.work?.hours || []) worked.add(hour);
-  const edges = [from], sums = [0], nights = [];
-  for (let at = from; at < now; at += HOUR) {
-    const hour = new Date(at * 1000).getHours(), night = (hour < 8 || hour >= 22) && !worked.has(Math.floor(at / HOUR));
-    const until = Math.min(at + HOUR, now);
-    if (night) nights.push((at + until) / 2);
-    edges.push(until);
-    sums.push(sums.at(-1) + ((until - at) / HOUR) * (night ? 0.15 : at < midnight ? 0.45 : 1));
-  }
-  const all = sums.at(-1);
-  const at = (t) => {
-    if (t <= from) return ((t - from) / HOUR) * 0.45 / all;
-    const i = Math.min(Math.floor((t - from) / HOUR), edges.length - 2);
-    return mix(sums[i], sums[i + 1], clamp((t - edges[i]) / (edges[i + 1] - edges[i]), 0, 1)) / all;
-  };
-  return { from, at, nights };
+  return worked;
+}
+function isNight(at, worked) {
+  const hour = new Date(at * 1000).getHours();
+  return (hour < 8 || hour >= 22) && !worked.has(Math.floor(at / HOUR));
+}
+/** The middle of the night before today, where nobody worked for long enough to name it. */
+function nightOf(now, projects) {
+  const worked = workedHours(projects), nights = [];
+  for (let at = todayFrom(now); at < now; at += HOUR) if (isNight(at, worked)) nights.push((at + Math.min(at + HOUR, now)) / 2);
+  return nights.length > 2 ? nights[Math.floor(nights.length / 2)] : null;
 }
 
-function evenScale(from, now) {
-  return { from, at: (t) => Math.min((t - from) / (now - from), 1) };
+/**
+ * How far a time is from the left edge, where now is 1. Hours of the night nobody worked in are narrow.
+ * It reaches back past the edge, by the same measure, for as long as the timeline can be moved.
+ */
+function todayScale(now, projects) {
+  const first = farFrom(now), evening = todayFrom(now), midnight = dayOf(now), worked = workedHours(projects);
+  const edges = [first], sums = [0];
+  for (let at = first; at < now; at += HOUR) {
+    const until = Math.min(at + HOUR, now);
+    edges.push(until);
+    sums.push(sums.at(-1) + ((until - at) / HOUR) * (isNight(at, worked) ? 0.15 : at >= evening && at < midnight ? 0.45 : 1));
+  }
+  const sum = (t) => {
+    if (t < first) return (t - first) / HOUR;
+    const i = Math.min(Math.floor((t - first) / HOUR), edges.length - 2);
+    return mix(sums[i], sums[i + 1], clamp((t - edges[i]) / (edges[i + 1] - edges[i]), 0, 1));
+  };
+  const from = sum(todayFrom(now)), all = sums.at(-1) - from;
+  return (t) => (sum(t) - from) / all;
 }
+
+const evenScale = (from, now) => (t) => Math.min((t - from) / (now - from), 1);
 
 const scalesOf = (now, projects) => [
-  todayScale(now, projects), evenScale(dayOf(now, -2), now), evenScale(dayOf(now, -6), now), evenScale(yearFrom(now), now),
+  todayScale(now, projects), evenScale(dayOf(now, -2), now), evenScale(weekFrom(now), now), evenScale(dayOf(now, 1 - SPANS[MONTH]), now), evenScale(yearFrom(now), now),
 ];

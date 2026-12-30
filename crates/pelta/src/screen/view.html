@@ -12,27 +12,33 @@
 <div class="head">
 <button id="back" class="icon" hidden></button>
 <h1 id="say" aria-live="polite"></h1>
-<div class="sub"><p id="sub" hidden></p><button id="act" class="act" hidden></button></div>
+<div class="sub"><p id="sub" hidden></p></div>
 </div>
 <div class="tools">
 <button id="gear" class="icon"></button>
-<div class="tabs"><div id="bys" role="group"></div><div id="spans" role="group"></div></div>
+<div class="tabs"><div id="bys" role="group"></div><div class="when"><span class="span"><select id="span"></select></span><button id="before" class="icon"></button><button id="after" class="icon"></button><button id="today"></button></div></div>
 </div>
 </header>
 <main id="time">
 <div class="axis"><div id="axis"></div></div>
 <div id="area">
 <div id="boxes"></div>
-<div id="lines"><svg id="svg" aria-hidden="true"></svg><i id="now"></i><div id="heads"></div><div id="marks"></div></div>
+<div id="lines"><svg id="svg" aria-hidden="true"></svg><i id="now"></i><div id="heads"></div><div id="marks"></div><i id="head" hidden></i></div>
 <div id="names"></div>
 <button id="more" class="more" hidden></button>
 <p id="none" hidden></p>
 <div id="tip" hidden></div>
 </div>
+<section id="handoff" hidden></section>
 <section id="log" hidden>
 <h2 id="log-name"></h2>
 <div id="entries"></div>
 <button id="rest" class="more" hidden></button>
+</section>
+<section id="notes" hidden>
+<h2 id="notes-name"></h2>
+<div id="lessons"></div>
+<button id="notes-rest" class="more" hidden></button>
 </section>
 </main>
 <section id="settings" hidden></section>

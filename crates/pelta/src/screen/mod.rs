@@ -1,17 +1,19 @@
 //! The screen a person opens: a page served to this computer only, for as long as it is open.
 //!
 //! `pelta show` starts a small server on its own and opens the browser at it. The server pushes
-//! what git tells to the page whenever it changes, and ends by itself once the page is closed.
+//! what git and the agents tell to the page whenever it changes, and ends by itself once the page is closed.
 //!
 //! The page can change settings, so the address carries a secret made for this run. Another
 //! website cannot know it, and cannot reach the server under another name.
 
 mod repositories;
+mod told;
+mod topics;
 mod work;
 
 use crate::core::desk::{self, now};
 use crate::core::{agent, apart, init};
-use repositories::{Repositories, Repository};
+use repositories::Repositories;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -29,18 +31,20 @@ const PARTS: [(&str, &str); 4] = [
     (">lines.js<", include_str!("lines.js")),
     (">view.js<", include_str!("view.js")),
 ];
-const LOGOS: [(&str, &str); 3] = [
+const LOGOS: [(&str, &str); 4] = [
     (
         "logos/claude-code.svg",
         include_str!("logos/claude-code.svg"),
     ),
     ("logos/codex.svg", include_str!("logos/codex.svg")),
+    ("logos/grok.svg", include_str!("logos/grok.svg")),
     (
         "logos/antigravity.svg",
         include_str!("logos/antigravity.svg"),
     ),
 ];
 const LOOK: Duration = Duration::from_millis(500);
+/// Commits are not in the records, so the repositories are looked at this often too.
 const REPOSITORIES_FOR: Duration = Duration::from_secs(15);
 /// How long the server outlives its last page. Long enough for a reload, and for the browser to start.
 const AFTER_LAST_PAGE: Duration = Duration::from_secs(6);
@@ -104,7 +108,7 @@ struct Server {
     host: String,
     secret: String,
     pages: AtomicUsize,
-    /// Set when the person did something here: what it changed may not be in git.
+    /// Set when the person did something here: what it changed may be in neither git nor the records.
     acted: AtomicBool,
     /// What the page shows, and a count that goes up each time it changes.
     shown: Mutex<(u64, Arc<String>)>,
@@ -145,7 +149,7 @@ pub fn serve() {
 
 fn watch(server: &Server) {
     let mut repositories = Repositories::default();
-    let mut found: Option<(Instant, Vec<Repository>)> = None;
+    let mut looked: Option<Instant> = None;
     let mut alone_since = Instant::now();
     let mut had_a_page = false;
     loop {
@@ -162,19 +166,15 @@ fn watch(server: &Server) {
             std::process::exit(0);
         }
 
-        let is_old = found
-            .as_ref()
-            .is_none_or(|(at, _)| at.elapsed() > REPOSITORIES_FOR);
+        let is_old = looked.is_none_or(|at| at.elapsed() > REPOSITORIES_FOR);
         if is_old {
-            let looked = repositories.look(&desk::folders(), now());
-            found = Some((Instant::now(), looked));
+            repositories.look(&desk::folders(), now());
+            looked = Some(Instant::now());
         }
+        let is_more = repositories.hear();
         let acted = server.acted.swap(false, Ordering::SeqCst);
-        if is_old || acted {
-            let repositories = found
-                .as_ref()
-                .map(|(_, repositories)| repositories.as_slice());
-            let text = data(repositories.unwrap_or_default()).to_string();
+        if is_old || is_more || acted {
+            let text = data(&repositories).to_string();
             if let Ok(mut shown) = server.shown.lock() {
                 if *shown.1 != text {
                     *shown = (shown.0 + 1, Arc::new(text));
@@ -349,18 +349,16 @@ fn act(action: &str, body: &str) -> Result<String, String> {
     }
 }
 
-fn data(repositories: &[Repository]) -> Value {
-    let shown: Vec<Value> = repositories
-        .iter()
-        .map(|repository| {
-            json!({
-                "name": repository.name, "folder": repository.folder.to_string_lossy(),
-                "work": drawn(&repository.work), "requests": [], "sessions": [],
-            })
+fn data(repositories: &Repositories) -> Value {
+    let shown = repositories.shown();
+    let projects = shown.iter().map(|repository| {
+        json!({
+            "name": repository.name, "folder": repository.folder.to_string_lossy(),
+            "work": drawn(repository.work), "told": repository.told.drawn(),
         })
-        .collect();
+    });
     json!({
-        "version": env!("CARGO_PKG_VERSION"), "projects": shown, "agents": [], "links": links(),
+        "version": env!("CARGO_PKG_VERSION"), "projects": projects.collect::<Vec<_>>(), "links": links(),
     })
 }
 
@@ -369,24 +367,24 @@ fn drawn(work: &work::Work) -> Value {
         work::State::Open => "open",
         work::State::Merged => "merged",
         work::State::Direct => "direct",
+        work::State::Dropped => "dropped",
     };
     json!({
-        "lines": work.lines.iter().map(|line| json!({
-            "agent": line.agent, "title": line.title, "state": state(line.state),
-            "parts": line.parts, "from": line.from, "tasks": line.tasks,
+        "tasks": work.tasks.iter().map(|task| json!({
+            "agent": task.agent, "title": task.title, "topic": task.topic, "state": state(task.state),
+            "working": task.is_working, "parts": task.parts, "why": task.why, "of": task.job,
         })).collect::<Vec<_>>(),
         "log": work.log.iter().map(|entry| json!({
-            "at": entry.at, "line": entry.line, "agent": entry.agent,
+            "at": entry.at, "task": entry.task, "agent": entry.agent,
             "title": entry.title, "state": state(entry.state),
         })).collect::<Vec<_>>(),
         "releases": work.releases.iter().map(|release| json!({
-            "at": release.at, "line": release.line, "name": release.name,
+            "at": release.at, "task": release.task, "name": release.name,
         })).collect::<Vec<_>>(),
         "hours": work.hours, "weeks": work.weeks,
     })
 }
 
-/// Read each time, unlike the agents' sign-in state: a press of Connect has to show at once.
 fn links() -> Value {
     agent::all()
         .iter()
@@ -404,6 +402,9 @@ mod tests {
         let page = page();
         assert!(!page.contains("logos/"));
         assert!(PARTS.iter().all(|(name, _)| !page.contains(name)));
-        assert_eq!(page.matches("url(\"data:image/svg+xml,%3Csvg").count(), 3);
+        assert_eq!(
+            page.matches("url(\"data:image/svg+xml,%3Csvg").count(),
+            LOGOS.len()
+        );
     }
 }

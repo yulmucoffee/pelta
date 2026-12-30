@@ -7,7 +7,7 @@ memory: what each is working on, where it left off, and what it learned.
 > [0.2.2](https://github.com/yulmucoffee/pelta/tree/v0.2.2), which works in another way.
 
 You keep using Claude Code, Codex and Grok as you do now. There is no account, no server, nothing running
-in the background, and no model that Pelta calls. It is one program of 1.2 MB.
+in the background, and no model that Pelta calls. It is one program of 1.4 MB.
 
 ## What changes for you
 
@@ -73,7 +73,7 @@ only when you agree. Codex runs a hook only after you allowed it: type
 | "Keep that for later" | `pelta later "<what>"` |
 | "Show me Pelta" | `pelta show`, a page in your browser |
 
-![The page: each project with its lines over the day](docs/screen.png)
+![The page: each project with a line for each topic over three days, and what waits for you at its end](docs/screen.png)
 
 ## What it writes down, and where
 

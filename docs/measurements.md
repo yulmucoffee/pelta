@@ -34,7 +34,7 @@ after each command, before each change and each file it reads, and at the start 
 
 ## Binary size
 
-1.26 MB: `pelta` with the screen's page built in, Linux x86_64, glibc. Release profile: `opt-level = 3`,
+1.44 MB: `pelta` with the screen's page built in, Linux x86_64, glibc. Release profile: `opt-level = 3`,
 fat LTO, one codegen unit, `panic = "abort"`, stripped.
 
 ## Three real sessions
@@ -92,10 +92,10 @@ shows what Codex passes on, not what a model does with it. One run, 2026-12-30, 
   Without them it searched the computer with six commands before it tried `pelta --help`: 42 seconds.
 - The program behind the page ends 6 seconds after its last page closes, and after 60 seconds if no
   page ever opens. `it_serves_one_page_to_this_computer_and_ends_when_that_closes` checks the first.
-- From running `pelta show` to the first lines, three runs each: 182 to 200 ms with 10 repositories
-  of 500 commits each, 833 to 890 ms with 40 repositories of 2000 commits each, all within the last
-  300 days. Each git call here also started a small shell script, so elsewhere it should be less.
-  `measure/screen/run.sh` repeats it. On 2026-12-30, on a slower day for this machine, the smaller
-  of the two took 386 to 423 ms. After that a repository is read again only when a branch or a
-  tag of it moved. At most 64 repositories are read.
+- From running `pelta show` to the first lines, three runs each: 464 to 483 ms with 10 repositories
+  of 500 commits each, 2.1 to 2.2 s with 40 repositories of 2000 commits each, all within the last
+  300 days. The version before it, which drew one week and not three months, took 351 to 395 ms and
+  1.4 to 1.5 s on the same machine within the hour. `measure/screen/run.sh` repeats it. After that a
+  repository is read again only when a branch or a tag of it moved, and what an agent tells is added
+  without asking git. At most 64 repositories are read.
 - Not tried: Safari, Firefox, Windows. The page was opened in Chromium on Linux.

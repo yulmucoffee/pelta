@@ -3,7 +3,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 fn http(host: &str, request: &str) -> String {
@@ -93,6 +93,27 @@ fn it_serves_one_page_to_this_computer_and_ends_when_that_closes() {
     let mut lines = BufReader::new(events).lines().map_while(Result::ok);
     let data = lines.find(|line| line.starts_with("data: ")).unwrap();
     assert!(data.contains("\"name\":\"shop\""), "{data}");
+
+    std::fs::write(shop.join("pay.rs"), "fn pay() {}").unwrap();
+    let mut hook = Command::new(env!("CARGO_BIN_EXE_pelta"))
+        .args(["hook", "claude-code", "PreToolUse"])
+        .env("HOME", &home)
+        .env_remove("PELTA_HOME")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let change = format!(
+        "{{\"session_id\":\"s1\",\"cwd\":\"{0}\",\"tool_name\":\"Write\",\"tool_input\":{{\"file_path\":\"{0}/pay.rs\"}}}}",
+        shop.display()
+    );
+    let mut input = hook.stdin.take().unwrap();
+    input.write_all(change.as_bytes()).unwrap();
+    drop(input);
+    assert!(hook.wait().unwrap().success());
+    let data = lines.find(|line| line.starts_with("data: ")).unwrap();
+    assert!(data.contains("\"title\":\"pay.rs\""), "{data}");
+    assert!(data.contains("\"working\":true"), "{data}");
 
     drop(lines);
     let deadline = Instant::now() + Duration::from_secs(30);
