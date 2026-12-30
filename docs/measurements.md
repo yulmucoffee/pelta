@@ -46,7 +46,7 @@ fat LTO, one codegen unit, `panic = "abort"`, stripped. 0.2.2 was 3.17 MB, most 
 - The program behind the page ends 6 seconds after its last page closes, and after 60 seconds if no
   page ever opens.
 - From running `pelta show` to the first lines, three runs each: 260 to 270 ms with 10 repositories
-  of 500 commits each, 949 to 976 ms with 40 repositories of 2000 commits each, all within the last
+  of 500 commits each, 926 to 950 ms with 40 repositories of 2000 commits each, all within the last
   300 days. Each git call here also started a small shell script, so elsewhere it should be less.
   `measure/screen/run.sh` repeats it. After that a repository is read again only when a branch or a
   tag of it moved. At most 64 repositories are read.
