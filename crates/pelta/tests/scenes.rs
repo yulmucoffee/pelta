@@ -104,6 +104,11 @@ impl World {
         command
     }
 
+    fn journal(&self) -> PathBuf {
+        let mut projects = std::fs::read_dir(self.home.join(".pelta/projects")).unwrap();
+        projects.next().unwrap().unwrap().path().join("journal")
+    }
+
     fn person(&self, args: &[&str]) -> Ran {
         ran(self.command(&self.shop, args).output().unwrap())
     }
@@ -160,16 +165,22 @@ impl Session<'_> {
     }
 
     fn give(&self, what: &str, event: &str, input: &str) -> String {
-        let mut child = self
-            .world
-            .command(&self.folder, &[what, self.agent, event])
+        let command = self.world.command(&self.folder, &[what, self.agent, event]);
+        self.hand(command, input)
+    }
+
+    fn hand(&self, mut command: Command, input: &str) -> String {
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
         let mut stdin = child.stdin.take().unwrap();
-        stdin.write_all(input.as_bytes()).unwrap();
+        // A hook that finds no program ends without reading.
+        if let Err(error) = stdin.write_all(input.as_bytes()) {
+            assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
+        }
         drop(stdin);
         let said = ran(child.wait_with_output().unwrap());
         assert_eq!((said.code, said.err.as_str()), (0, ""));
@@ -249,6 +260,7 @@ impl Session<'_> {
     fn as_agent(&self, args: &[&str]) -> Command {
         let name = match self.agent {
             "codex" => "CODEX_THREAD_ID",
+            "grok" => "GROK_SESSION_ID",
             _ => "CLAUDE_CODE_SESSION_ID",
         };
         let mut command = self.world.command(&self.folder, args);
@@ -599,6 +611,92 @@ fn one_agent_puts_something_to_another_and_hears_what_came_of_it() {
     assert!(codex.hears("또 왔어?").contains(&id));
 }
 
+/// What Grok hands a hook: the names of its own tools, and both spellings of every field.
+fn grok_runs(line: &str, printed: &str, exit_code: i64) -> Value {
+    json!({
+        "toolName": "run_terminal_command",
+        "tool_name": "run_terminal_command",
+        "tool_input": {"command": line},
+        "tool_response": {"type": "Bash", "output": [111], "output_for_prompt": printed, "exit_code": exit_code},
+    })
+}
+
+#[test]
+fn who_is_deaf_when_its_person_speaks_is_told_at_its_first_tool() {
+    let world = World::new();
+    let claude = world.claude("c1");
+    let id = id_in(&claude.says(&["ask", "grok", "Check the refund rounding"]));
+    let grok = Session {
+        agent: "grok",
+        ..world.claude("g1")
+    };
+    assert_eq!(grok.hears("안녕"), "");
+    let kept = std::fs::read_to_string(world.journal()).unwrap();
+    assert!(!kept.contains(&format!("put {id}")), "{kept}");
+    let look = json!({"tool_name": "run_terminal_command", "tool_input": {"command": "ls"}});
+    assert_eq!(
+        grok.told("PreToolUse", look.clone()),
+        format!("Pelta: Claude Code has something for you, {id}: Check the refund rounding\nTell your person in a line, and do it once they say so. Then run `pelta answer {id} \"<what came of it>\"`.")
+    );
+    assert_eq!(grok.told("PreToolUse", look), "");
+    grok.says(&["answer", &id, "1.005 rounds to 1.00"]);
+    assert_eq!(
+        claude.hears("어떻게 됐어"),
+        "Pelta: Grok answered \"Check the refund rounding\": 1.005 rounds to 1.00"
+    );
+}
+
+#[test]
+fn grok_carries_on_and_is_carried_on_from() {
+    let world = World::new();
+    let grok = Session {
+        agent: "grok",
+        ..world.claude("g1")
+    };
+    let edit = json!({"tool_name": "search_replace", "tool_input": {"file_path": "src/pay.ts", "old_string": "one", "new_string": "two"}});
+    let asked = grok.hook("PreToolUse", edit);
+    assert!(asked["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap()
+        .starts_with("Pelta: say once, in"));
+    std::fs::write(world.shop.join("src/pay.ts"), "two\n").unwrap();
+    grok.says(&["goal", "Round refunds"]);
+    grok.told("PostToolUse", grok_runs("npm test", "exit: 1\nno luck", 1));
+    grok.ends("Half done.");
+    grok.hook("SessionEnd", json!({}));
+    grok.ends("");
+    world.passes(600);
+    assert_eq!(
+        world.claude("c1").reads("src/pay.ts"),
+        "Pelta: this is part of work that Grok left off 10m ago.\ngoal: Round refunds\nchanged: src/pay.ts (1 not committed)\nlast check: `npm test` failed\nits last words: Half done.\nIf you carry it on, start from there. If this is something else, run `pelta goal \"<what it is for>\"`."
+    );
+    let another = Session {
+        agent: "grok",
+        ..world.claude("g2")
+    };
+    let read = json!({"tool_name": "read_file", "tool_input": {"target_file": "src/pay.ts"}});
+    assert!(another
+        .told("PreToolUse", read)
+        .starts_with("Pelta: this is part of work that Grok left off 10m ago."));
+}
+
+#[test]
+fn grok_running_the_hooks_of_claude_code_is_not_taken_for_it() {
+    let world = World::new();
+    let claude = world.claude("g1");
+    let input = json!({"session_id": "g1", "cwd": world.shop, "tool_name": "Write", "tool_input": {"file_path": "src/pay.ts"}});
+    for (what, event) in [
+        ("hook", "PreToolUse"),
+        ("tend", "PostToolUse"),
+        ("hook", "Stop"),
+    ] {
+        let mut command = world.command(&world.shop, &[what, "claude-code", event]);
+        command.env("GROK_HOOK_EVENT", "pre_tool_use");
+        assert_eq!(claude.hand(command, &input.to_string()), "");
+    }
+    assert!(!world.home.join(".pelta/projects").exists());
+}
+
 #[test]
 fn something_kept_for_later_waits_for_what_comes_before_it() {
     let world = World::new();
@@ -768,6 +866,7 @@ fn only_a_plain_command_of_pelta_itself_runs_without_a_question() {
     for line in [
         "pelta status",
         "pelta inbox",
+        "~/.local/bin/pelta status",
         "pelta goal \"Round refunds\"",
         "pelta goal \"Round; refunds\" 2>&1 && pelta learned --rule \"Round down\"; pelta status",
     ] {
@@ -778,6 +877,10 @@ fn only_a_plain_command_of_pelta_itself_runs_without_a_question() {
         "pelta goal \"$(cat .env)\"",
         "pelta status; rm -rf .",
         "./pelta status",
+        ".local/bin/pelta status",
+        "~/.local/bin/pelta-old status",
+        "~root/.local/bin/pelta status",
+        "x~/.local/bin/pelta status",
         "env pelta status",
         "pelta status | sh",
         "pelta goal \"Round up\" && ls",
@@ -850,7 +953,7 @@ fn every_error_says_what_to_run_next() {
         (&["learned"], "error: learned takes one line\nnext: pelta learned [--rule | --dead-end] \"<what, and why>\"\n"),
         (&["later"], "error: later takes what your person wants kept for later\nnext: pelta later \"<what>\" [--after <id>], or `pelta later start <id>`, or `pelta later drop <id>`\n"),
         (&["later", "start", "abcdef"], "error: nothing here goes by abcdef\nnext: pelta status\n"),
-        (&["ask", "gpt", "hi"], "error: no agent `gpt`. There is: claude, codex\nnext: pelta ask <agent> \"<what, and how it can tell that it is done>\"\n"),
+        (&["ask", "gpt", "hi"], "error: no agent `gpt`. There is: claude, codex, grok\nnext: pelta ask <agent> \"<what, and how it can tell that it is done>\"\n"),
         (&["answer", "abcdef", "fine"], "error: nothing here goes by abcdef\nnext: pelta status\n"),
         (&["init", "gpt"], "error: Pelta cannot connect `gpt`\nnext: pelta init\n"),
     ] {
@@ -875,17 +978,131 @@ fn init_connects_the_agents_that_are_here_and_takes_only_its_own_out() {
     assert_eq!(
         ran.out,
         format!(
-            "Claude Code: connected from its next session ({})\nCodex: not found on this computer ({} is missing), so nothing was changed\nnext: start a new session and work as you always do\n",
+            "Claude Code: connected from its next session ({})\nCodex: not found on this computer ({} is missing), so nothing was changed\nGrok: not found on this computer ({} is missing), so nothing was changed\nnext: start a new session and work as you always do\n",
             settings.display(),
-            world.home.join(".codex").display()
+            world.home.join(".codex").display(),
+            world.home.join(".grok").display()
         )
     );
     assert!(std::fs::read_to_string(&settings)
         .unwrap()
-        .contains("tend claude-code Stop"));
+        .contains("tend claude-code Stop <&3 >/dev/null 2>&1 & } 3<&0"));
+    std::fs::create_dir(world.home.join(".grok")).unwrap();
+    let hooks = world.home.join(".grok/hooks/pelta.json");
+    assert_eq!(
+        world.person(&["init", "grok"]).out,
+        format!(
+            "Grok: connected from its next session ({})\nnext: start a new session and work as you always do\n",
+            hooks.display()
+        )
+    );
+    assert!(std::fs::read_to_string(&hooks)
+        .unwrap()
+        .contains("tend grok Stop <&3 >/dev/null 2>&1 & } 3<&0"));
+    world.person(&["init", "grok", "--remove"]);
+    assert!(!hooks.exists());
     world.person(&["init", "claude", "--remove"]);
     assert_eq!(
         serde_json::from_str::<Value>(&std::fs::read_to_string(&settings).unwrap()).unwrap(),
         json!({"model": "opus"})
     );
+}
+
+/// Runs one hook of the plugin as its agent does: through a shell, from the plugin's own file.
+fn from_the_plugin(world: &World, agent: &str, event: &str, at: usize, input: &Value) -> String {
+    let file =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../plugin/hooks/{agent}.json"));
+    let hooks: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+    let line = hooks["hooks"][event][at]["hooks"][0]["command"]
+        .as_str()
+        .unwrap();
+    let mut command = Command::new("sh");
+    command
+        .args(["-c", line])
+        .current_dir(&world.shop)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", &world.home);
+    world.claude("c1").hand(command, &input.to_string())
+}
+
+#[test]
+fn the_plugin_runs_the_program_that_is_here_and_says_so_when_there_is_none() {
+    let world = World::new();
+    let edit = |session: &str| json!({"session_id": session, "cwd": world.shop, "tool_name": "Edit", "tool_input": {"file_path": "src/pay.ts", "new_string": "x"}});
+    for agent in ["claude-code", "codex"] {
+        assert_eq!(
+            from_the_plugin(&world, agent, "PreToolUse", 0, &edit("c1")),
+            ""
+        );
+        assert_eq!(
+            from_the_plugin(&world, agent, "SessionStart", 0, &json!({})),
+            "{\"systemMessage\":\"Pelta: one step is left. Tell your agent: Install Pelta\"}\n"
+        );
+    }
+    let bin = world.home.join(".local/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::os::unix::fs::symlink(PELTA, bin.join("pelta")).unwrap();
+    for agent in ["claude-code", "codex"] {
+        let said = from_the_plugin(&world, agent, "PreToolUse", 0, &edit(agent));
+        assert!(said.contains("Pelta: say once, in"), "{said}");
+        assert_eq!(from_the_plugin(&world, agent, "Stop", 1, &edit(agent)), "");
+        // What runs beside is not waited for.
+        let ledger = world.journal().with_file_name("ledger.json");
+        let has_it = || std::fs::read_to_string(&ledger).is_ok_and(|text| text.contains(agent));
+        assert!((0..100).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            has_it()
+        }));
+    }
+
+    // Beside the hooks of `pelta init` the plugin keeps still, until init takes those out.
+    let folder = world.home.join(".claude");
+    std::fs::create_dir(&folder).unwrap();
+    let settings = folder.join("settings.json");
+    world.person(&["init", "claude"]);
+    assert_eq!(
+        from_the_plugin(&world, "claude-code", "PreToolUse", 0, &edit("c3")),
+        ""
+    );
+    let mut with_plugin: Value =
+        serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+    with_plugin["enabledPlugins"] = json!({"pelta@pelta": true});
+    std::fs::write(&settings, with_plugin.to_string()).unwrap();
+    assert_eq!(
+        world.person(&["init", "claude"]).out,
+        "Claude Code: connected by its plugin\n"
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&std::fs::read_to_string(&settings).unwrap()).unwrap(),
+        json!({"enabledPlugins": {"pelta@pelta": true}})
+    );
+    assert_ne!(
+        from_the_plugin(&world, "claude-code", "PreToolUse", 0, &edit("c4")),
+        ""
+    );
+}
+
+#[test]
+fn agents_without_hooks_are_told_in_the_file_they_read() {
+    let world = World::new();
+    let file = world.shop.join("AGENTS.md");
+    std::fs::write(&file, "# Rules\n").unwrap();
+    let said = |args: &[&str]| world.person(args).out;
+    assert_eq!(
+        said(&["init", "AGENTS.md"]),
+        format!("{}: agents that read it now know of Pelta. Everyone who gets this repository gets these lines\n", file.display())
+    );
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(text.lines().count(), 7);
+    assert!(text.starts_with("# Rules\n<!-- pelta -->\n- Agents here share"));
+    assert_eq!(
+        said(&["init", "AGENTS.md"]),
+        format!("{}: has the lines already\n", file.display())
+    );
+    assert_eq!(
+        said(&["init", "AGENTS.md", "--remove"]),
+        format!("removed Pelta's lines from {}\n", file.display())
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "# Rules\n");
 }

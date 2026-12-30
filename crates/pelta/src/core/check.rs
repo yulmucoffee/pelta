@@ -100,6 +100,8 @@ pub fn says_it_failed(output: &str) -> bool {
         let has = ["test result: FAILED", "panicked at", "BUILD FAILED"];
         starts.iter().any(|start| line.starts_with(start))
             || has.iter().any(|words| line.contains(words))
+            || line.contains(": can't open file ")
+            || line.trim_end().ends_with(": command not found")
             || line
                 .strip_prefix("Exit code: ")
                 .or_else(|| line.strip_prefix("Exit code "))
@@ -140,6 +142,10 @@ mod tests {
     fn a_failure_that_only_the_output_tells_of_is_seen() {
         assert!(says_it_failed("ran 3\nFAILED tests/pay.py::total\n"));
         assert!(says_it_failed("Exit code: 1\nOutput:"));
+        assert!(says_it_failed("bash: line 1: pytest: command not found\n"));
+        assert!(says_it_failed(
+            "python3: can't open file '/shop/bad.py': [Errno 2] No such file or directory"
+        ));
         assert!(!says_it_failed("Exit code: 0\nran, no error: fine"));
         assert!(!says_it_failed("0 failed, 12 passed"));
     }

@@ -6,7 +6,7 @@ memory: what each is working on, where it left off, and what it learned.
 > This page describes the version being built. What the installer gives you today is
 > [0.2.2](https://github.com/yulmucoffee/pelta/tree/v0.2.2), which works in another way.
 
-You keep using Claude Code and Codex as you do now. There is no account, no server, nothing running
+You keep using Claude Code, Codex and Grok as you do now. There is no account, no server, nothing running
 in the background, and no model that Pelta calls. It is one program of 1.2 MB.
 
 ## What changes for you
@@ -37,7 +37,7 @@ why, before it changes it.
 when you next speak to it. The answer comes back the same way. Pelta starts no agent by itself.
 
 Each of these is said once to a session, only when it bears on what the agent is doing. Nothing is
-added at the start of a session.
+added at the start of a session, but for the plugin's one paragraph on when to use it.
 
 ## Install
 
@@ -51,7 +51,16 @@ Or do it yourself, on macOS or Linux:
 curl -fsSL https://github.com/yulmucoffee/pelta/releases/latest/download/install.sh | sh
 ```
 
-It connects the agents that are on your computer. Codex runs a hook only after you allowed it: type
+It connects the agents that are on your computer. From version 0.2.3 on you can have it as
+a plugin in Claude Code and Codex instead:
+
+```sh
+claude plugin install pelta --marketplace yulmucoffee/pelta
+codex plugin marketplace add yulmucoffee/pelta && codex plugin add pelta@pelta
+```
+
+Then say "Install Pelta" to one of them, once: a plugin brings the hooks, and the program is fetched
+only when you agree. Codex runs a hook only after you allowed it: type
 `/hooks` in Codex once.
 
 ## Ask your agent
@@ -99,17 +108,20 @@ asked, as b08b90. Codex is told when your person next speaks to it, so do not wa
 
 | Agent | Connected through | Tried |
 | --- | --- | --- |
-| Claude Code | its hooks | Yes, with real sessions: [measurements](docs/measurements.md#three-real-sessions) |
-| Codex | its hooks | Its program with a stand-in for the model, in its own sandbox |
+| Claude Code | a plugin, or its hooks | Yes, with real sessions: [measurements](docs/measurements.md#three-real-sessions) |
+| Codex | a plugin, or its hooks | Yes, signed in on a Mac, carrying on from Claude Code: [measurements](docs/measurements.md#codex) |
+| Grok | its hooks | Its program with a stand-in for the model |
 
-A program that has no hooks can still run the commands.
+An agent that has no hooks can still run the commands. `pelta init AGENTS.md` adds four lines to the
+project's `AGENTS.md` that tell it when. It then looks for itself: it is not told in the moment it
+changes a file. Everyone who has the repository gets these lines.
 
 ## What it costs
 
 | | |
 | --- | --- |
 | Added to each change and each command | 0.5 ms of Pelta's own work on top of starting a process |
-| Added to what the agent reads | Nothing at the start. A few lines when there is something to say. |
+| Added to what the agent reads | Nothing at the start, or about 100 tokens with the plugin. A few lines when there is something to say. |
 | Running in the background | Nothing. After a change a second process asks git what became of it, and ends. No agent waits for it. |
 
 How these were measured, and on what: [docs/measurements.md](docs/measurements.md).
@@ -122,6 +134,7 @@ If your person asked you to install Pelta:
    It checks the download against its checksum, puts `pelta` in `~/.local/bin`, and connects the
    agents that are on this computer.
 2. If `pelta` is not found afterwards, this shell started before the install: use `~/.local/bin/pelta`.
+   If the plugin `pelta` is already in this agent, its skill says how to do this instead.
 3. Tell your person that it works from their next session, and what `pelta init` printed that is theirs
    to do.
 

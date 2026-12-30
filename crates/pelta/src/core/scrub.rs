@@ -265,7 +265,8 @@ fn without_folders<'a>(word: &'a str, bare: &'a str) -> &'a str {
     bare.trim_end_matches(['/', '\\'])
         .rsplit(['/', '\\'])
         .next()
-        .unwrap_or(bare)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(word)
 }
 
 /// What is about to be written down, without the secrets of the project it is about.
@@ -405,6 +406,7 @@ mod tests {
             "Fix the production build",
             "Open http://localhost:3000 with large-4o-mini",
             "Upgrade postgres",
+            "return int(amount) // 10 * 10",
         ] {
             assert_eq!(secrets.hide(kept), kept);
         }

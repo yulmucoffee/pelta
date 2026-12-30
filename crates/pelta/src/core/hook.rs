@@ -64,12 +64,13 @@ pub struct Hook<'a> {
 
 impl Hook<'_> {
     fn answer(&self, moment: Moment, event: &str) -> Option<serde_json::Value> {
+        let is_at_work = moment != Moment::Prompted;
         let words = match moment {
             Moment::Started | Moment::Stepped => return None,
-            Moment::Command(line) => {
-                self.command(line)?;
-                return self.agent.say(event, Reply::Let);
-            }
+            Moment::Command(line) => match self.command(line) {
+                Some(()) => return self.agent.say(event, Reply::Let),
+                None => Vec::new(),
+            },
             Moment::Editing { files, text } => self.editing(&files, text),
             Moment::Reading(file) => self.reading(file).unwrap_or_default(),
             Moment::Ran {
@@ -82,11 +83,15 @@ impl Hook<'_> {
                 words.extend(self.ran(line, failed, &output, took).unwrap_or_default());
                 words
             }
-            Moment::Prompted => self.prompted(),
+            Moment::Prompted => self.news(true),
             Moment::Ended(words) => {
                 self.ended(words);
                 return None;
             }
+        };
+        let words = match is_at_work && !self.agent.hears_at_a_prompt() {
+            true => [self.news(false), words].concat(),
+            false => words,
         };
         let join = |part: fn(&Word) -> &str| {
             let parts: Vec<&str> = words
@@ -305,7 +310,9 @@ impl Hook<'_> {
         Some(words)
     }
 
-    fn prompted(&self) -> Vec<Word> {
+    /// What came in for this session since it was last told.
+    fn news(&self, is_prompted: bool) -> Vec<Word> {
+        let can_hear = !is_prompted || self.agent.hears_at_a_prompt();
         let me = self.agent.name();
         let mut all = Vec::new();
         for desk in Desk::at_hand(self.session, self.cwd) {
@@ -314,6 +321,7 @@ impl Hook<'_> {
             let words = ledger
                 .work
                 .iter()
+                .filter(|_| can_hear)
                 .filter_map(|work| {
                     let is_put_to_me = work.to == me && work.session != self.session;
                     let is_mine = work.session == self.session;
@@ -332,8 +340,12 @@ impl Hook<'_> {
                 })
                 .collect();
             let words = self.new_to_it(&ledger, words);
-            if is_known || !words.is_empty() {
-                let mut line = self.line(None, What::Prompted);
+            if (is_known && is_prompted) || !words.is_empty() {
+                let what = match is_prompted {
+                    true => What::Prompted,
+                    false => What::Told,
+                };
+                let mut line = self.line(None, what);
                 line.told = keys(&words);
                 let _ = desk.add(&line);
             }
@@ -371,7 +383,12 @@ impl Hook<'_> {
     fn is_ours(&self, command: &str) -> bool {
         let command = command.trim();
         let command = command.strip_suffix("2>&1").unwrap_or(command);
-        let Some(argv) = shell::plain(command).filter(|argv| is_this_program(&argv[0])) else {
+        // Where the installer puts it, for an agent whose commands do not find it by name.
+        let command = match command.strip_prefix("~/.local/bin/pelta") {
+            Some(rest) if rest.is_empty() || rest.starts_with(' ') => format!("pelta{rest}"),
+            _ => command.to_string(),
+        };
+        let Some(argv) = shell::plain(&command).filter(|argv| is_this_program(&argv[0])) else {
             return false;
         };
         let args: Vec<&str> = argv[1..].iter().map(String::as_str).collect();

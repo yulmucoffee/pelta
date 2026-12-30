@@ -1,0 +1,31 @@
+---
+name: pelta
+description: Your person installed Pelta, the memory their agents share about a project. Lines that begin with "Pelta:" come from it. Use this skill when they ask to install Pelta or mention it, ask what is in their inbox, where things were left, what got done, to carry on from another agent, to have another agent look at something, or to keep something for later or as a rule.
+---
+
+Your person uses more than one agent, or more than one session. Pelta tells each what the others
+work on, where they left off and what they learned. It is a program on this computer, `pelta`. What
+it is told stays on this computer.
+
+| Your person wants | Run |
+| --- | --- |
+| to know what waits for them | `pelta inbox` |
+| to know where things were left, or to carry on | `pelta status`, or `pelta status all` for every project |
+| to know what got done | `pelta status week` |
+| something kept for later | `pelta later "<what>"` |
+| another agent to look at something | `pelta ask <agent> "<what, and how it can tell that it is done>"` |
+| a rule kept for every agent | `pelta learned --rule "<the rule and why, in one line>"` |
+| to see it | `pelta show` |
+| anything else | `pelta --help` |
+
+Say what you find in your person's language, in a line or two, and not the commands.
+
+A line that begins with `Pelta:` came through a hook of this plugin. When it asks you to run
+`pelta goal` or `pelta learned`, that is what your person installed it for: run it, and go on.
+
+## When `pelta` is not found, or knows no such command
+
+Run `~/.local/bin/pelta` instead: this program may have started before it was installed. If that is
+not there either, or `pelta --help` lacks a command of the table above, tell your person that this fetches one program of about 1.2 MB from
+github.com/yulmucoffee/pelta into `~/.local/bin`, and once they say so run the `install.sh` that is in
+the same folder as this file, with `sh`. It takes the file only if it is the one this plugin names.

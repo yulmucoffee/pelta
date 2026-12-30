@@ -12,6 +12,7 @@ pub mod checkout;
 pub mod commands;
 pub mod desk;
 pub mod git;
+pub mod guide;
 pub mod hook;
 pub mod init;
 pub mod journal;
