@@ -10,6 +10,7 @@ use super::desk::{self, now, Desk};
 use super::issues::Issues;
 use super::journal::{Line, What};
 use super::ledger::{Ledger, TURN};
+use super::open;
 use super::person::Tongue;
 use super::say::{self, Word};
 use super::scrub;
@@ -167,6 +168,7 @@ impl Hook<'_> {
             let mut line = self.line(Some(&checkout), What::Touching(names.clone()));
             let mut words = self.held(&ledger, &checkout, &names);
             words.extend(self.held_by_teammates(&desk, &ledger, &names));
+            words.extend(self.in_a_pull(&desk, &ledger, &checkout, &names));
             words.extend(from_teammates(&desk, &ledger, false));
             if let Some(work) = ledger.left_off(&line, &names) {
                 words.push(say::card(work, self.agent.name(), now()));
@@ -221,6 +223,20 @@ impl Hook<'_> {
             return Vec::new();
         };
         let mut words = self.new_to_it(ledger, others.held(files, ledger.work_of(self.session)));
+        words.truncate(MOST_HELD);
+        words
+    }
+
+    /// Files that an open pull request changes too, of anyone in the project.
+    fn in_a_pull(
+        &self,
+        desk: &Desk,
+        ledger: &Ledger,
+        checkout: &Checkout,
+        files: &[String],
+    ) -> Vec<Word> {
+        let words = open::words(desk, ledger, checkout, files);
+        let mut words = self.new_to_it(ledger, words);
         words.truncate(MOST_HELD);
         words
     }
@@ -308,6 +324,7 @@ impl Hook<'_> {
             let files: Vec<String> = work.files.keys().cloned().collect();
             words.extend(self.held(&ledger, &checkout, &files));
             words.extend(self.held_by_teammates(&desk, &ledger, &files));
+            words.extend(self.in_a_pull(&desk, &ledger, &checkout, &files));
             // Changes that no command named are found beside the agent, after the one that made them.
             words.extend(nobody_is_at(&desk, &ledger, self.session));
             words.extend(ask_for_a_goal(&ledger, self.session));

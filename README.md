@@ -5,7 +5,7 @@ memory: what each is working on, where it left off, and what it learned.
 
 > This page describes the version being built. The installer gives you
 > [0.2.3](https://github.com/yulmucoffee/pelta/tree/v0.2.3), which has everything here but teammates,
-> priorities and GitHub issues.
+> priorities, GitHub issues and open pull requests.
 
 You keep using Claude Code, Codex and Grok as you do now. There is no account, no server, nothing running
 in the background, and no model that Pelta calls. It is one program of 1.8 MB.
@@ -33,6 +33,12 @@ meets the same error is told.
 
 **Two agents do not undo each other's work.** The second to come to a file hears who is at it and
 why, before it changes it.
+
+**It knows the open pull requests from the first minute.** Someone's pull request changes the file your agent is
+about to change. Your agent looks at how, makes its change fit, and tells you. Whoever wrote it needs no Pelta,
+and there is nothing to set up: it is read through the `gh` you are signed in with. "What do I have to do?" also has
+an answer on the first day: what waits for your review, and which of your own pull requests failed a check,
+conflicts, or is ready to be merged.
 
 **You give a teammate something to do by saying so.** "Leave this to Jaewoo" is enough. Jaewoo hears of
 it in their own agent, says "do what was asked", and you are told when it is begun and when it is done.
@@ -80,7 +86,8 @@ only when you agree. Codex runs a hook only after you allowed it: type
 
 | You say | It runs |
 | --- | --- |
-| "What do I have to do?" | `pelta inbox`: answers, work that is blocked, work that waits for you to merge it, things kept for later |
+| "What do I have to do?" | `pelta inbox`: what waits for your review, your own pull requests, answers, work that is blocked or waits for you to merge it, things kept for later |
+| "Who else is changing this file?" | `pelta status <file>`, with how each open pull request changes it |
 | "Where were we?" | `pelta status`, or `pelta status all` for every project |
 | "What got done this week?" | `pelta status week`, with what is not in the main branch yet |
 | "What is Jaewoo at?" | `pelta status all`, over every project you share |
@@ -102,8 +109,12 @@ only when you agree. Codex runs a hook only after you allowed it: type
 Everything is in `~/.pelta`, readable by your account only. None of it leaves this computer unless you share a
 project, or have a task put on GitHub, which goes there through the `gh` you are signed in with.
 
-While the page is open, that `gh` is also asked whether the pull requests of branches GitHub already has are
-over, so that one closed without being merged does not seem to wait. `pelta issues off` stops that too.
+That `gh` is also asked which pull requests are open in the project you work in: at most every ten minutes while
+an agent works, and when you ask. It is told nothing by that but which repository is meant. How they change
+their files is kept in `~/.pelta` until they are over. Anyone can open a pull request in a public repository, so
+your agent hears only of those by the project's owners, members and collaborators, by number and name. Of anyone
+else's it is told at most that you are asked to review it. While the page is open, `gh` is asked too whether the
+pull requests of branches GitHub already has are over. `pelta issues off` stops all of it for a project.
 
 | | |
 | --- | --- |

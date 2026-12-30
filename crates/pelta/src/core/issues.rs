@@ -7,6 +7,7 @@ use super::courier::{on_github, run};
 use super::desk::{self, now, Desk};
 use super::git;
 use super::ledger::Ledger;
+use super::open;
 use super::share;
 use super::team::Others;
 use super::text::one_line;
@@ -168,6 +169,9 @@ pub fn turn(desk: &Desk, is_on: bool) -> Result<Issues, String> {
         exchange_now(desk, &mut issues)?;
     }
     issues.keep(desk)?;
+    if !is_on {
+        open::forget(desk);
+    }
     Ok(issues)
 }
 
@@ -336,6 +340,19 @@ fn in_words(priority: Priority) -> Option<&'static str> {
     }
 }
 
+/// A folder that this project is in.
+pub fn checkout_of(desk: &Desk) -> Option<Checkout> {
+    let ledger = desk.ledger();
+    let mut folders = ledger.work.iter().rev().map(|work| &work.folder);
+    folders
+        .find_map(|folder| Checkout::around(folder).filter(|_| folder.is_dir()))
+        .or_else(|| Checkout::around(&share::folder(desk)?))
+        .or_else(|| {
+            let here = Checkout::around(&std::env::current_dir().ok()?)?;
+            (Desk::of(&here).as_ref() == Some(desk)).then_some(here)
+        })
+}
+
 /// One repository on GitHub.
 pub(super) struct Hub {
     pub(super) place: String,
@@ -344,21 +361,11 @@ pub(super) struct Hub {
 }
 
 impl Hub {
-    fn of(desk: &Desk) -> Result<Hub, String> {
-        let ledger = desk.ledger();
-        let mut folders = ledger.work.iter().rev().map(|work| &work.folder);
+    pub(super) fn of(desk: &Desk) -> Result<Hub, String> {
         desk::make_folder(&desk.at)?;
-        let checkout = folders
-            .find_map(|folder| Checkout::around(folder).filter(|_| folder.is_dir()))
-            .or_else(|| Checkout::around(&share::folder(desk)?))
-            .or_else(|| {
-                let here = Checkout::around(&std::env::current_dir().ok()?)?;
-                (Desk::of(&here).as_ref() == Some(desk)).then_some(here)
-            })
-            .ok_or("the project's folder is gone")?;
-        let address = git::remote(&checkout.folder)
-            .and_then(|remote| git::address(&checkout.folder, &remote))
-            .ok_or("this repository has no remote")?;
+        let checkout = checkout_of(desk).ok_or("the project's folder is gone")?;
+        let address =
+            git::shared_address(&checkout.folder).ok_or("this repository has no remote")?;
         Ok(Hub {
             place: on_github(&address).ok_or("this repository is not on GitHub")?,
             nowhere: desk.at.clone(),
@@ -392,7 +399,7 @@ impl Hub {
         serde_json::from_slice(&out).map_err(|_| "GitHub gave no answer that can be read".into())
     }
 
-    fn me(&self) -> Result<String, String> {
+    pub(super) fn me(&self) -> Result<String, String> {
         let me = self.asks("GET", "user", None)?;
         let login = me["login"].as_str().unwrap_or_default();
         let is_plain = |b: u8| b.is_ascii_alphanumeric() || b"-_[]".contains(&b);
@@ -473,7 +480,7 @@ impl Hub {
     }
 }
 
-fn is_from_the_project(issue: &Value) -> bool {
+pub(super) fn is_from_the_project(issue: &Value) -> bool {
     issue["author_association"]
         .as_str()
         .is_some_and(|who| OF_THE_PROJECT.contains(&who))

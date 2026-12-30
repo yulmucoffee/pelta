@@ -7,6 +7,7 @@ use super::desk::{now, Desk};
 use super::issues::{self, Found, Issues};
 use super::journal::{Line, What};
 use super::ledger::Ledger;
+use super::open::{self, Open};
 use super::say;
 use super::scrub;
 use super::share;
@@ -15,7 +16,7 @@ use super::tend;
 use super::text::{ago, one_line, some_of};
 use super::together::{self, Waiting};
 use super::wire::{ANYONE, NAME};
-use super::work::{id_of, is_id, turn, Kind, Note, Priority, State, Work};
+use super::work::{id_of, is_id, turn, Kind, Note, Priority, State, Work, GOAL};
 use super::{cannot, done, git, Outcome};
 use std::path::Path;
 use std::time::Duration;
@@ -556,7 +557,7 @@ pub fn issues(cwd: &Path, is_on: bool) -> Outcome {
             &format!("the issues cannot be read: {why}"),
             "see that `gh auth status` says your person is signed in, then `pelta issues on`",
         ),
-        (Ok(_), false) => done("off: issues on GitHub are neither read nor changed from here, also those that work is linked to"),
+        (Ok(_), false) => done("off: issues and pull requests on GitHub are not read from here, and no issue is changed, also those that work is linked to"),
         (Ok(issues), true) => {
             let mut lines = vec!["on: `pelta status` and `pelta inbox` show the issues your person has, and those nobody has. From now on, taking one on assigns it to your person without a question, and it is closed once that work is in the main branch. Tell them so. `pelta issues off` ends both".to_string()];
             lines.extend(together::issues(&desk, &issues, &desk.ledger()));
@@ -685,8 +686,11 @@ fn not_here() -> Outcome {
 }
 
 fn desks() -> Vec<(Desk, Ledger)> {
+    let mut known = Desk::all();
+    // The first question may come before the first piece of work.
+    known.extend(here_on_github().filter(|desk| !known.contains(desk)));
     let mut all: Vec<(Desk, Ledger)> = std::thread::scope(|scope| {
-        let looking: Vec<_> = Desk::all()
+        let looking: Vec<_> = known
             .into_iter()
             .map(|desk| {
                 scope.spawn(move || {
@@ -704,6 +708,12 @@ fn desks() -> Vec<(Desk, Ledger)> {
     all
 }
 
+fn here_on_github() -> Option<Desk> {
+    let checkout = Checkout::around(&std::env::current_dir().ok()?)?;
+    git::place_on_github(&checkout.folder)?;
+    Desk::of(&checkout)
+}
+
 /// The same, with what teammates sent since.
 fn desks_with_teammates() -> Vec<(Desk, Ledger)> {
     let mut all = desks();
@@ -715,6 +725,7 @@ fn desks_with_teammates() -> Vec<(Desk, Ledger)> {
         }
     }
     issues::refresh(&desks);
+    open::refresh(&desks);
     all
 }
 
@@ -727,6 +738,10 @@ fn project(desk: &Desk, ledger: &Ledger) -> String {
         .next_back()
         .map(|name| name.to_string_lossy().into_owned())
         .or_else(|| Others::of(desk).map(|others| others.project))
+        .or_else(|| {
+            let folder = issues::checkout_of(desk)?.folder;
+            Some(folder.file_name()?.to_string_lossy().into_owned())
+        })
         .unwrap_or_default()
 }
 
@@ -745,8 +760,12 @@ pub fn status(cwd: &Path) -> Outcome {
     let mut lines = under_way(&ledger);
     // An agent without hooks is told of these nowhere else.
     group(&mut lines, "learned here:", learned_here(&ledger));
-    issues::refresh(std::slice::from_ref(&desk));
+    if desk.at.is_dir() || here_on_github().is_some() {
+        issues::refresh(std::slice::from_ref(&desk));
+        open::refresh(std::slice::from_ref(&desk));
+    }
     let mut theirs = together::status(&desk, &ledger);
+    theirs.extend(together::pulls(&desk, &Open::of(&desk), &ledger));
     theirs.extend(together::issues(&desk, &Issues::of(&desk), &ledger));
     if lines.is_empty() {
         lines.push("nothing is under way here".to_string());
@@ -756,6 +775,42 @@ pub fn status(cwd: &Path) -> Outcome {
     }
     lines.extend(theirs);
     done(lines.join("\n"))
+}
+
+/// Who else changes a file, and how, for an agent that is about to.
+pub fn status_of(cwd: &Path, file: &str) -> Outcome {
+    let Some(checkout) = Checkout::around(cwd) else {
+        return not_here();
+    };
+    let found = Desk::of(&checkout).zip(checkout.name_of(&cwd.join(file)));
+    let Some((desk, file)) = found.filter(|(_, file)| is_a_file(&checkout, file)) else {
+        return cannot(
+            &format!("there is no file {} here", one_line(file, NAME)),
+            "pelta status [all | week | <file>]",
+        );
+    };
+    let at = now();
+    let ledger = desk.ledger();
+    let work = ledger.work.iter().rev();
+    let mut lines: Vec<String> = work
+        .filter(|work| work.is_under_way() && work.files.contains_key(&file))
+        .filter(|work| !agent::running_this().any(|(_, session)| work.is_on(&session)))
+        .map(|work| {
+            let (who, when) = (title(&work.agent), ago(at - work.at));
+            let what = say::named(work);
+            format!("{} {who} {}, {when}: {what}", work.id, say::place(work))
+        })
+        .collect();
+    lines.extend(together::at_file(&desk, &file, &checkout.branch()));
+    if lines.is_empty() {
+        lines.push(format!("nobody else is at {file}"));
+    }
+    done(lines.join("\n"))
+}
+
+/// One that is gone here may still be changed elsewhere.
+fn is_a_file(checkout: &Checkout, name: &str) -> bool {
+    checkout.folder.join(name).is_file() || git::is_tracked(&checkout.folder, name)
 }
 
 fn learned_here(ledger: &Ledger) -> Vec<String> {
@@ -774,6 +829,7 @@ pub fn status_everywhere() -> Outcome {
     for (desk, ledger) in desks_with_teammates() {
         let mut here = under_way(&ledger);
         here.extend(together::status(&desk, &ledger));
+        here.extend(together::pulls(&desk, &Open::of(&desk), &ledger));
         here.extend(together::issues(&desk, &Issues::of(&desk), &ledger));
         if !here.is_empty() {
             lines.push(format!("{}:", project(&desk, &ledger)));
@@ -888,6 +944,8 @@ pub fn inbox() -> Outcome {
         let place = project(&desk, &ledger);
         theirs.add(&desk, &ledger, &place);
         theirs.add_issues(&desk, &Issues::of(&desk), &ledger, &place);
+        let open = Open::of(&desk);
+        theirs.add_pulls(&open, &place);
         heard(&desk, &ledger);
         later.extend(kept(&ledger).map(|(turn, line)| (turn, format!("{line}, in {place}"))));
         let own = ledger.work.iter().rev();
@@ -901,6 +959,8 @@ pub fn inbox() -> Outcome {
                 State::Yours | State::Working if !work.blocked.is_empty() => {
                     blocked.push(format!("{line}\n  blocked: {}", work.blocked));
                 }
+                // Its pull request says the same, and how it stands.
+                State::Yours if open.has_mine_from(&work.branch) => {}
                 State::Yours if !files.is_empty() => yours.push(format!(
                     "{line} ({}, {}, {})",
                     title(&work.agent),
@@ -914,8 +974,18 @@ pub fn inbox() -> Outcome {
     let mut lines = Vec::new();
     let is_any_asked = !theirs.asked.is_empty();
     let is_any_to_take = !theirs.issues.is_empty() || !theirs.free.is_empty();
-    let is_any_theirs = is_any_asked || !theirs.answered.is_empty() || !theirs.stuck.is_empty();
+    let is_any_theirs = is_any_asked
+        || !theirs.to_review.is_empty()
+        || !theirs.pulls.is_empty()
+        || !theirs.answered.is_empty()
+        || !theirs.stuck.is_empty();
     group(&mut lines, "asked of your person:", in_turn(theirs.asked));
+    group(
+        &mut lines,
+        "pull requests that wait for your person's review:",
+        theirs.to_review,
+    );
+    group(&mut lines, "your person's own pull requests:", theirs.pulls);
     group(&mut lines, "answers from teammates:", theirs.answered);
     group(
         &mut lines,
@@ -995,7 +1065,8 @@ pub fn week() -> Outcome {
             .filter(|note| at - note.at < WEEK)
             .map(|note| format!("  {}", noted(note, at)))
             .collect();
-        let (finished, dropped) = (of(State::Done), of(State::Dropped));
+        let (mut finished, dropped) = (of(State::Done), of(State::Dropped));
+        finished.extend(before_pelta(&desk, &ledger, &work, at - WEEK));
         let mut open: Vec<&Work> = ledger.work.iter().collect();
         open.retain(|work| work.is_under_way() && at - work.at < WEEK);
         open.sort_by_key(|work| std::cmp::Reverse(work.at));
@@ -1014,6 +1085,24 @@ pub fn week() -> Outcome {
         lines.push("nothing was done in the last seven days".to_string());
     }
     done(lines.join("\n"))
+}
+
+/// What the person brought to the main branch before anything here was on record.
+fn before_pelta(desk: &Desk, ledger: &Ledger, over: &[Work], since: i64) -> Vec<String> {
+    let of_work = ledger.work.iter().chain(over).map(|work| work.began);
+    let first = of_work.min().unwrap_or(i64::MAX);
+    let Some(checkout) = issues::checkout_of(desk).filter(|_| first > since) else {
+        return Vec::new();
+    };
+    let open = Open::of(desk);
+    let (name, email) = git::signature(&checkout.folder);
+    let landed = git::landed_since(&checkout.folder, since).into_iter();
+    let mine = landed.filter(|one| {
+        let is_mine = one.name == name || one.email.eq_ignore_ascii_case(&email);
+        one.at < first && (is_mine || open.is_me(&one.email))
+    });
+    mine.map(|one| format!("  {}", one_line(&one.subject, GOAL)))
+        .collect()
 }
 
 fn in_its_topic(work: &Work) -> String {

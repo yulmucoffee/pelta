@@ -193,7 +193,7 @@ fn in_an_address(branch: &str) -> String {
 }
 
 /// Seconds since 1970, of a time as GitHub writes it: `2026-12-30T10:13:08Z`.
-fn time(said: &Value) -> Option<i64> {
+pub fn time(said: &Value) -> Option<i64> {
     let said = said.as_str()?.strip_suffix('Z')?;
     let parts: Vec<i64> = said
         .split(['-', 'T', ':'])

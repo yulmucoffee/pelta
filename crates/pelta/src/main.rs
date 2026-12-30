@@ -12,6 +12,7 @@ const HELP: &str = "\
 pelta: what your agents work on in a project, where each left off, and what they learned
 
   pelta status [all | week]        what is under way here, in every project, or what came of a week
+  pelta status <file>              who else changes a file, and how: before you change it
   pelta inbox                      what waits for your person, in every project
 
   pelta goal \"<what for>\" --topic \"<a word>\" [--blocked \"<by what>\"]   say what a change is for
@@ -29,7 +30,8 @@ pelta: what your agents work on in a project, where each left off, and what they
   pelta share [on | off]           let teammates see what goes on here. Your person decides
   pelta share notes                add lines about it to AGENTS.md, and a file for shared notes
   pelta issues on | off            read this project's issues on GitHub here. Your person decides.
-                                   Where the project is shared they are read already
+                                   Where the project is shared they are read already. `off` stops
+                                   the reading of open pull requests too
   pelta show                       open the screen in the browser, for your person
   pelta init [<agent>] [--remove]  connect your agents (run once)
   pelta init AGENTS.md [--remove]  tell agents without hooks, in this project's file";
@@ -62,6 +64,9 @@ fn main() -> ExitCode {
         ["status"] => in_folder(|cwd| commands::status(&cwd)),
         ["status", "all"] => commands::status_everywhere(),
         ["status", "week"] => commands::week(),
+        ["status", file] if !file.starts_with('-') => {
+            in_folder(|cwd| commands::status_of(&cwd, file))
+        }
         ["inbox"] => commands::inbox(),
         ["goal" | "learned" | "later" | "ask" | "answer", ..] => {
             in_folder(|cwd| commands::say(&cwd, &args))

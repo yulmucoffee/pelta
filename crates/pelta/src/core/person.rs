@@ -80,6 +80,12 @@ pub enum Line {
         file: String,
         what: String,
     },
+    /// `by` where it is not the person's own.
+    InAPull {
+        number: u64,
+        by: Option<String>,
+        file: String,
+    },
     /// `agent` where another one than this left it.
     LeftOff {
         agent: Option<String>,
@@ -137,6 +143,10 @@ impl Line {
             Line::TeammateAtTheSameFile { name, file, what } => {
                 format!("{} is changing the same file, {file}{}", brief(name), then(&quoted(what)))
             }
+            Line::InAPull { number, by, file } => {
+                let whose = by.as_ref().map_or("your".to_string(), |by| format!("{by}'s"));
+                format!("{whose} open pull request #{number} changes the same file, {file}")
+            }
             Line::LeftOff { agent, what } => match agent {
                 Some(agent) => format!("this goes on from what {agent} did{}", then(what)),
                 None => format!("this goes on from earlier work{}", then(what)),
@@ -179,6 +189,10 @@ impl Line {
             }
             Line::TeammateAtTheSameFile { name, file, what } => {
                 format!("{}이 같은 파일({file})을 고치고 있어요{}", called(name), then(&quoted(what)))
+            }
+            Line::InAPull { number, by, file } => {
+                let whose = by.as_ref().map_or("내".to_string(), |by| format!("{by} 님의"));
+                format!("{whose} 열린 PR #{number}도 같은 파일({file})을 고쳐요")
             }
             Line::LeftOff { agent, what } => {
                 let from = agent.as_ref().map_or("앞".to_string(), |agent| agent.clone());

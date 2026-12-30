@@ -151,6 +151,15 @@ pub fn remote(cwd: &Path) -> Option<String> {
     }
 }
 
+pub fn shared_address(cwd: &Path) -> Option<String> {
+    address(cwd, &remote(cwd)?)
+}
+
+/// The `owner/name` it has on GitHub.
+pub fn place_on_github(cwd: &Path) -> Option<String> {
+    super::courier::on_github(&shared_address(cwd)?)
+}
+
 pub fn address(cwd: &Path, remote: &str) -> Option<String> {
     text(cwd, &["remote", "get-url", remote])
         .map(|out| out.trim().to_string())
@@ -320,6 +329,54 @@ pub fn landed(cwd: &Path, branch: &str, since: i64, files: &[&str]) -> Option<(S
     let found = text(cwd, &args)?;
     let (commit, at) = found.trim().split_once(' ')?;
     Some((commit.to_string(), at.parse().ok()?))
+}
+
+pub fn is_tracked(cwd: &Path, file: &str) -> bool {
+    let args = [
+        "--literal-pathspecs",
+        "ls-files",
+        "--error-unmatch",
+        "--",
+        file,
+    ];
+    text(cwd, &args).is_some()
+}
+
+/// A commit in the main branch.
+pub struct Landed {
+    pub at: i64,
+    pub name: String,
+    pub email: String,
+    pub subject: String,
+}
+
+/// What reached the main branch since a time, latest first.
+pub fn landed_since(cwd: &Path, since: i64) -> Vec<Landed> {
+    let main = main_branch(cwd, "").unwrap_or_else(|| "HEAD".to_string());
+    let since = format!("--since={since}");
+    let format = "--format=%ct%x09%an%x09%ae%x09%s";
+    let args = [
+        "log",
+        "--first-parent",
+        "--max-count=2000",
+        format,
+        &since,
+        &main,
+        "--",
+    ];
+    let found = text(cwd, &args).unwrap_or_default();
+    let landed = found.lines().filter_map(|line| {
+        let mut parts = line.splitn(4, '\t');
+        let at = parts.next()?.parse().ok()?;
+        let mut next = || parts.next().map(str::to_string);
+        Some(Landed {
+            at,
+            name: next()?,
+            email: next()?,
+            subject: next()?,
+        })
+    });
+    landed.collect()
 }
 
 /// A commit made on this computer, and what it left of the files asked about.

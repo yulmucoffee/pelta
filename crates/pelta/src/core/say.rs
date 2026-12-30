@@ -4,7 +4,9 @@
 use super::agent::title;
 use super::issues;
 use super::ledger::{Failed, Ledger};
+use super::open::Pull;
 use super::person::{Did, Line};
+use super::shell;
 use super::team::Others;
 use super::text::{ago, one_line, some_of};
 use super::wire::Shared;
@@ -430,6 +432,33 @@ pub fn held_by_a_teammate(file: &str, name: &str, work: &Shared, more: usize, no
             name: name.to_string(),
             file: file.to_string(),
             what: work.goal.clone(),
+        }],
+    }
+}
+
+/// An open pull request changes this file too.
+pub fn in_a_pull(pull: &Pull, file: &str) -> Word {
+    let whose = match pull.is_mine {
+        true => "your person's own".to_string(),
+        false => format!("{}'s", pull.by),
+    };
+    let more = match pull.files.len() - 1 {
+        0 => String::new(),
+        1 => ", along with 1 other file".to_string(),
+        more => format!(", along with {more} other files"),
+    };
+    Word {
+        // It may change many files, and a session hears of it once.
+        key: format!("pull {}", pull.number),
+        agent: format!(
+            "Pelta: {file} is also changed in pull request {}{more}. It is {whose}, open, and not in the main branch. Before you change the file, run `pelta status {}`, in a command of its own, to see how. Make yours fit with it, so that both can be merged, and tell your person in a line.",
+            pull.number,
+            shell::quoted(file)
+        ),
+        person: vec![Line::InAPull {
+            number: pull.number,
+            by: (!pull.is_mine).then(|| pull.by.clone()),
+            file: file.to_string(),
         }],
     }
 }
