@@ -6,8 +6,9 @@ use serde_json::{json, Map, Value};
 use std::path::Path;
 use std::time::Duration;
 
-/// How long an agent waits for a hook that hangs, in seconds. One that works takes a few milliseconds.
-const PATIENCE: u32 = 5;
+/// How long an agent waits for a hook that hangs, in seconds. One that works takes a few milliseconds,
+/// and Codex warns its person of more at the end of a session.
+const PATIENCE: u32 = 3;
 
 /// How long a command is taken to have run where the agent does not say.
 const UNTOLD: Duration = Duration::from_secs(2);
@@ -389,15 +390,15 @@ mod tests {
         assert_eq!(
             root["hooks"]["SessionEnd"],
             json!([
-                {"hooks": [{"type": "command", "command": "\"/bin/pelta\" hook claude-code SessionEnd", "timeout": 5}]},
-                {"hooks": [{"type": "command", "command": "\"/bin/pelta\" hook codex SessionEnd", "timeout": 5}]},
+                {"hooks": [{"type": "command", "command": "\"/bin/pelta\" hook claude-code SessionEnd", "timeout": 3}]},
+                {"hooks": [{"type": "command", "command": "\"/bin/pelta\" hook codex SessionEnd", "timeout": 3}]},
             ])
         );
         assert_eq!(
             root["hooks"]["PostToolUseFailure"][1],
             json!({
                 "matcher": "Bash",
-                "hooks": [{"type": "command", "command": "{ \"/bin/pelta\" tend claude-code PostToolUseFailure <&3 >/dev/null 2>&1 & } 3<&0", "timeout": 5}]
+                "hooks": [{"type": "command", "command": "{ \"/bin/pelta\" tend claude-code PostToolUseFailure <&3 >/dev/null 2>&1 & } 3<&0", "timeout": 3}]
             })
         );
         edit(root, &CODEX, None);

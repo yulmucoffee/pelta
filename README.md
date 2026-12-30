@@ -109,7 +109,7 @@ asked, as b08b90. Codex is told when your person next speaks to it, so do not wa
 | Agent | Connected through | Tried |
 | --- | --- | --- |
 | Claude Code | a plugin, or its hooks | Yes, with real sessions: [measurements](docs/measurements.md#three-real-sessions) |
-| Codex | a plugin, or its hooks | Its program with a stand-in for the model, in its own sandbox |
+| Codex | a plugin, or its hooks | Yes, signed in on a Mac, carrying on from Claude Code: [measurements](docs/measurements.md#codex) |
 | Grok | its hooks | Its program with a stand-in for the model |
 
 An agent that has no hooks can still run the commands. `pelta init AGENTS.md` adds four lines to the
