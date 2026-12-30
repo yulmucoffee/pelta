@@ -48,8 +48,11 @@ main() {
         */zsh) profile="$HOME/.zprofile" ;;
         */bash) [ -f "$HOME/.bash_profile" ] && profile="$HOME/.bash_profile" ;;
       esac
-      printf '\nexport PATH="%s:$PATH"\n' "$dir" >> "$profile"
-      echo "added $dir to your PATH in $profile. Open a new terminal for it to take effect."
+      if ! grep -qsF "PATH=\"$dir:" "$profile"; then
+        printf '\nexport PATH="%s:$PATH"\n' "$dir" >> "$profile"
+        echo "added $dir to your PATH in $profile."
+      fi
+      echo "Open a new terminal to use pelta by its name."
       ;;
   esac
 
