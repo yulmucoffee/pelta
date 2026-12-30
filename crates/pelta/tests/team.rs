@@ -1086,7 +1086,7 @@ fn a_teammates_agent_checks_a_commit_once_both_people_have_said_yes() {
         )
     );
 
-    let rooms: Vec<_> = std::fs::read_dir(world.root.join("mina").join("work"))
+    let rooms: Vec<_> = std::fs::read_dir(world.root.join("mina").join("w"))
         .unwrap()
         .collect();
     assert!(rooms.is_empty(), "the room is gone once the run is over");

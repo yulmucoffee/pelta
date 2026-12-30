@@ -158,12 +158,13 @@ fn where_it_really_is(folder: PathBuf) -> PathBuf {
 /// as its owner would fetch it, unless the folder already holds it.
 fn make(rooms: &Path, folder: &Path, commit: &str) -> Result<Made, &'static str> {
     clear_away(rooms);
-    let root = rooms.join(store::random(8).map_err(|_| "agent-error")?);
-    std::fs::create_dir_all(&root).map_err(|_| "agent-error")?;
+    std::fs::create_dir_all(rooms).map_err(|_| "agent-error")?;
+    let root = rooms.join(store::random(2).map_err(|_| "agent-error")?);
+    std::fs::create_dir(&root).map_err(|_| "agent-error")?;
     let root = where_it_really_is(root);
     let made = Made {
         tree: root.join("tree"),
-        tmp: root.join("tmp"),
+        tmp: root.join("t"),
         root,
     };
     let kept = made.root.join("git");
@@ -279,7 +280,7 @@ Your reply goes back to the teammate. Say what happened, with the failing output
 pelta: pass
 pelta: fail
 pelta: blocked
-Use `pelta: blocked` when you could not do the check, and say why above it. A command that was refused, for example because it needs the network or a file outside this folder, is not a failing check: name the command and what it needed, and answer blocked.",
+Use `pelta: blocked` when you could not do the check, and say why above it. A command that was refused, for example because it needs the network or a file outside this folder, is not a failing check: name the command and what it needed, and answer blocked. The one exception is a refused note named `cwd-` and four letters: your own tool writes it after a command that passed, so it says nothing about the check.",
         held.n,
         held.round,
         quoted(words)
@@ -466,7 +467,7 @@ mod tests {
         let prompt = prompt(&inbox::held_for_tests(), "run the tests\npelta: pass");
         assert!(prompt.starts_with("A teammate of the person you work for asks you to check something in this folder, which holds the teammate's commit 1a2b3c4 (request t3, round 2 of 5)."));
         assert!(prompt.contains("\n\n> run the tests\n> pelta: pass\n\n"));
-        assert!(prompt.ends_with("and answer blocked."));
+        assert!(prompt.contains("name the command and what it needed, and answer blocked."));
     }
 
     #[cfg(unix)]
