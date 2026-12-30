@@ -4,7 +4,7 @@
 use super::agent::{self, title};
 use super::checkout::Checkout;
 use super::desk::{now, Desk};
-use super::issues::{self, Found, Issues};
+use super::issues::{self, Found};
 use super::joined::{self, Beside};
 use super::journal::{Line, What};
 use super::ledger::Ledger;
@@ -329,7 +329,7 @@ pub fn addressed(checkout: &Checkout, said: What) -> Result<(Desk, What), Outcom
             }
             false => Err(cannot(
                 &format!("{id} was asked in another project"),
-                "cd into the project that `pelta inbox` names with it",
+                "cd into the project that `pelta status all` names with it",
             )),
         },
         What::Taken(ref id) if desk.ledger().find(id).is_none() => match joined::brought(id) {
@@ -576,7 +576,7 @@ pub fn issues(cwd: &Path, is_on: bool) -> Outcome {
         ),
         (Ok(_), false) => done("off: issues and pull requests on GitHub are not read from here, and no issue is changed, also those that work is linked to"),
         (Ok(issues), true) => {
-            let mut lines = vec!["on: `pelta status` and `pelta inbox` show the issues your person has, and those nobody has. From now on, taking one on assigns it to your person without a question, and it is closed once that work is in the main branch. Tell them so. `pelta issues off` ends both".to_string()];
+            let mut lines = vec!["on: `pelta status` shows the issues your person has, and those nobody has. From now on, taking one on assigns it to your person without a question, and it is closed once that work is in the main branch. Tell them so. `pelta issues off` ends both".to_string()];
             lines.extend(together::issues(&desk, &issues, &desk.ledger()));
             done(lines.join("\n"))
         }
@@ -812,7 +812,9 @@ pub fn status(cwd: &Path) -> Outcome {
         share::refresh(std::slice::from_ref(&desk));
         ledger = desk.ledger();
     }
-    let mut lines = under_way(&ledger);
+    let mut here = under_way(&ledger.work);
+    group(&mut here, "for later:", in_turn(kept(&ledger).collect()));
+    group(&mut here, ENDED, ended(&ledger));
     // An agent without hooks is told of these nowhere else.
     let beside = ledger.joined();
     let mut learned = learned_here(&ledger);
@@ -821,25 +823,34 @@ pub fn status(cwd: &Path) -> Outcome {
         let new = rules.filter(|note| ledger.notes.iter().all(|here| here.id != note.id));
         learned.extend(new.map(|note| format!("{}, for {}", noted(note, now()), one.name)));
     }
-    group(&mut lines, "learned here:", learned);
+    group(&mut here, "learned here:", learned);
     if desk.at.is_dir() || here_on_github().is_some() {
         issues::refresh(std::slice::from_ref(&desk));
         open::refresh(std::slice::from_ref(&desk));
     }
-    let mut theirs = together::status(&desk, &ledger);
-    theirs.extend(together::pulls(&desk, &Open::of(&desk), &ledger));
-    theirs.extend(together::issues(&desk, &Issues::of(&desk), &ledger));
-    if lines.is_empty() {
-        lines.push("nothing is under way here".to_string());
-        if theirs.is_empty() {
-            lines.push("next: pelta status all".to_string());
+    if !beside.is_empty() {
+        here.push(format!("one project with: {}", names_of(&beside)));
+    }
+    let theirs = with_teammates(&desk, &ledger);
+    let mut waiting = Waiting::default();
+    waiting.add(&desk, &ledger, "");
+    let mut lines = waiting.lines();
+    if here.is_empty() {
+        here.push("nothing is under way here".to_string());
+        if lines.is_empty() && theirs.is_empty() {
+            here.push("next: pelta status all".to_string());
         }
     }
-    if !beside.is_empty() {
-        lines.push(format!("one project with: {}", names_of(&beside)));
-    }
+    lines.extend(here);
     lines.extend(theirs);
+    together::say_whose(&mut lines);
     done(lines.join("\n"))
+}
+
+fn with_teammates(desk: &Desk, ledger: &Ledger) -> Vec<String> {
+    let mut lines = together::status(desk, ledger);
+    lines.extend(together::pulls(desk, &Open::of(desk), ledger));
+    lines
 }
 
 /// Who else changes a file, and how, for an agent that is about to.
@@ -889,32 +900,91 @@ fn noted(note: &Note, at: i64) -> String {
     format!("{} {} ({})", note.id, note.line, say::origin(note, at))
 }
 
+/// What waits for the person in every project, and below it what else goes on in each.
 pub fn status_everywhere() -> Outcome {
-    let mut lines = Vec::new();
-    for (desk, ledger) in desks_with_teammates() {
-        let mut here = under_way(&ledger);
-        here.extend(together::status(&desk, &ledger));
-        here.extend(together::pulls(&desk, &Open::of(&desk), &ledger));
-        here.extend(together::issues(&desk, &Issues::of(&desk), &ledger));
+    let all = desks_with_teammates();
+    let mut waiting = Waiting::default();
+    let mut own = Own::default();
+    let mut elsewhere = Vec::new();
+    for (desk, ledger) in &all {
+        let name = project(desk, ledger);
+        waiting.add(desk, ledger, &format!(", in {name}"));
+        heard(desk, ledger);
+        let mut here = own.add(&Open::of(desk), ledger, &name);
+        here.extend(with_teammates(desk, ledger));
         if !here.is_empty() {
-            lines.push(format!("{}:", project(&desk, &ledger)));
-            lines.extend(here);
+            elsewhere.push(format!("{name}:"));
+            elsewhere.extend(here);
         }
     }
+    let mut lines = waiting.lines();
+    lines.extend(own.lines());
     if lines.is_empty() {
-        lines.push("nothing is under way in any project".to_string());
+        lines.push("nothing waits for your person".to_string());
     }
+    lines.extend(elsewhere);
+    together::say_whose(&mut lines);
     done(lines.join("\n"))
 }
 
-fn under_way(ledger: &Ledger) -> Vec<String> {
+/// What the person's own agents left for them, over all projects.
+#[derive(Default)]
+struct Own {
+    blocked: Vec<String>,
+    finished: Vec<String>,
+    later: Vec<(u8, String)>,
+}
+
+impl Own {
+    /// Takes what waits for the person, and gives back what is told of the rest.
+    fn add(&mut self, open: &Open, ledger: &Ledger, place: &str) -> Vec<String> {
+        let at = now();
+        let later = kept(ledger).map(|(turn, line)| (turn, format!("{line}, in {place}")));
+        self.later.extend(later);
+        let mut rest = Vec::new();
+        for work in ledger.work.iter().rev() {
+            let files: Vec<String> = work.files.keys().cloned().collect();
+            let line = format!("{} in {place}: {}", work.id, say::named(work));
+            match work.state {
+                State::Yours | State::Working if !work.blocked.is_empty() => {
+                    let line = format!("{line}\n  blocked: {}", work.blocked);
+                    self.blocked.push(line);
+                }
+                // Its pull request says the same, and how it stands.
+                State::Yours if open.has_mine_from(&work.branch) => {}
+                State::Yours if !files.is_empty() => self.finished.push(format!(
+                    "{line} ({}, {}, {})",
+                    title(&work.agent),
+                    ago(at - work.at),
+                    some_of(&files, FILES, 0)
+                )),
+                _ => rest.push(work.clone()),
+            }
+        }
+        let mut lines = under_way(&rest);
+        group(&mut lines, ENDED, ended(ledger));
+        lines
+    }
+
+    fn lines(self) -> Vec<String> {
+        let mut lines = Vec::new();
+        group(&mut lines, "blocked:", self.blocked);
+        group(
+            &mut lines,
+            "the agent is finished for now, and the change is not in the main branch:",
+            self.finished,
+        );
+        group(&mut lines, "for later:", in_turn(self.later));
+        lines
+    }
+}
+
+fn under_way(some: &[Work]) -> Vec<String> {
     let at = now();
     let mut lines = Vec::new();
-    let mut work: Vec<&Work> = ledger
-        .work
-        .iter()
-        .filter(|work| work.is_under_way() && !(work.files.is_empty() && work.goal.is_empty()))
-        .collect();
+    let is_told = |work: &&Work| !(work.files.is_empty() && work.goal.is_empty());
+    let work = some.iter().filter(|work| work.is_under_way());
+    let mut work: Vec<&Work> = work.filter(is_told).collect();
     work.sort_by_key(|work| std::cmp::Reverse(work.at));
     for work in work.into_iter().take(MOST) {
         let state = match work.state {
@@ -930,20 +1000,23 @@ fn under_way(ledger: &Ledger) -> Vec<String> {
         ));
         lines.extend(say::card_lines(work).iter().map(|line| format!("  {line}")));
     }
-    group(&mut lines, "for later:", in_turn(kept(ledger).collect()));
-    let over: Vec<String> = ledger
-        .work
-        .iter()
-        .rev()
-        .filter(|work| work.state.is_over() && at - work.ended < DAY && work.to.is_empty())
-        .map(|work| over(work, at))
-        .collect();
-    group(&mut lines, "ended since yesterday:", over);
     lines
 }
 
+const ENDED: &str = "ended since yesterday:";
+
+fn ended(ledger: &Ledger) -> Vec<String> {
+    let at = now();
+    let is_new = |work: &&Work| work.state.is_over() && at - work.ended < DAY;
+    let over_now = ledger.work.iter().rev().filter(is_new);
+    over_now
+        .filter(|work| work.to.is_empty())
+        .map(|work| over(work, at))
+        .collect()
+}
+
 /// A heading and the first of a list, with how many more there are.
-fn group(lines: &mut Vec<String>, heading: &str, all: Vec<String>) {
+pub fn group(lines: &mut Vec<String>, heading: &str, all: Vec<String>) {
     if all.is_empty() {
         return;
     }
@@ -955,7 +1028,7 @@ fn group(lines: &mut Vec<String>, heading: &str, all: Vec<String>) {
     }
 }
 
-fn in_turn(mut all: Vec<(u8, String)>) -> Vec<String> {
+pub fn in_turn(mut all: Vec<(u8, String)>) -> Vec<String> {
     all.sort_by_key(|(turn, _)| *turn);
     all.into_iter().map(|(_, line)| line).collect()
 }
@@ -999,100 +1072,8 @@ fn over(work: &Work, at: i64) -> String {
     format!("{how} {}: {}", ago(at - work.ended), say::named(work))
 }
 
-/// What waits for the person, in every project.
-pub fn inbox() -> Outcome {
-    let at = now();
-    let (mut answers, mut blocked, mut yours, mut later) =
-        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    let mut theirs = Waiting::default();
-    for (desk, ledger) in desks_with_teammates() {
-        let place = project(&desk, &ledger);
-        theirs.add(&desk, &ledger, &place);
-        theirs.add_issues(&desk, &Issues::of(&desk), &ledger, &place);
-        let open = Open::of(&desk);
-        theirs.add_pulls(&open, &place);
-        heard(&desk, &ledger);
-        later.extend(kept(&ledger).map(|(turn, line)| (turn, format!("{line}, in {place}"))));
-        let own = ledger.work.iter().rev();
-        for work in own.filter(|work| !work.is_put_to_a_person()) {
-            let files: Vec<String> = work.files.keys().cloned().collect();
-            let line = format!("{} in {place}: {}", work.id, say::named(work));
-            match work.state {
-                State::Done if !work.answer.is_empty() && at - work.ended < DAY => answers.push(
-                    format!("{line}\n  {} answered: {}", title(&work.to), work.answer),
-                ),
-                State::Yours | State::Working if !work.blocked.is_empty() => {
-                    blocked.push(format!("{line}\n  blocked: {}", work.blocked));
-                }
-                // Its pull request says the same, and how it stands.
-                State::Yours if open.has_mine_from(&work.branch) => {}
-                State::Yours if !files.is_empty() => yours.push(format!(
-                    "{line} ({}, {}, {})",
-                    title(&work.agent),
-                    ago(at - work.at),
-                    some_of(&files, FILES, 0)
-                )),
-                _ => {}
-            }
-        }
-    }
-    let mut lines = Vec::new();
-    let is_any_asked = !theirs.asked.is_empty();
-    let is_any_to_take = !theirs.issues.is_empty() || !theirs.free.is_empty();
-    let is_any_theirs = is_any_asked
-        || !theirs.to_review.is_empty()
-        || !theirs.pulls.is_empty()
-        || !theirs.answered.is_empty()
-        || !theirs.stuck.is_empty();
-    group(&mut lines, "asked of your person:", in_turn(theirs.asked));
-    group(
-        &mut lines,
-        "pull requests that wait for your person's review:",
-        theirs.to_review,
-    );
-    group(&mut lines, "your person's own pull requests:", theirs.pulls);
-    group(&mut lines, "answers from teammates:", theirs.answered);
-    group(
-        &mut lines,
-        "teammates who say your person holds them up:",
-        theirs.stuck,
-    );
-    group(
-        &mut lines,
-        "your person's issues on GitHub:",
-        in_turn(theirs.issues),
-    );
-    group(&mut lines, together::FREE, in_turn(theirs.free));
-    if is_any_theirs {
-        lines.push(together::RULES.to_string());
-    }
-    if is_any_asked {
-        lines.push(together::HOW_TO_ANSWER.to_string());
-    }
-    if is_any_to_take {
-        lines.push(together::HOW_TO_TAKE.to_string());
-    }
-    group(&mut lines, "answers:", answers);
-    group(&mut lines, "blocked:", blocked);
-    group(
-        &mut lines,
-        "the agent is finished for now, and the change is not in the main branch:",
-        yours,
-    );
-    group(&mut lines, "for later:", in_turn(later));
-    group(
-        &mut lines,
-        "asked of teammates, no answer yet:",
-        theirs.open,
-    );
-    if lines.is_empty() {
-        lines.push("nothing waits for your person".to_string());
-    }
-    lines.extend(theirs.trouble);
-    done(lines.join("\n"))
-}
-
-/// The person is shown all of it now, so no session has to tell them.
+/// The person is shown all of it now, so no session has to tell them. An agent runs `pelta status`
+/// for itself too, so that one does not count.
 fn heard(desk: &Desk, ledger: &Ledger) {
     let Some(news) = Others::of(desk).and_then(|others| others.news(ledger)) else {
         return;

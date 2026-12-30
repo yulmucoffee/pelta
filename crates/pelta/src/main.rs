@@ -11,9 +11,10 @@ use std::process::ExitCode;
 const HELP: &str = "\
 pelta: what your agents work on in a project, where each left off, and what they learned
 
-  pelta status [all | week]        what is under way here, in every project, or what came of a week
+  pelta status                     what is under way here, and what waits for your person
+  pelta status all                 the same, for every project
+  pelta status week                what came of the last seven days
   pelta status <file>              who else changes a file, and how: before you change it
-  pelta inbox                      what waits for your person, in every project
 
   pelta goal \"<what for>\" --topic \"<a word>\" [--blocked \"<by what>\"]   say what a change is for
   pelta learned [--rule | --dead-end] \"<line>\"    keep a line for whoever works here next
@@ -64,12 +65,12 @@ fn main() -> ExitCode {
         ["--version"] | ["-V"] => done(format!("pelta {}", env!("CARGO_PKG_VERSION"))),
         [] | ["--help"] | ["-h"] | ["help"] => done(HELP),
         ["status"] => in_folder(|cwd| commands::status(&cwd)),
-        ["status", "all"] => commands::status_everywhere(),
+        // Agents that learned of Pelta with 0.2.3 know it as `inbox`.
+        ["status", "all"] | ["inbox"] => commands::status_everywhere(),
         ["status", "week"] => commands::week(),
         ["status", file] if !file.starts_with('-') => {
             in_folder(|cwd| commands::status_of(&cwd, file))
         }
-        ["inbox"] => commands::inbox(),
         ["goal" | "learned" | "later" | "ask" | "answer", ..] => {
             in_folder(|cwd| commands::say(&cwd, &args))
         }

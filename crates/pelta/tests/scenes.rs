@@ -9,6 +9,9 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 
 const PELTA: &str = env!("CARGO_BIN_EXE_pelta");
+/// Told once to each session, at the first short prompt that nothing else is told at.
+const WHERE_TO_LOOK: &str = "Pelta: if your person asks what there is to do or to look at, where things were left, or who is at what, run `pelta status` first, in a command of its own. It knows what git does not: pull requests and reviews on GitHub, and what other agents did. `pelta status all` has every project. Else leave it be.";
+
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 struct World {
@@ -198,8 +201,13 @@ impl Session<'_> {
         lines.collect::<Vec<_>>().join("\n")
     }
 
+    /// What it is told at a prompt, but for where to look, which has a test of its own.
     fn hears(&self, words: &str) -> String {
-        self.told("UserPromptSubmit", json!({"prompt": words}))
+        let told = self.told("UserPromptSubmit", json!({"prompt": words}));
+        if told == WHERE_TO_LOOK {
+            return String::new();
+        }
+        told
     }
 
     fn reads(&self, file: &str) -> String {
@@ -576,7 +584,7 @@ fn one_agent_puts_something_to_another_and_hears_what_came_of_it() {
         format!("asked, as {id}. Codex is told when your person next speaks to it, so do not wait for it\n")
     );
     assert_eq!(
-        world.person(&["inbox"]).out,
+        world.person(&["status", "all"]).out,
         format!("for later:\n{id} Check the refund rounding, reproduce what you find (put to Codex, no answer yet), in shop\n")
     );
     assert_eq!(claude.hears("계속해"), "");
@@ -812,23 +820,38 @@ fn a_branch_that_was_squashed_and_deleted_is_done() {
 }
 
 #[test]
-fn the_inbox_is_what_waits_for_the_person() {
+fn a_session_is_told_once_where_to_look_before_its_person_asks_what_there_is_to_do() {
+    let world = World::new();
+    world.claude("c1").edits("src/pay.ts");
+    let asked = |session: &'static str, words: &str| {
+        let session = world.claude(session);
+        session.told("UserPromptSubmit", json!({"prompt": words}))
+    };
+    let task = "Round what is given back to a customer down to the next 10 won, in src/pay.ts";
+    assert_eq!(asked("c2", task), "");
+    assert_eq!(asked("c2", "나 뭐 해야 돼?"), WHERE_TO_LOOK);
+    assert_eq!(asked("c2", "어디까지 했더라?"), "");
+    assert_eq!(asked("c3", "What do I have to do?"), WHERE_TO_LOOK);
+}
+
+#[test]
+fn what_waits_for_the_person_comes_first_in_the_status_of_all() {
     let world = World::new();
     assert_eq!(
-        world.person(&["inbox"]).out,
+        world.person(&["status", "all"]).out,
         "nothing waits for your person\n"
     );
     let claude = world.claude("c1");
     claude.edits("src/pay.ts");
     claude.says(&["goal", "Round refunds"]);
-    assert_eq!(
-        world.person(&["inbox"]).out,
-        "nothing waits for your person\n"
-    );
-    claude.ends("");
     let id = id_in(&world.person(&["status"]).out);
     assert_eq!(
-        world.person(&["inbox"]).out,
+        world.person(&["status", "all"]).out,
+        format!("nothing waits for your person\nshop:\n{id} Claude Code at work on branch main, just now\n  goal: Round refunds\n  changed: src/pay.ts (1 not committed)\n")
+    );
+    claude.ends("");
+    assert_eq!(
+        world.person(&["status", "all"]).out,
         format!("the agent is finished for now, and the change is not in the main branch:\n{id} in shop: Round refunds (Claude Code, just now, src/pay.ts)\n")
     );
     assert_eq!(
@@ -841,7 +864,7 @@ fn the_inbox_is_what_waits_for_the_person() {
         "noted: Round refunds / blocked: which way shops round\n"
     );
     assert_eq!(
-        world.person(&["inbox"]).out,
+        world.person(&["status", "all"]).out,
         format!("blocked:\n{id} in shop: Round refunds\n  blocked: which way shops round\n")
     );
 }
