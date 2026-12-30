@@ -7,13 +7,15 @@ Pelta is judged on three things: it is light, it does not break, and an agent ca
 - Names and structure carry the meaning. A comment says why, never what. No commented-out code.
 - Write everything here from scratch. Do not copy code from other projects.
 - Every dependency costs size, build time and trust. Add one only when the PR says why nothing smaller works. `cargo deny check` must pass.
-- A hook never fails the agent's turn, prints nothing when it has nothing to say, and starts no other program.
-- `core/` holds requests, the store and the rules that stop a loop, and names no agent program. What differs from one agent to the next is one file in `agents/`. `screen/` is the page and its server.
+- A hook never fails the agent's turn, prints nothing when it has nothing to say, and starts no other program. It adds a line to the journal. What takes longer, such as asking git, is `pelta tend`, which no agent waits for.
+- There is one kind of record, a piece of work, and the notes that outlive it. What can be read from git, such as whether work is finished, is not asked of anyone.
+- `core/` holds the records and what is told of them, and names no agent program. What differs from one agent to the next is one file in `agents/`. `screen/` is the page and its server.
 
 ## What agents read
 
 - Few commands, short output, the same shape every time.
 - Every error ends with a `next:` line naming what to run.
+- What Pelta says on its own is in `core/say.rs`. It is said once to a session, and only when it bears on what the agent is doing.
 - Tests compare the exact text. Changing a word an agent reads is a behaviour change.
 
 ## Before a pull request

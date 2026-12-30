@@ -4,167 +4,218 @@
 use crate::core::agent::{Event, Moment, Reply};
 use serde_json::{json, Map, Value};
 use std::path::Path;
+use std::time::Duration;
 
-type Events = &'static [(&'static str, Option<&'static str>)];
+/// How long an agent waits for a hook that hangs, in seconds. One that works takes a few milliseconds.
+const PATIENCE: u32 = 5;
 
-/// (event, matcher). Those around a tool are limited to the shell tool, except the one after a
-/// tool that worked: an answer that arrived is handed over after any of them.
-const FROM_THE_START: Events = &[
-    ("SessionStart", None),
-    ("PreToolUse", Some("Bash")),
-    ("PostToolUse", None),
-    ("Stop", None),
-];
-const ADDED_SINCE: Events = &[
-    ("PostToolUseFailure", Some("Bash")),
-    ("SubagentStart", None),
-    ("SubagentStop", None),
-];
+/// How long a command is taken to have run where the agent does not say.
+const UNTOLD: Duration = Duration::from_secs(2);
 
-/// Which of an agent's events Pelta's hooks are put on.
-#[derive(Clone, Copy)]
-pub enum Hears {
-    /// A session, the commands it runs and the end of its turns.
-    Sessions,
-    /// Those, the commands that fail, and its subagents.
-    All,
+/// One thing an agent runs at one of its events.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub struct Entry {
+    event: &'static str,
+    tools: Option<&'static str>,
+    /// The agent goes on without waiting for it.
+    is_beside: bool,
 }
 
-impl Hears {
-    fn events(self) -> impl Iterator<Item = &'static (&'static str, Option<&'static str>)> {
-        let added_since = match self {
-            Hears::Sessions => &[],
-            Hears::All => ADDED_SINCE,
-        };
-        FROM_THE_START.iter().chain(added_since)
+const fn hook(event: &'static str, tools: Option<&'static str>) -> Entry {
+    Entry {
+        event,
+        tools,
+        is_beside: false,
     }
 }
 
-pub const BEFORE_A_COMMAND: &str = "PreToolUse";
-
-pub fn connect(file: &Path, id: &str, exe: &str, hears: Hears) -> Result<(), String> {
-    change(file, id, Some((exe, hears)))
+const fn beside(event: &'static str, tools: Option<&'static str>) -> Entry {
+    Entry {
+        event,
+        tools,
+        is_beside: true,
+    }
 }
 
-pub fn disconnect(file: &Path, id: &str) -> Result<(), String> {
-    change(file, id, None)
+/// Codex matches these names too, though it then calls the tool that ran `apply_patch`.
+pub const EVERY_AGENT: &[Entry] = &[
+    beside("SessionStart", None),
+    hook("UserPromptSubmit", None),
+    beside("UserPromptSubmit", None),
+    hook("PreToolUse", Some("Edit|Write|NotebookEdit|Read|Bash")),
+    hook("PostToolUse", Some("Bash")),
+    beside("PostToolUse", Some("Edit|Write|NotebookEdit|Bash")),
+    hook("Stop", None),
+    beside("Stop", None),
+    hook("SessionEnd", None),
+];
+/// For an agent that has an event of its own for a command that failed.
+pub const TOLD_OF_FAILURES: &[Entry] = &[
+    hook("PostToolUseFailure", Some("Bash")),
+    beside("PostToolUseFailure", Some("Bash")),
+];
+
+/// Where one agent keeps its hooks, and which.
+pub struct Hooks {
+    pub id: &'static str,
+    pub entries: &'static [&'static [Entry]],
 }
 
-/// True when each of these events has Pelta's hook in the file.
-pub fn hears(file: &Path, id: &str, hears: Hears) -> bool {
-    read_file(file).is_ok_and(|settings| {
-        hears.events().all(|(event, _)| {
-            settings
-                .pointer(&format!("/hooks/{event}"))
-                .and_then(Value::as_array)
-                .is_some_and(|groups| groups.iter().any(|group| is_ours(group, id)))
+impl Hooks {
+    fn wanted(&self) -> impl Iterator<Item = &'static Entry> {
+        self.entries.iter().copied().flatten()
+    }
+
+    pub fn connect(&self, file: &Path, exe: &str) -> Result<(), String> {
+        change(file, self, Some(exe))
+    }
+
+    pub fn disconnect(&self, file: &Path) -> Result<(), String> {
+        change(file, self, None)
+    }
+
+    pub fn is_connected(&self, file: &Path) -> bool {
+        read_file(file).is_ok_and(|settings| !self.found(&settings).is_empty())
+    }
+
+    /// True when the file holds exactly the entries `connect` would write.
+    pub fn is_current(&self, file: &Path) -> bool {
+        read_file(file).is_ok_and(|settings| {
+            let mut wanted: Vec<_> = self
+                .wanted()
+                .map(|entry| (entry.event, entry.tools, entry.is_beside))
+                .collect();
+            let mut found = self.found(&settings);
+            wanted.sort_unstable();
+            found.sort_unstable();
+            found == wanted
         })
-    })
-}
+    }
 
-pub fn is_connected(file: &Path, id: &str) -> bool {
-    read_file(file).is_ok_and(|settings| {
-        settings
-            .get("hooks")
-            .and_then(Value::as_object)
-            .is_some_and(|hooks| {
-                hooks
-                    .values()
-                    .filter_map(Value::as_array)
-                    .flatten()
-                    .any(|group| is_ours(group, id))
+    /// Pelta's own entries in a settings file: event, tools, and whether it runs beside.
+    fn found<'a>(&self, settings: &'a Value) -> Vec<(&'a str, Option<&'a str>, bool)> {
+        let events = settings.get("hooks").and_then(Value::as_object);
+        events
+            .into_iter()
+            .flatten()
+            .filter_map(|(event, groups)| Some((event, groups.as_array()?)))
+            .flat_map(|(event, groups)| groups.iter().map(move |group| (event, group)))
+            .filter(|(_, group)| is_ours(group, self.id))
+            .map(|(event, group)| {
+                let is_beside = group.pointer("/hooks/0/async") == Some(&Value::Bool(true));
+                let tools = group.get("matcher").and_then(Value::as_str);
+                (event.as_str(), tools, is_beside)
             })
-    })
+            .collect()
+    }
 }
 
 pub fn read<'a>(event: &str, input: &'a Value) -> Option<Event<'a>> {
     let text = |name: &str| input.get(name).and_then(Value::as_str);
-    let moment = match event {
-        "SessionStart" => Moment::Started {
-            // A resumed session already carries what it was told when it started.
-            fresh: matches!(
-                input.get("source").and_then(Value::as_str),
-                Some("startup" | "clear" | "compact")
-            ),
+    let given = |name: &str| input.pointer(name).and_then(Value::as_str);
+    let tool = text("tool_name").unwrap_or_default();
+    let command = given("/tool_input/command").unwrap_or_default();
+    let moment = match (event, tool) {
+        ("SessionStart", _) => Moment::Started,
+        ("UserPromptSubmit", _) => Moment::Prompted,
+        ("PreToolUse", "Bash") => Moment::Command(command),
+        ("PreToolUse", "Read") => Moment::Reading(given("/tool_input/file_path")?),
+        ("PreToolUse", _) => Moment::Editing {
+            files: files(input),
+            text: ["content", "new_string", "new_source", "command"]
+                .iter()
+                .find_map(|name| input.get("tool_input")?.get(name)?.as_str())
+                .unwrap_or_default(),
         },
-        "PreToolUse" => Moment::Command {
-            line: input
-                .pointer("/tool_input/command")
-                .and_then(Value::as_str)
-                .unwrap_or(""),
-            call: text("tool_use_id"),
+        ("PostToolUse" | "PostToolUseFailure", "Bash") => Moment::Ran {
+            line: command,
+            failed: event == "PostToolUseFailure",
+            output: output(input),
+            took: input
+                .get("duration_ms")
+                .and_then(Value::as_u64)
+                .map_or(UNTOLD, Duration::from_millis),
         },
-        "PostToolUse" | "PostToolUseFailure" => Moment::Step {
-            // A command left running in the background comes back at once. What it started has not ended.
-            returned: text("tool_use_id").filter(|_| !went_on_in_the_background(input)),
-        },
-        "UserPromptSubmit" => Moment::Step { returned: None },
-        "Stop" => Moment::Ending,
-        "SubagentStart" => Moment::SubagentStarted {
-            id: text("agent_id")?,
-            kind: text("agent_type").unwrap_or(""),
-        },
-        "SubagentStop" => Moment::SubagentEnded {
-            id: text("agent_id")?,
-            record: text("agent_transcript_path"),
-        },
+        ("PostToolUse", _) => Moment::Stepped,
+        ("Stop", _) => Moment::Ended(text("last_assistant_message").unwrap_or_default()),
+        ("SessionEnd", _) => Moment::Ended(""),
         _ => return None,
     };
     Some(Event {
         session: text("session_id")?,
         cwd: text("cwd").unwrap_or(""),
-        within: text("agent_id"),
-        record: text("transcript_path"),
         moment,
     })
 }
 
-fn went_on_in_the_background(input: &Value) -> bool {
-    input.pointer("/tool_input/run_in_background") == Some(&Value::Bool(true))
-        || input.pointer("/tool_response/backgroundTaskId").is_some()
+/// What a command printed: some agents hand it over as it is, others in parts.
+fn output(input: &Value) -> String {
+    let printed = [
+        "/tool_response",
+        "/tool_response/stdout",
+        "/tool_response/stderr",
+        "/error",
+    ];
+    let printed: Vec<&str> = printed
+        .iter()
+        .filter_map(|part| input.pointer(part)?.as_str())
+        .collect();
+    printed.join("\n")
 }
 
-/// How an agent leaves a command to its person.
-pub enum Person {
-    /// It shows the person the command and what a yes gives, and runs the command only on their yes.
-    Asked,
-    /// It cannot ask from a hook: the command is refused with these words.
-    Told(&'static str),
+/// The files a tool changes: one it names, or those a patch names line by line.
+fn files(input: &Value) -> Vec<&str> {
+    let given = |name: &str| input.pointer(name).and_then(Value::as_str);
+    if let Some(file) = given("/tool_input/file_path").or(given("/tool_input/notebook_path")) {
+        return vec![file];
+    }
+    if given("/tool_name") != Some("apply_patch") {
+        return Vec::new();
+    }
+    given("/tool_input/command")
+        .unwrap_or("")
+        .lines()
+        .filter_map(|line| line.strip_prefix("*** "))
+        .filter_map(|line| line.split_once(": "))
+        .filter(|(what, _)| {
+            matches!(
+                *what,
+                "Add File" | "Update File" | "Delete File" | "Move to"
+            )
+        })
+        .map(|(_, file)| file.trim())
+        .collect()
 }
 
-pub fn say(event: &str, input: &Value, reply: Reply, person: Person) -> Value {
-    let decision = |decision: &str, reason: &str| {
-        json!({"hookSpecificOutput": {
-            "hookEventName": event,
-            "permissionDecision": decision,
-            "permissionDecisionReason": reason
-        }})
-    };
+/// What an agent lets a hook do besides telling it something.
+#[derive(PartialEq)]
+pub enum Can {
+    /// Let a command run without a question to the person.
+    LetCommandsRun,
+    OnlyTell,
+}
+
+pub fn say(event: &str, reply: Reply, can: Can) -> Option<Value> {
     match reply {
-        Reply::Tell(text) => json!({"hookSpecificOutput": {
-            "hookEventName": event,
-            "additionalContext": text
-        }}),
-        Reply::PersonDecides { command, why } => match person {
-            Person::Asked => {
-                let mut said = decision("ask", why);
-                let mut tool_input = input
-                    .get("tool_input")
-                    .cloned()
-                    .unwrap_or_else(|| json!({}));
-                tool_input["command"] = json!(command);
-                said["hookSpecificOutput"]["updatedInput"] = tool_input;
-                said
+        Reply::Tell { agent, person } => {
+            let mut said = json!({"hookSpecificOutput": {
+                "hookEventName": event,
+                "additionalContext": agent,
+            }});
+            if !person.is_empty() {
+                said["systemMessage"] = json!(person);
             }
-            Person::Told(reason) => decision("deny", reason),
-        },
-        Reply::Refuse(reason) => decision("deny", reason),
-        Reply::KeepGoing(text) => json!({"decision": "block", "reason": text}),
+            Some(said)
+        }
+        Reply::Let if can == Can::OnlyTell => None,
+        Reply::Let => Some(json!({"hookSpecificOutput": {
+            "hookEventName": event,
+            "permissionDecision": "allow",
+        }})),
     }
 }
 
-fn change(file: &Path, id: &str, with: Option<(&str, Hears)>) -> Result<(), String> {
-    let exe = with.map(|(exe, _)| exe);
+fn change(file: &Path, hooks: &Hooks, exe: Option<&str>) -> Result<(), String> {
     // The agent runs the hook through a shell, with Pelta's path in double quotes.
     let changed_by_a_shell = if cfg!(windows) { "\"$`\n" } else { "\"$`\\\n" };
     if let Some(odd) = exe.and_then(|exe| exe.chars().find(|c| changed_by_a_shell.contains(*c))) {
@@ -181,7 +232,7 @@ fn change(file: &Path, id: &str, with: Option<(&str, Hears)>) -> Result<(), Stri
             file.display()
         )
     })?;
-    edit(root, id, with);
+    edit(root, hooks, exe);
     write_file(file, &settings)
 }
 
@@ -206,7 +257,7 @@ fn write_file(path: &Path, settings: &Value) -> Result<(), String> {
             .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     }
     let text = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())? + "\n";
-    let temp = path.with_extension("json.pelta-tmp");
+    let temp = path.with_extension(format!("json.pelta-{}", std::process::id()));
     let cannot = |e: std::io::Error| format!("cannot write {}: {e}", temp.display());
     let _ = std::fs::remove_file(&temp);
     let mut new = std::fs::OpenOptions::new();
@@ -228,45 +279,30 @@ fn write_file(path: &Path, settings: &Value) -> Result<(), String> {
 }
 
 fn is_ours(group: &Value, id: &str) -> bool {
-    let marker = format!(" hook {id} ");
-    group
-        .get("hooks")
-        .and_then(Value::as_array)
-        .is_some_and(|hooks| {
-            hooks.iter().any(|hook| {
-                hook.get("command")
-                    .and_then(Value::as_str)
-                    .is_some_and(|command| command.contains(&marker) && command.contains("pelta"))
+    let calls = [format!(" hook {id} "), format!(" tend {id} ")];
+    let hooks = group.get("hooks").and_then(Value::as_array);
+    hooks.into_iter().flatten().any(|hook| {
+        hook.get("command")
+            .and_then(Value::as_str)
+            .is_some_and(|command| {
+                command.contains("pelta") && calls.iter().any(|call| command.contains(call))
             })
-        })
+    })
 }
 
-/// Takes Pelta's hooks out, and with a program and its events puts today's in. Everything else stays as it was.
-fn edit(root: &mut Map<String, Value>, id: &str, with: Option<(&str, Hears)>) {
+/// Takes Pelta's hooks out, and with a program puts today's in. Everything else stays as it was.
+fn edit(root: &mut Map<String, Value>, ours: &Hooks, exe: Option<&str>) {
     let hooks = root.entry("hooks").or_insert_with(|| json!({}));
     let Some(hooks) = hooks.as_object_mut() else {
         return;
     };
     for groups in hooks.values_mut().filter_map(Value::as_array_mut) {
-        groups.retain(|group| !is_ours(group, id));
+        groups.retain(|group| !is_ours(group, ours.id));
     }
-    if let Some((exe, hears)) = with {
-        for (event, matcher) in hears.events() {
-            let mut group = Map::new();
-            if let Some(matcher) = matcher {
-                group.insert("matcher".into(), json!(matcher));
-            }
-            group.insert(
-                "hooks".into(),
-                json!([{"type": "command", "command": format!("\"{exe}\" hook {id} {event}")}]),
-            );
-            if let Some(groups) = hooks
-                .entry(*event)
-                .or_insert_with(|| json!([]))
-                .as_array_mut()
-            {
-                groups.push(Value::Object(group));
-            }
+    for entry in ours.wanted().filter(|_| exe.is_some()) {
+        let groups = hooks.entry(entry.event).or_insert_with(|| json!([]));
+        if let Some(groups) = groups.as_array_mut() {
+            groups.push(group(entry, ours.id, exe.unwrap_or_default()));
         }
     }
     hooks.retain(|_, groups| groups.as_array().is_none_or(|groups| !groups.is_empty()));
@@ -275,110 +311,155 @@ fn edit(root: &mut Map<String, Value>, id: &str, with: Option<(&str, Hears)>) {
     }
 }
 
+fn group(entry: &Entry, id: &str, exe: &str) -> Value {
+    let what = if entry.is_beside { "tend" } else { "hook" };
+    let mut hook = json!({
+        "type": "command",
+        "command": format!("\"{exe}\" {what} {id} {}", entry.event),
+    });
+    match entry.is_beside {
+        true => hook["async"] = json!(true),
+        false => hook["timeout"] = json!(PATIENCE),
+    }
+    let mut group = Map::new();
+    if let Some(tools) = entry.tools {
+        group.insert("matcher".into(), json!(tools));
+    }
+    group.insert("hooks".into(), json!([hook]));
+    Value::Object(group)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    const CLAUDE: Hooks = Hooks {
+        id: "claude-code",
+        entries: &[EVERY_AGENT, TOLD_OF_FAILURES],
+    };
+    const CODEX: Hooks = Hooks {
+        id: "codex",
+        entries: &[EVERY_AGENT],
+    };
+
     #[test]
     fn adds_once_and_removes_only_its_own() {
-        let mut settings = json!({
+        let before = json!({
             "model": "x",
             "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "other-tool stop"}]}]}
         });
+        let mut settings = before.clone();
         let root = settings.as_object_mut().unwrap();
-        edit(root, "claude-code", Some(("/bin/pelta", Hears::Sessions)));
-        edit(root, "claude-code", Some(("/bin/pelta", Hears::Sessions)));
-        assert_eq!(root["hooks"]["Stop"].as_array().unwrap().len(), 2);
-        assert_eq!(root["hooks"]["PreToolUse"][0]["matcher"], "Bash");
+        edit(root, &CLAUDE, Some("/bin/pelta"));
+        edit(root, &CLAUDE, Some("/bin/pelta"));
+        edit(root, &CODEX, Some("/bin/pelta"));
         assert_eq!(
-            root["hooks"]["PreToolUse"][0]["hooks"][0]["command"],
-            "\"/bin/pelta\" hook claude-code PreToolUse"
+            root["hooks"]["SessionEnd"],
+            json!([
+                {"hooks": [{"type": "command", "command": "\"/bin/pelta\" hook claude-code SessionEnd", "timeout": 5}]},
+                {"hooks": [{"type": "command", "command": "\"/bin/pelta\" hook codex SessionEnd", "timeout": 5}]},
+            ])
         );
-        edit(root, "claude-code", None);
         assert_eq!(
-            settings,
+            root["hooks"]["PostToolUseFailure"][1],
             json!({
-                "model": "x",
-                "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "other-tool stop"}]}]}
+                "matcher": "Bash",
+                "hooks": [{"type": "command", "command": "\"/bin/pelta\" tend claude-code PostToolUseFailure", "async": true}]
             })
         );
+        edit(root, &CODEX, None);
+        edit(root, &CLAUDE, None);
+        assert_eq!(settings, before);
     }
 
     #[test]
-    fn hooks_from_an_earlier_pelta_are_told_from_todays() {
-        let file = std::env::temp_dir().join(format!("hears-{}.json", std::process::id()));
-        let _ = std::fs::remove_file(&file);
-        connect(&file, "claude-code", "/bin/pelta", Hears::Sessions).unwrap();
-        assert!(hears(&file, "claude-code", Hears::Sessions));
-        assert!(!hears(&file, "claude-code", Hears::All));
-        connect(&file, "claude-code", "/bin/pelta", Hears::All).unwrap();
-        assert!(hears(&file, "claude-code", Hears::All));
-        disconnect(&file, "claude-code").unwrap();
-        let left = std::fs::read_to_string(&file).unwrap();
-        let _ = std::fs::remove_file(&file);
-        assert_eq!(left, "{}\n");
+    fn the_hooks_of_an_earlier_version_are_told_from_todays_and_replaced() {
+        let file = std::env::temp_dir().join(format!("hooks-{}.json", std::process::id()));
+        let old = json!({"hooks": {"PreToolUse": [
+            {"matcher": "Bash", "hooks": [{"type": "command", "command": "\"/bin/pelta\" hook codex PreToolUse"}]}
+        ]}});
+        std::fs::write(&file, old.to_string()).unwrap();
+        assert!(CODEX.is_connected(&file) && !CODEX.is_current(&file));
+        CODEX.connect(&file, "/bin/pelta").unwrap();
+        assert!(CODEX.is_current(&file));
+        CODEX.disconnect(&file).unwrap();
+        assert_eq!(read_file(&file).unwrap(), json!({}));
+        std::fs::remove_file(file).unwrap();
+    }
+
+    fn moment(event: &str, input: &Value) -> Option<String> {
+        read(event, input).map(|event| format!("{:?}", event.moment))
     }
 
     #[test]
     fn what_a_hook_is_handed_is_read_as_one_moment() {
-        let input = json!({
-            "session_id": "s1", "cwd": "/w", "transcript_path": "/t/s1.jsonl",
-            "agent_id": "a7", "agent_type": "Explore", "agent_transcript_path": "/t/a7.jsonl",
-            "tool_use_id": "call-1", "tool_input": {"command": "codex exec hi"}
-        });
-        let at = read("PreToolUse", &input).unwrap();
-        assert_eq!((at.within, at.record), (Some("a7"), Some("/t/s1.jsonl")));
-        assert!(matches!(
-            at.moment,
-            Moment::Command {
-                line: "codex exec hi",
-                call: Some("call-1")
-            }
+        let with = |tool: &str, input: Value| json!({"session_id": "s1", "cwd": "/w", "tool_name": tool, "tool_input": input});
+        let edit = with(
+            "Edit",
+            json!({"file_path": "/w/a.rs", "old_string": "x", "new_string": "y"}),
+        );
+        let patch = "*** Begin Patch\n*** Update File: src/a.rs\n*** Move to: src/b.rs\n@@\n-x\n+*** y: z\n*** Add File: c.md\n+hi\n*** End Patch";
+        let patch = with("apply_patch", json!({"command": patch}));
+        let command = with("Bash", json!({"command": "ls"}));
+        assert_eq!(moment("PreToolUse", &command).unwrap(), "Command(\"ls\")");
+        assert_eq!(
+            moment("PreToolUse", &edit).unwrap(),
+            "Editing { files: [\"/w/a.rs\"], text: \"y\" }"
+        );
+        assert!(moment("PreToolUse", &patch).unwrap().starts_with(
+            "Editing { files: [\"src/a.rs\", \"src/b.rs\", \"c.md\"], text: \"*** Begin"
         ));
-        assert!(matches!(
-            read("PostToolUse", &input).unwrap().moment,
-            Moment::Step {
-                returned: Some("call-1")
-            }
-        ));
-        assert!(matches!(
-            read("SubagentStart", &input).unwrap().moment,
-            Moment::SubagentStarted {
-                id: "a7",
-                kind: "Explore"
-            }
-        ));
-        assert!(matches!(
-            read("SubagentStop", &input).unwrap().moment,
-            Moment::SubagentEnded {
-                id: "a7",
-                record: Some("/t/a7.jsonl")
-            }
-        ));
-        let mut left_running = input.clone();
-        left_running["tool_input"]["run_in_background"] = json!(true);
-        assert!(matches!(
-            read("PostToolUse", &left_running).unwrap().moment,
-            Moment::Step { returned: None }
-        ));
+        assert_eq!(moment("PostToolUse", &edit).unwrap(), "Stepped");
+        assert_eq!(moment("SubagentStart", &command), None);
     }
 
     #[test]
-    fn leaves_no_empty_hooks_behind() {
-        let mut settings = json!({"model": "x"});
-        let root = settings.as_object_mut().unwrap();
-        edit(root, "codex", Some(("/bin/pelta", Hears::Sessions)));
-        edit(root, "codex", None);
-        assert_eq!(settings, json!({"model": "x"}));
+    fn what_a_command_printed_is_found_wherever_the_agent_puts_it() {
+        let ran = |more: Value| {
+            let mut input =
+                json!({"session_id": "s1", "tool_name": "Bash", "tool_input": {"command": "make"}});
+            input
+                .as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            input
+        };
+        for (event, more, expected) in [
+            (
+                "PostToolUse",
+                json!({"tool_response": {"stdout": "a", "stderr": "b"}, "duration_ms": 2000}),
+                "failed: false, output: \"a\\nb\"",
+            ),
+            (
+                "PostToolUse",
+                json!({"tool_response": "a"}),
+                "failed: false, output: \"a\"",
+            ),
+            (
+                "PostToolUseFailure",
+                json!({"error": "Exit code 1\nb"}),
+                "failed: true, output: \"Exit code 1\\nb\"",
+            ),
+        ] {
+            let expected = format!("Ran {{ line: \"make\", {expected}, took: 2s }}");
+            assert_eq!(moment(event, &ran(more)).unwrap(), expected);
+        }
     }
 
     #[test]
-    fn one_agent_never_touches_the_hooks_of_another() {
-        let mut settings = json!({});
-        let root = settings.as_object_mut().unwrap();
-        edit(root, "claude-code", Some(("/bin/pelta", Hears::Sessions)));
-        edit(root, "codex", Some(("/bin/pelta", Hears::Sessions)));
-        edit(root, "codex", None);
-        assert_eq!(root["hooks"]["Stop"].as_array().unwrap().len(), 1);
+    fn an_agent_that_only_listens_is_not_sent_a_decision() {
+        assert_eq!(say("PreToolUse", Reply::Let, Can::OnlyTell), None);
+        assert_eq!(
+            say("PreToolUse", Reply::Let, Can::LetCommandsRun).unwrap(),
+            json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow"}})
+        );
+        let told = |person| {
+            let reply = Reply::Tell { agent: "a", person };
+            say("PostToolUse", reply, Can::OnlyTell).unwrap()
+        };
+        let mut expected = json!({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "a"}});
+        assert_eq!(told(""), expected);
+        expected["systemMessage"] = json!("p");
+        assert_eq!(told("p"), expected);
     }
 }

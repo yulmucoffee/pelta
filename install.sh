@@ -35,8 +35,11 @@ main() {
 
   mkdir -p "$dir"
   if [ -x "$dir/pelta" ]; then had="$("$dir/pelta" --version)"; else had=""; fi
-  tar -xzf "$work/$file" -C "$dir" pelta
-  chmod +x "$dir/pelta"
+  # Put in place in one step, since an agent may be running it right now.
+  tar -xzf "$work/$file" -C "$work" pelta
+  chmod +x "$work/pelta"
+  cp "$work/pelta" "$dir/.pelta.$$"
+  mv -f "$dir/.pelta.$$" "$dir/pelta"
   echo "installed $("$dir/pelta" --version) in $dir"
 
   case ":$PATH:" in
@@ -53,7 +56,8 @@ main() {
   esac
 
   if [ -n "$had" ]; then
-    echo "it replaces $had. Your agents stay connected. To connect one you installed since, run: pelta init"
+    echo "it replaces $had. To connect an agent you installed since, run: pelta init"
+    "$dir/pelta" init --connected
   else
     "$dir/pelta" init
   fi

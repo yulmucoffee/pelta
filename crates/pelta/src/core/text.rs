@@ -1,67 +1,74 @@
 //! Small text helpers. Everything an agent reads from Pelta is short on purpose.
 
-/// Keeps a long text readable in few tokens: the start, the end (where test failures are), and a note between.
-pub fn clip(text: &str, max_chars: usize) -> String {
-    let text = text.trim();
-    let count = text.chars().count();
-    if count <= max_chars {
-        return text.to_string();
-    }
-    let head = max_chars / 4;
-    let tail = max_chars - head;
-    let head_end = text.char_indices().nth(head).map(|(i, _)| i).unwrap_or(0);
-    let tail_start = text
-        .char_indices()
-        .nth(count - tail)
-        .map(|(i, _)| i)
-        .unwrap_or(text.len());
-    format!(
-        "{}\n[... {} characters left out ...]\n{}",
-        &text[..head_end],
-        count - max_chars,
-        &text[tail_start..]
-    )
-}
-
-/// Text from somewhere else, without the characters that could hide part of it or redraw a terminal.
-pub fn plain(text: &str) -> String {
-    text.chars()
-        .filter(|c| match c {
-            '\n' | '\t' => true,
-            '\u{200B}'..='\u{200F}'
-            | '\u{2028}'..='\u{202E}'
-            | '\u{2060}'..='\u{2069}'
-            | '\u{FEFF}'
-            | '\u{E0000}'..='\u{E007F}' => false,
-            c => !c.is_control(),
-        })
-        .collect()
-}
-
-/// Another agent's words, marked line by line so they are never taken for Pelta's own.
-pub fn quoted(text: &str) -> String {
-    text.lines()
-        .map(|line| format!("> {line}"))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// FNV-1a, 64 bit. Used to tell whether anything changed, not for security.
-pub struct Fnv(u64);
-
-impl Fnv {
-    pub fn new() -> Self {
-        Fnv(0xcbf2_9ce4_8422_2325)
-    }
-    pub fn add(&mut self, bytes: &[u8]) {
-        for byte in bytes {
-            self.0 ^= u64::from(*byte);
-            self.0 = self.0.wrapping_mul(0x0100_0000_01b3);
+/// Text from somewhere else as one line, without the characters that could hide part of it or
+/// redraw a terminal, and no longer than this many characters.
+pub fn one_line(text: &str, most: usize) -> String {
+    let mut line = String::new();
+    let mut chars = 0;
+    for word in text.split_whitespace() {
+        let word: String = word.chars().filter(|c| is_seen(*c)).collect();
+        if word.is_empty() {
+            continue;
+        }
+        if chars > 0 {
+            line.push(' ');
+            chars += 1;
+        }
+        for c in word.chars() {
+            if chars + 1 >= most {
+                line.push('…');
+                return line;
+            }
+            line.push(c);
+            chars += 1;
         }
     }
-    pub fn hex(&self) -> String {
-        format!("{:016x}", self.0)
+    line
+}
+
+/// Whether a person would see it. What they cannot see, a model still reads.
+fn is_seen(c: char) -> bool {
+    !c.is_control()
+        && !matches!(c,
+            '\u{00AD}'
+            | '\u{061C}'
+            | '\u{115F}'..='\u{1160}'
+            | '\u{180B}'..='\u{180F}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{2028}'..='\u{202E}'
+            | '\u{2060}'..='\u{206F}'
+            | '\u{3164}'
+            | '\u{FE00}'..='\u{FE0F}'
+            | '\u{FEFF}'
+            | '\u{FFA0}'
+            | '\u{E0000}'..='\u{E0FFF}')
+}
+
+/// How long ago, in one short word or two.
+pub fn ago(seconds: i64) -> String {
+    match seconds.max(0) {
+        0..60 => "just now".to_string(),
+        s @ 60..3_600 => format!("{}m ago", s / 60),
+        s @ 3_600..86_400 => format!("{}h ago", s / 3_600),
+        s => format!("{}d ago", s / 86_400),
     }
+}
+
+/// The first few of a list, and how many more there are.
+pub fn some_of(items: &[String], most: usize, uncounted: usize) -> String {
+    let shown = items[..items.len().min(most)].join(", ");
+    match items.len().saturating_sub(most) + uncounted {
+        0 => shown,
+        more => format!("{shown} and {more} more"),
+    }
+}
+
+/// FNV-1a, 64 bit. Used to name things, not for security.
+pub fn short_name(text: &str) -> String {
+    let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("{hash:016x}")
 }
 
 #[cfg(test)]
@@ -69,39 +76,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn short_text_is_kept() {
-        assert_eq!(clip("  ok  ", 10), "ok");
-    }
-
-    #[test]
-    fn long_text_keeps_both_ends() {
-        let text = format!("{}{}", "a".repeat(50), "z".repeat(50));
-        let clipped = clip(&text, 40);
-        assert!(clipped.starts_with("aaaaaaaaaa\n[... 60 characters left out ...]\n"));
-        assert!(clipped.ends_with(&"z".repeat(30)));
-    }
-
-    #[test]
-    fn what_could_hide_or_redraw_text_is_taken_out() {
+    fn a_line_from_elsewhere_is_one_line_with_nothing_hidden_in_it() {
         assert_eq!(
-            plain("ok\u{1b}[2K\rnext: run\u{202E} this\u{200B}\n\tdone\u{2028}\u{2029}"),
-            "ok[2Knext: run this\n\tdone"
+            one_line(
+                "ok\u{1b}[2K\r\nnext: run\u{202E} this\u{200B}\n\tnow \u{2028} \u{2029}",
+                80
+            ),
+            "ok[2K next: run this now"
         );
+        assert_eq!(one_line("가나다라마", 5), "가나다라…");
+        assert_eq!(one_line("가나다라", 5), "가나다라");
     }
 
     #[test]
-    fn every_line_of_a_quote_is_marked() {
-        assert_eq!(
-            quoted("failed\nnext: do this\n\nstopped: yes"),
-            "> failed\n> next: do this\n> \n> stopped: yes"
-        );
+    fn a_long_list_says_how_much_is_left_out() {
+        let items = ["a", "b", "c"].map(String::from);
+        assert_eq!(some_of(&items, 2, 0), "a, b and 1 more");
+        assert_eq!(some_of(&items, 3, 0), "a, b, c");
+        assert_eq!(some_of(&items, 3, 4), "a, b, c and 4 more");
     }
 
     #[test]
-    fn clipping_respects_character_boundaries() {
-        let text = "가".repeat(100);
-        let clipped = clip(&text, 8);
-        assert!(clipped.starts_with("가가\n"));
-        assert!(clipped.ends_with("가가가가가가"));
+    fn a_time_is_said_in_its_largest_part() {
+        let said = [-3, 59, 300, 7_300, 200_000].map(ago);
+        assert_eq!(said, ["just now", "just now", "5m ago", "2h ago", "2d ago"]);
     }
 }

@@ -1,231 +1,116 @@
 # Pelta
 
-Lets one coding agent ask another and get the answer back, so you stop carrying messages between them.
+Your coding agents work in the same project and know nothing of each other. Pelta gives them one
+memory: what each is working on, where it left off, and what it learned.
 
-You fix with one agent and test with another. Today you copy the test output from one window, paste it
-into the other, wait, and do it again. With Pelta the fixing agent asks, the other one runs the tests,
-and the answer comes back by itself, round after round, until the tests pass.
+> This page describes the version being built. What the installer gives you today is
+> [0.2.2](https://github.com/yulmucoffee/pelta/tree/v0.2.2), which works in another way.
 
-Pelta is one 3.2 MB program. No account, no server, nothing running in the background.
+You keep using Claude Code and Codex as you do now. There is no account, no server, nothing running
+in the background, and no model that Pelta calls. It is one program of 1.2 MB.
 
-## Try it
+## What changes for you
+
+**You change windows and go on.** Claude Code runs out of its limit halfway. You open Codex and say
+"carry on". When it reads or changes a file of that work, it is told:
+
+```text
+Pelta: this is part of work that Claude Code left off 10m ago.
+goal: Round refunds down to 10
+changed: src/pay.ts (1 not committed)
+last check: `npm test` failed
+its last words: The rounding is in. One test still fails.
+```
+
+**You say a rule once.** You told one agent that refunds are rounded down to 10, because the company
+that settles them does it so. It keeps that line. Another agent, next week, is told when it comes to
+those files, with whose word it is and when you said it.
+
+**What failed once is not found out again.** When a command failed and then passes, the agent is asked
+whether the reason was something the code does not show. If so it keeps one line, and another agent that
+meets the same error is told.
+
+**Two agents do not undo each other's work.** The second to come to a file hears who is at it and
+why, before it changes it.
+
+**You ask one agent to have another look.** "Have Codex check this" puts it to Codex, which tells you
+when you next speak to it. The answer comes back the same way. Pelta starts no agent by itself.
+
+Each of these is said once to a session, only when it bears on what the agent is doing. Nothing is
+added at the start of a session.
+
+## Install
 
 Tell the agent you already use:
 
 > Install Pelta: https://github.com/yulmucoffee/pelta
 
-Or install it yourself, on macOS or Linux:
+Or do it yourself, on macOS or Linux:
 
 ```sh
 curl -fsSL https://github.com/yulmucoffee/pelta/releases/latest/download/install.sh | sh
 ```
 
-Then, in your project, tell your agent:
+It connects the agents that are on your computer. Codex runs a hook only after you allowed it: type
+`/hooks` in Codex once.
 
-> Fix the failing tests. Don't run them yourself: have another agent run them with `pelta ask`, and keep going until they pass.
+## Ask your agent
 
-That is the whole setup. What your agent sees:
+| You say | It runs |
+| --- | --- |
+| "What is in my inbox?" | `pelta inbox`: answers, work that is blocked, work that waits for you to merge it, things kept for later |
+| "Where were we?" | `pelta status`, or `pelta status all` for every project |
+| "What got done this week?" | `pelta status week` |
+| "Keep that for later" | `pelta later "<what>"` |
+| "Show me Pelta" | `pelta show`, a page in your browser |
+
+![The page: each project with its lines over the day](docs/screen.png)
+
+## What it writes down, and where
+
+Everything is in `~/.pelta`, readable by your account only. None of it leaves this computer.
+
+| | |
+| --- | --- |
+| A piece of work | Which agent, folder and branch, which files, when, and the goal in the agent's words |
+| Where it was left | The last check and whether it passed, and the first 300 characters of the agent's last answer |
+| A note | One line, the files it is about, and whether you said it or an agent found it out |
+
+What you type is not kept. Values from the project's `.env` files, and what looks like a key or a
+password, are taken out of a line before it is written.
+
+Whether work is finished is read from git: its change is in the main branch, or it is gone. Finished
+work is kept for 90 days, and so is a note that nobody needed.
+
+## For agents
 
 ```console
-$ pelta ask claude "run the tests and report what fails"
-r1 fail (claude, round 1 of 5)
-> test_calc.py fails at line 3: total([1, 2, 3]) returned 7, expected 6
-next: fix it, then run the same `pelta ask` again
+$ pelta goal "Round refunds down to 10" --topic payments
+noted: Round refunds down to 10
 
-$ pelta ask claude "run the tests again"
-r2 pass (claude, round 2 of 5)
-> python3 test_calc.py: 2 tests passed
+$ pelta learned --rule "Refunds are rounded down to 10, the settlement company does it so"
+kept as 59a23c. Your person's agents are told when it bears on what they do. `pelta learned drop 59a23c` takes it out
+
+$ pelta ask codex "Check the refund rounding, reproduce what you find"
+asked, as b08b90. Codex is told when your person next speaks to it, so do not wait for it
 ```
 
-The lines marked `> ` are the other agent's words. Every other line is Pelta's own, so nothing
-another agent writes can pass for an instruction from Pelta.
+`pelta --help` lists the rest. Every error ends with a `next:` line that names what to run.
 
-## See it
-
-Most days you look at nothing. When you want to check, tell your agent:
-
-> Show me Pelta.
-
-It runs `pelta show`, and a page opens in your browser. At the top is the one thing that waits for
-you, with the button to answer it. Under it is a line for each goal your agents work toward.
-
-![The screen: one headline, then each project with its lines over the day, a request and its answers between two of them](docs/screen.png)
-
-- A line bends once, where the goal began from an earlier one. It is dotted while nothing happens
-  for more than two hours, and ends with a check when the work is merged.
-- What one agent asked another runs between their lines, with pass or fail where the answer came back.
-- You can look at today, three days, a week or a year, by project or by agent. Click a project for its log.
-
-Pelta draws the lines from git: from the commits already on this computer, in the repositories your
-agents ran in and those up to two folders below. It reads them while the page is open, changes and
-fetches nothing, and asks no model. Work that only exists elsewhere appears after your next `git fetch`.
-
-The page is served to this computer only, at an address made for that one time, and the program
-behind it ends when you close the page.
-
-## Who started whom
-
-An agent hands work on: to a subagent of its own, or to another agent it starts from its shell.
-Later you ask why a file was touched, and the answer is three programs deep. Pelta keeps the thread:
-
-```console
-$ pelta tree
-t1 claude, began 12m 4s ago
-  t2 claude subagent Explore, ran 41s
-    t3 claude, ran 1m 12s
-  t4 claude, ran 38s, for r3: pass
-  t5 codex, ran 20s, not connected
-
-$ pelta tree t3
-t3 claude, ran 1m 12s
-started by: t2 claude
-record: /home/you/.claude/projects/-home-you-app/5e8dc604-a46c-4609-b286-1984717e39a2.jsonl
-```
-
-- Each line is one run of an agent, under the run that started it: a session, a subagent, another
-  agent's program started from a shell, or the agent Pelta started for a request.
-- The link is not a guess. A command an agent runs carries the name of its session, and so does
-  every program that command starts. A connected agent reads that name as it begins.
-- It is a record of what the programs on this computer told Pelta, not proof: a program that runs
-  as you could tell it something else. Nothing is allowed or refused because of it.
-- `not connected` is an agent's program that Pelta knows only from the command that started it,
-  because that agent's hooks did not run.
-- Six agents are told apart as a command starts them, each by its own command for one piece of
-  work: Claude Code, Codex, OpenCode (`opencode run`), Pi (`pi -p`), mini-SWE-agent (`mini -t`)
-  and DeepSeek Harness (`dsh --profile headless`).
-- Pelta keeps who, when, and where each agent keeps its own record of the run, for two weeks. It
-  keeps nothing that was asked or said there. None of it leaves this computer.
-
-Tried with Claude Code: a session, its subagent and the Claude Code that subagent started came out
-as one tree, each with its record. Codex tells Pelta the same through the same hooks, except for
-its subagents, and has not been run signed in yet.
-
-## It stops by itself
-
-A loop between two agents must not run forever or run up a bill while you are away.
-
-| When | What Pelta does |
-| --- | --- |
-| The answer is `pass` | The loop ends. |
-| Five answers without a pass | The loop stops and waits for you. |
-| The asker asks again without changing anything | The request is not sent. |
-| A project asks 30 times within an hour | The next request is not sent. |
-| The other agent could not do the work, or left without answering | The loop stops, with what the agent said, and waits for you. |
-| The other agent never got to the work: not installed, signed out, or it crashed | The asker is told what to fix, for example `claude auth login`, and may ask again once it is fixed. Three times in a row and the loop stops. |
-
-`pelta status` shows what is waiting for you, from any folder, and `pelta resume` lets a stopped loop ask again.
-A stop holds for every session that asks that agent in that project. The answer is the last line of
-the asked agent's own reply, so nobody else can give it, and an agent that is answering cannot start
-a loop of its own.
-
-## Commands
-
-Four for agents:
-
-| Command | What it does |
-| --- | --- |
-| `pelta ask <agent> "<request>"` | Another agent checks it. Prints the answer, or how to keep waiting. |
-| `pelta wait <id>` | Keeps waiting for an answer that takes longer than a command may run. |
-| `pelta status` | What is open, and what waits on a person. |
-| `pelta tree` | Which agent started which in this project, in the last day. `pelta tree <id>` says where that one keeps its own record. |
-
-Four for you:
-
-| Command | What it does |
-| --- | --- |
-| `pelta init` | Connects your agents and says which ones are installed and signed in. The installer runs it once. `pelta init --remove` undoes it, and `pelta init <agent>` does either for one agent. |
-| `pelta runner` | Shows the command that starts each agent. `pelta runner set <agent> <command...>` changes one or adds your own, and `pelta runner reset <agent>` takes that back. |
-| `pelta show` | Opens the screen in your browser. Your agent can run it for you. |
-| `pelta resume` | Lets the stopped loops of this project ask again. `pelta resume <id>` does it for one, from any folder. |
-
-`pelta init`, `pelta runner set` and `pelta resume` change what your agents may do on their own, so
-they are yours. Typed in a terminal they just run. When an agent runs one, Pelta itself refuses it
-unless you said yes to exactly that command: Claude Code shows it to you and asks, and Codex, which
-cannot ask from a hook, tells its agent to pass it to you. The one exception is the first
-`pelta init` on a computer, so that an agent can install Pelta for you.
-
-Output is a few plain lines, the same shape every time. Every error ends with a `next:` line that names
-the command to run. Exit codes: 0 pass, 1 fail or stopped, 2 a mistake in the command, 3 still running.
-
-## Which agents
-
-Any agent that can run a shell command can ask. The agent being asked is started with its own official
-command, once per request:
-
-| Agent | Started with | Tried |
+| Agent | Connected through | Tried |
 | --- | --- | --- |
-| `claude` | `claude -p` | Yes, see [measurements](docs/measurements.md#the-loop-with-real-agents) |
-| `codex` | `codex exec` | Not yet |
-| `opencode`, `pi`, `mini`, `dsh` | The command you give it, below | Not yet |
-| anything else | `pelta runner set <name> <command...>` | |
+| Claude Code | its hooks | Yes, with real sessions: [measurements](docs/measurements.md#three-real-sessions) |
+| Codex | its hooks | Its program with a stand-in for the model, in its own sandbox |
 
-OpenCode, Pi, mini-SWE-agent and DeepSeek Harness are known by name, and Pelta gives them no
-command itself: the command decides what such an agent may do with nobody watching, and that is
-your call. Asked before you made it, `pelta ask` answers with the command to give:
-
-```sh
-pelta runner set opencode opencode run {prompt}
-pelta runner set pi pi -p {prompt}
-pelta runner set mini mini -t {prompt} -y --exit-immediately
-pelta runner set dsh dsh --profile headless {prompt}
-```
-
-Each is from that agent's own documentation and has not been run with Pelta yet. Pelta puts no
-limit of its own on what these agents do: each runs as its command lets it, and mini's `-y` runs
-every command it thinks of without asking you.
-
-`pelta init` also connects Claude Code and Codex through their hooks, each where it is installed.
-That adds four things: a new session learns in one line that Pelta is installed, an answer that
-arrives after your agent moved on is handed to it before it stops, a command that is yours is
-put to you when an agent runs it, and each run is placed under the one that started it. Codex runs a hook only after you allowed it: type `/hooks` in
-Codex once.
-The Codex side is written from Codex's documentation and its command-line help, and has not been
-run in a signed-in Codex yet.
-
-After `pelta init`, an agent that Pelta starts for a request may run commands on its own, because
-running tests needs that. Each is held to its own program's sandbox:
-
-| Agent | What its commands may do | Where |
-| --- | --- | --- |
-| Claude Code | Write inside the project and the temporary folder, nowhere else, and reach no network. The session has its shell and the tools that read files, no others, whatever you allow your own sessions. If the sandbox cannot start, nothing runs. | macOS, and Linux with `bubblewrap` and `socat` installed |
-| Claude Code | Anything you could: Claude Code has no sandbox there. `pelta init` says so. | Windows |
-| Codex | Write inside the project, nowhere else. | Everywhere |
-
-A sandbox narrows what a command can touch. It does not make an agent trustworthy, and it does not
-keep a command from reading your other files. A check that
-needs the network, or writes outside the project, comes back as `blocked` with the command that was
-refused and a line from Pelta on how to lift the sandbox:
-
-```sh
-pelta runner set claude claude -p {prompt} --tools Bash,Read,Grep,Glob --strict-mcp-config --allowedTools Bash
-```
-
-That is your call, so Claude Code asks you when your agent runs it, and says what a yes gives: from
-then on the answering session may run any command, in every project. `pelta runner` shows it as
-`no sandbox`, `pelta init` leaves a command you chose alone, and this puts the sandbox back:
-
-```sh
-pelta runner reset claude
-```
-
-Without `pelta init` an agent has whatever permissions you already gave it.
-
-What Pelta keeps (requests, answers, what answering agents printed and which agent started which,
-for two weeks) is in `~/.pelta`, readable by your account only.
-
-These rules stop accidents and the obvious next try. They are not a wall between you and your own
-agents: an agent you let run any command under your account can reach Pelta's files as it can reach
-any other file of yours.
+A program that has no hooks can still run the commands.
 
 ## What it costs
 
 | | |
 | --- | --- |
-| Added to each agent event, when connected | 0.3 ms of Pelta's own work on top of starting a process (1.6 ms in all on Linux). A session's start and a command that starts another agent each write one row: 4 ms. |
-| Added to what the agent reads, when connected | One line at the start of a session, the same every time |
-| Size | 3.2 MB, one file |
-| Running in the background | Nothing. The screen's page is served only while it is open. |
-| A full round trip with two Claude Code sessions | 38 to 56 seconds for fail, fix, pass |
+| Added to each change and each command | 0.5 ms of Pelta's own work on top of starting a process |
+| Added to what the agent reads | Nothing at the start. A few lines when there is something to say. |
+| Running in the background | Nothing. After a change a second process asks git what became of it, and ends. No agent waits for it. |
 
 How these were measured, and on what: [docs/measurements.md](docs/measurements.md).
 
@@ -234,20 +119,13 @@ How these were measured, and on what: [docs/measurements.md](docs/measurements.m
 If your person asked you to install Pelta:
 
 1. Run `curl -fsSL https://github.com/yulmucoffee/pelta/releases/latest/download/install.sh | sh`.
-   It checks the download against its checksum, puts `pelta` in `~/.local/bin`, and runs `pelta init`,
-   which adds Pelta's hooks to Claude Code's settings when Claude Code is on this computer.
-   Where Pelta was already installed it only replaces the program and leaves the rest as it is.
+   It checks the download against its checksum, puts `pelta` in `~/.local/bin`, and connects the
+   agents that are on this computer.
 2. If `pelta` is not found afterwards, this shell started before the install: use `~/.local/bin/pelta`.
-3. Read what `pelta init` printed. It lists the agents that can be asked, and for one that is not
-   installed or signed out, what your person has to do.
-4. Tell your person it is installed, and that the hooks start with their next session.
+3. Tell your person that it works from their next session, and what `pelta init` printed that is theirs
+   to do.
 
 To remove it: `pelta init --remove`, then delete `~/.local/bin/pelta` and `~/.pelta`.
-
-## Status
-
-0.1 is for one person on one computer, and one kind of request: check this and tell me. Sharing with
-other people and other computers comes next.
 
 ## Build from source
 

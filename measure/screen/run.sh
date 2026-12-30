@@ -1,16 +1,15 @@
 #!/bin/bash
 # How long the screen takes to show its first lines, with many repositories full of made-up history.
-# Needs python3, curl, and a build that takes this script for a person at a terminal:
-#   CARGO_TARGET_DIR=target/try cargo build --release --features dev-fake -p pelta-cli
+# Needs python3, curl and `cargo build --release`.
 # usage: measure/screen/run.sh [repositories] [commits in each]
 set -eu
 count=${1:-40}
 commits=${2:-2000}
 root=$(cd "$(dirname "$0")/../.." && pwd)
-pelta=$root/target/try/release/pelta
+pelta=$root/target/release/pelta
 work=$(mktemp -d "$HOME/pelta-screen-XXXXXX")
 trap 'rm -rf "$work"' EXIT
-export PELTA_HOME=$work/home PELTA_TEST_AT_A_TERMINAL=1
+export PELTA_HOME=$work/home
 
 for i in $(seq "$count"); do
   git init -q -b main "$work/code/repo$i"
@@ -26,9 +25,8 @@ for i in range(count):
     print(f"M 644 inline file{i % 50}\ndata {len(str(i))}\n{i}")
 PY
 done
-"$pelta" status > /dev/null
 echo "{\"session_id\":\"trial\",\"cwd\":\"$work/code\",\"hook_event_name\":\"SessionStart\",\"source\":\"startup\"}" |
-  "$pelta" hook claude-code SessionStart > /dev/null
+  "$pelta" tend claude-code SessionStart > /dev/null
 
 for _ in 1 2 3; do
   start=$(python3 -c 'import time; print(time.time())')

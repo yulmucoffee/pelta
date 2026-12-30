@@ -1,362 +1,499 @@
-//! What runs on an agent's events. It must be fast and must never fail the agent's turn:
-//! on any problem it prints nothing and the agent carries on.
+//! What an agent waits for at its own events. It must be fast and must never fail the agent's turn:
+//! on any problem it prints nothing and the agent carries on. It reads the ledger and the end of
+//! the journal, adds a line to the journal, and starts no other program.
 
-use super::agent::{self, Hooks, Moment, Reply};
-use super::ask::{is_answering, report, same_folder_name};
-use super::person;
-use super::run;
+use super::agent::{self, Agent, Moment, Reply};
+use super::check::{check_in, says_it_failed};
+use super::checkout::Checkout;
+use super::commands;
+use super::desk::{now, Desk};
+use super::journal::{Line, What};
+use super::ledger::{Ledger, TURN};
+use super::say::{self, Word};
+use super::scrub;
 use super::shell;
-use super::store::{self, now};
-use super::tree;
-use rusqlite::Connection;
-use serde_json::Value;
+use super::text::one_line;
+use super::work::{code_names, error_in, Kind, Note, State, LAST_WORDS};
+use std::collections::BTreeSet;
 use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-const INTRODUCTION: &str =
-    "Pelta is installed on this computer. When your person mentions Pelta, run `pelta --help`.";
+/// Larger than any file an agent writes in one go. More than this is not read.
+const INPUT_LIMIT: u64 = 16 << 20;
+const MOST_NOTES: usize = 3;
+/// How many words of a command are looked at. One may hold a whole program.
+const MOST_NAMED: usize = 400;
+/// Between the end of a command and what is run after it.
+const UNTIL_TOLD: Duration = Duration::from_millis(500);
+const MOST_HELD: usize = 1;
+/// Work that was dropped longer ago is not asked about.
+const DROPPED: i64 = 24 * 60 * 60;
 
-const ALONE: &str = "This Pelta command is your person's call. Run it with nothing before or after it, so they can be asked.";
-const NOT_FROM_HERE: &str =
-    "This Pelta command is your person's call, and a run that answers a request cannot make it.";
-const IN_A_TERMINAL: &str =
-    "This Pelta command is your person's call. Ask them to run it in a terminal.";
-const ELSEWHERE: &str = "Where Pelta keeps its records is your person's call. Run this without `PELTA_HOME`, or ask them to run it in a terminal.";
-const NOT_A_COMMAND: &str = "`pelta hook` is what your own program runs. It is not a command.";
-
-/// Hook input is small JSON. Anything larger is not ours to read.
-const STDIN_LIMIT: u64 = 1 << 20;
+pub fn input() -> Option<serde_json::Value> {
+    let mut input = String::new();
+    std::io::stdin()
+        .take(INPUT_LIMIT)
+        .read_to_string(&mut input)
+        .ok()?;
+    serde_json::from_str(&input).ok()
+}
 
 pub fn hook(id: &str, event: &str) {
-    let Some((agent, hooks)) = agent::hooked(id) else {
+    let (Some(agent), Some(input)) = (agent::hooked(id), input()) else {
         return;
     };
-    let mut input = String::new();
-    let _ = std::io::stdin()
-        .take(STDIN_LIMIT)
-        .read_to_string(&mut input);
-    // Most commands neither run Pelta nor start another agent. Decide that before reading the JSON or touching the store.
-    let may_start_an_agent = names_a_program(&input);
-    if hooks.is_before_a_command(event) && !may_start_an_agent && !input.contains("pelta") {
-        return;
-    }
-    let Ok(input) = serde_json::from_str::<Value>(&input) else {
+    let Some(at) = agent.read(event, &input) else {
         return;
     };
-    let Some(at) = hooks.read(event, &input) else {
-        return;
+    let hook = Hook {
+        agent,
+        session: at.session,
+        cwd: Path::new(at.cwd),
     };
-    let say = |reply: Reply| println!("{}", hooks.say(event, &input, reply));
-    let (asked, why);
-
-    match at.moment {
-        Moment::Started { fresh } => {
-            if !is_answering() {
-                hooks.remember(at.session);
-            }
-            if let Some(db) = store::open_existing() {
-                store::at_once(&db, |db| {
-                    seen(db, at.session, hooks, at.cwd, "working");
-                    tree::session_began(db, agent, &at);
-                });
-            }
-            // The same words at the start of every session, so they cost one line and never unsettle a cache.
-            // A run started for a request has its own instructions.
-            if fresh && !is_answering() {
-                say(Reply::Tell(INTRODUCTION));
-            }
-        }
-        Moment::Command {
-            line: command,
-            call,
-        } => {
-            let programs = match may_start_an_agent {
-                true => tree::started(command),
-                false => Vec::new(),
-            };
-            if let Some(db) = store::open_existing().filter(|_| !programs.is_empty()) {
-                store::at_once(&db, |db| {
-                    tree::programs_started(db, agent, &at, &programs, call)
-                });
-            }
-            if !mentions_pelta(command) {
-                return;
-            }
-            // Setup, restarting a stopped loop and the screen's address are a person's call.
-            // The program checks that itself. Here the person is asked, where the agent can ask.
-            if runs_a_hook(command) {
-                say(Reply::Refuse(NOT_A_COMMAND));
-                return;
-            }
-            // Records kept somewhere else know nothing of a loop that was stopped here.
-            if command.contains(store::HOME) {
-                say(Reply::Refuse(ELSEWHERE));
-                return;
-            }
-            let direct = person::plain(command).filter(|argv| is_pelta(&argv[0]));
-            match &direct {
-                Some(argv) => {
-                    let args: Vec<&str> = argv[1..].iter().map(String::as_str).collect();
-                    let (args, _) = person::without_pass(&args);
-                    if person::is_theirs(&args) {
-                        say(match pass_for(&args) {
-                            _ if is_answering() => Reply::Refuse(NOT_FROM_HERE),
-                            Some(once) => {
-                                asked = person::with_pass(command, &once);
-                                why = at_stake(&args);
-                                Reply::PersonDecides {
-                                    command: &asked,
-                                    why: &why,
-                                }
-                            }
-                            None => Reply::Refuse(IN_A_TERMINAL),
-                        });
-                    }
-                }
-                None if is_for_a_person(command) => say(Reply::Refuse(ALONE)),
-                None => {}
-            }
-            // An answering run works in the asker's folder. Its mark would make the asker's next request look like a stranger's.
-            if is_answering() {
-                return;
-            }
-            if let Some(db) = store::open_existing() {
-                let _ = db.execute(
-                    "INSERT INTO marks (cwd, session, at) VALUES (?1, ?2, ?3) ON CONFLICT (cwd) DO UPDATE SET session = ?2, at = ?3",
-                    (same_folder_name(at.cwd), at.session, now()),
-                );
-            }
-        }
-        Moment::Step { returned } => {
-            let Some(db) = store::open_existing() else {
-                return;
-            };
-            if let Some(call) = returned.filter(|_| may_start_an_agent) {
-                tree::command_returned(&db, at.session, call);
-            }
-            if let Some(text) = undelivered(&db, at.session) {
-                say(Reply::Tell(&text));
-            }
-        }
-        Moment::Ending => {
-            let Some(db) = store::open_existing() else {
-                return;
-            };
-            // An answer that arrived while the agent was busy: hand it over instead of letting the turn end.
-            match undelivered(&db, at.session) {
-                Some(text) => say(Reply::KeepGoing(&text)),
-                None => store::at_once(&db, |db| {
-                    seen(db, at.session, hooks, at.cwd, "done");
-                    tree::session_ended(db, at.session);
-                }),
-            }
-        }
-        Moment::SubagentStarted { id, kind } => {
-            if let Some(db) = store::open_existing() {
-                store::at_once(&db, |db| tree::subagent_began(db, agent, &at, id, kind));
-            }
-        }
-        Moment::SubagentEnded { id, record } => {
-            if let Some(db) = store::open_existing() {
-                tree::subagent_ended(&db, &at, id, record);
-            }
-        }
+    if let Some(said) = hook.answer(at.moment, event) {
+        println!("{said}");
     }
 }
 
-/// True if an agent's program is named the way a command names the program it starts: a word of
-/// its own, followed by its arguments. A path such as `~/.codex/sessions` is not, nor is `api `.
-fn names_a_program(input: &str) -> bool {
-    let is_of_a_word = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.');
-    agent::told_apart().any(|agent| {
-        input.match_indices(agent.name()).any(|(at, name)| {
-            input[at + name.len()..].starts_with(' ') && !input[..at].ends_with(is_of_a_word)
-        })
-    })
+pub struct Hook<'a> {
+    pub agent: &'static dyn Agent,
+    pub session: &'a str,
+    pub cwd: &'a Path,
 }
 
-/// What the person reads as they are asked: what their yes gives, and how it is taken back.
-fn at_stake(args: &[&str]) -> String {
-    match args {
-        ["runner", "set", name, command @ ..] if run::lifts_the_sandbox(name, command) => format!(
-            "This takes `{name}` out of its sandbox when it answers a request. It may then run any command, in every project, until you run `pelta runner reset {name}`."
-        ),
-        ["runner", "set", name, command @ ..] => {
-            let mut said = format!(
-                "This sets the command that answers as `{name}`, in every project, until you run `pelta runner reset {name}`. Agents that ask it get whatever that command allows."
-            );
-            if let Some(known) = agent::from_outside(name) {
-                said.push_str(&format!(
-                    " Pelta puts no limit of its own on what {} does.",
-                    known.title()
-                ));
-                if let Some(asks_less) = known.asks_less_with(command) {
-                    said.push(' ');
-                    said.push_str(asks_less);
-                }
+impl Hook<'_> {
+    fn answer(&self, moment: Moment, event: &str) -> Option<serde_json::Value> {
+        let words = match moment {
+            Moment::Started | Moment::Stepped => return None,
+            Moment::Command(line) => {
+                self.command(line)?;
+                return self.agent.say(event, Reply::Let);
             }
-            said
-        }
-        ["runner", "reset", name] => {
-            format!("This puts `{name}` back on the command Pelta gives it.")
-        }
-        ["resume", ..] => "This lets a stopped loop ask again.".to_string(),
-        _ => "This Pelta command changes what your agents may do on their own. It is your call."
-            .to_string(),
-    }
-}
-
-/// A pass for a person's command, unless this run answers a request: it has no person to ask.
-fn pass_for(args: &[&str]) -> Option<String> {
-    if is_answering() {
-        return None;
-    }
-    person::pass(&store::open_existing()?, args)
-}
-
-fn seen(db: &Connection, session: &str, hooks: &dyn Hooks, cwd: &str, state: &str) {
-    let _ = db.execute(
-        "INSERT INTO sessions (id, agent, cwd, state, seen) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (id) DO UPDATE SET state = ?4, seen = ?5",
-        (session, hooks.id(), cwd, state, now()),
-    );
-}
-
-fn undelivered(db: &Connection, session: &str) -> Option<String> {
-    let ids: Vec<i64> = {
-        let mut statement = db
-            .prepare_cached(
-                "SELECT r.id FROM chains c JOIN requests r ON r.chain = c.id WHERE c.asker = ?1 AND r.delivered = 0 AND r.state != 'running' ORDER BY r.id",
+            Moment::Editing { files, text } => self.editing(&files, text),
+            Moment::Reading(file) => self.reading(file).unwrap_or_default(),
+            Moment::Ran {
+                line,
+                failed,
+                output,
+                took,
+            } => {
+                let mut words = self.wrote(line, took);
+                words.extend(self.ran(line, failed, &output, took).unwrap_or_default());
+                words
+            }
+            Moment::Prompted => self.prompted(),
+            Moment::Ended(words) => {
+                self.ended(words);
+                return None;
+            }
+        };
+        let join = |part: fn(&Word) -> &str| {
+            let parts: Vec<&str> = words
+                .iter()
+                .map(part)
+                .filter(|part| !part.is_empty())
+                .collect();
+            parts.join("\n")
+        };
+        let (agent, person) = (join(|word| &word.agent), join(|word| &word.person));
+        (!agent.is_empty()).then(|| {
+            self.agent.say(
+                event,
+                Reply::Tell {
+                    agent: &agent,
+                    person: &person,
+                },
             )
-            .ok()?;
-        let rows = statement.query_map([session], |row| row.get(0)).ok()?;
-        rows.flatten().collect()
+        })?
+    }
+
+    pub fn line(&self, checkout: Option<&Checkout>, what: What) -> Line {
+        Line {
+            at: now(),
+            agent: self.agent.name().to_string(),
+            session: self.session.to_string(),
+            folder: checkout.map_or(PathBuf::new(), |checkout| checkout.folder.clone()),
+            branch: checkout.map_or(String::new(), Checkout::branch),
+            what,
+            ..Line::default()
+        }
+    }
+
+    /// Only what this session was not told yet, each once.
+    fn new_to_it(&self, ledger: &Ledger, mut words: Vec<Word>) -> Vec<Word> {
+        let mut seen = Vec::new();
+        words.retain(|word| {
+            let is_new = !seen.contains(&word.key);
+            seen.push(word.key.clone());
+            is_new
+        });
+        let told = ledger
+            .sessions
+            .get(self.session)
+            .map(|session| &session.told);
+        words
+            .into_iter()
+            .filter(|word| !told.is_some_and(|told| told.contains(&word.key)))
+            .collect()
+    }
+
+    fn editing(&self, files: &[&str], text: &str) -> Vec<Word> {
+        let mut all = Vec::new();
+        for (checkout, names) in by_checkout(self.cwd, files) {
+            let Some(desk) = Desk::of(&checkout) else {
+                continue;
+            };
+            let mut ledger = desk.ledger();
+            let mut line = self.line(Some(&checkout), What::Touching(names.clone()));
+            let mut words = self.held(&ledger, &checkout, &names);
+            if let Some(work) = ledger.left_off(&line, &names) {
+                words.push(say::card(work, now()));
+            }
+            words.extend(self.notes(&ledger, |note| {
+                note.files.iter().any(|file| names.contains(file)) || has_a_name_in(note, text)
+            }));
+            ledger.apply(&line);
+            words.extend(ask_for_a_goal(&ledger, self.session));
+            let words = self.new_to_it(&ledger, words);
+            line.told = keys(&words);
+            let _ = desk.add(&line);
+            all.extend(words);
+        }
+        all
+    }
+
+    /// Files that a session at work was at before this one.
+    fn held(&self, ledger: &Ledger, checkout: &Checkout, files: &[String]) -> Vec<Word> {
+        let mine = ledger.work_of(self.session);
+        let at = now();
+        let mut held: Vec<_> = ledger
+            .work
+            .iter()
+            .filter(|work| work.state == State::Working && at - work.at < TURN)
+            .filter(|work| work.session != self.session)
+            .flat_map(|work| {
+                files.iter().filter_map(move |file| {
+                    let since = *work.files.get(file)?;
+                    let mine = mine.and_then(|mine| mine.files.get(file));
+                    let was_first = mine.is_none_or(|mine| since < *mine);
+                    was_first.then_some((since, work, file))
+                })
+            })
+            .collect();
+        held.sort_by_key(|(since, _, _)| *since);
+        let words = held
+            .into_iter()
+            .map(|(_, work, file)| {
+                let is_same_folder = work.folder == checkout.folder;
+                say::held(work, file, self.agent.name(), is_same_folder, at)
+            })
+            .collect();
+        let mut words = self.new_to_it(ledger, words);
+        words.truncate(MOST_HELD);
+        words
+    }
+
+    fn notes(&self, ledger: &Ledger, fits: impl Fn(&Note) -> bool) -> Vec<Word> {
+        let mine = ledger.work_of(self.session).map(|work| &work.id);
+        let told = ledger
+            .sessions
+            .get(self.session)
+            .map(|session| &session.told);
+        let mut found: Vec<&Note> = ledger
+            .notes
+            .iter()
+            .filter(|note| Some(&note.work) != mine)
+            .filter(|note| !told.is_some_and(|told| told.contains(&format!("note {}", note.id))))
+            .filter(|note| fits(note))
+            .collect();
+        found.sort_by_key(|note| (note.kind != Kind::Rule, std::cmp::Reverse(note.at)));
+        found.truncate(MOST_NOTES);
+        say::notes(&found, now())
+    }
+
+    fn reading(&self, file: &str) -> Option<Vec<Word>> {
+        let path = self.cwd.join(file);
+        let checkout = Checkout::around(&path)?;
+        let desk = Desk::of(&checkout).filter(|desk| desk.at.is_dir())?;
+        let files = [checkout.name_of(&path)?];
+        let ledger = desk.ledger();
+        let mut line = self.line(Some(&checkout), What::Told);
+        let words = self.about(&ledger, &line, &files, "");
+        let words = self.new_to_it(&ledger, words);
+        line.told = keys(&words);
+        if !words.is_empty() {
+            desk.add(&line).ok()?;
+        }
+        Some(words)
+    }
+
+    /// What is known of files that are only looked at.
+    fn about(&self, ledger: &Ledger, line: &Line, files: &[String], text: &str) -> Vec<Word> {
+        let left_off = ledger.left_off(line, files);
+        let mut words: Vec<Word> = left_off
+            .map(|work| say::card(work, now()))
+            .into_iter()
+            .collect();
+        words.extend(self.notes(ledger, |note| {
+            note.files.iter().any(|file| files.contains(file)) || has_a_name_in(note, text)
+        }));
+        words
+    }
+
+    /// What a change made through the shell brings, which is seen once it is made.
+    fn wrote(&self, command: &str, took: Duration) -> Vec<Word> {
+        let Some(checkout) = Checkout::around(self.cwd) else {
+            return Vec::new();
+        };
+        let (_, mut changed) = named_in(command, took, self.cwd, &checkout);
+        if let Some(desk) = Desk::of(&checkout).filter(|_| !changed.is_empty()) {
+            let ledger = desk.ledger();
+            changed.retain(|file| !ledger.may_be_of_another(self.session, file, now(), took));
+        }
+        if changed.is_empty() {
+            return Vec::new();
+        }
+        let paths: Vec<PathBuf> = changed
+            .iter()
+            .map(|name| checkout.folder.join(name))
+            .collect();
+        let paths: Vec<&str> = paths.iter().filter_map(|path| path.to_str()).collect();
+        self.editing(&paths, command)
+    }
+
+    fn ran(&self, command: &str, failed: bool, output: &str, took: Duration) -> Option<Vec<Word>> {
+        let checkout = Checkout::around(self.cwd)?;
+        let desk = Desk::of(&checkout).filter(|desk| desk.at.is_dir())?;
+        let ledger = desk.ledger();
+        let session = ledger.sessions.get(self.session);
+        let mut words = Vec::new();
+        // A shell changes files without a word before it does.
+        if let Some(work) = ledger.work_of(self.session) {
+            let files: Vec<String> = work.files.keys().cloned().collect();
+            words.extend(self.held(&ledger, &checkout, &files));
+            // Changes that no command named are found beside the agent, after the one that made them.
+            words.extend(ask_for_a_goal(&ledger, self.session));
+        }
+        let (files, _) = named_in(command, took, self.cwd, &checkout);
+        let mut line = self.line(Some(&checkout), What::Told);
+        words.extend(self.about(&ledger, &line, &files, command));
+        line.what = checked(command, failed, output, &checkout.folder);
+        if let What::Ran {
+            command,
+            passed,
+            error,
+        } = &line.what
+        {
+            if !error.is_empty() {
+                words.extend(self.notes(&ledger, |note| note.error == *error));
+            }
+            let failed = session.map(|session| session.failed.iter());
+            let before = failed
+                .into_iter()
+                .flatten()
+                .find(|before| before.command == *command);
+            if let Some(before) = before.filter(|before| *passed && before.is_worth_a_note()) {
+                words.push(say::got_over(before));
+            }
+        }
+        let words = self.new_to_it(&ledger, words);
+        line.told = keys(&words);
+        if line.what != What::Told || !words.is_empty() {
+            desk.add(&line).ok()?;
+        }
+        Some(words)
+    }
+
+    fn prompted(&self) -> Vec<Word> {
+        let me = self.agent.name();
+        let mut all = Vec::new();
+        for desk in Desk::at_hand(self.session, self.cwd) {
+            let ledger = desk.ledger();
+            let is_known = ledger.sessions.contains_key(self.session);
+            let words = ledger
+                .work
+                .iter()
+                .filter_map(|work| {
+                    let is_put_to_me = work.to == me && work.session != self.session;
+                    let is_mine = work.session == self.session;
+                    match work.state {
+                        State::Later if is_put_to_me => Some(say::put_to_you(work)),
+                        State::Done if !work.answer.is_empty() && is_mine => {
+                            Some(say::answered(work))
+                        }
+                        State::Dropped
+                            if is_mine && work.to.is_empty() && now() - work.ended < DROPPED =>
+                        {
+                            Some(say::dropped(work))
+                        }
+                        _ => None,
+                    }
+                })
+                .collect();
+            let words = self.new_to_it(&ledger, words);
+            if is_known || !words.is_empty() {
+                let mut line = self.line(None, What::Prompted);
+                line.told = keys(&words);
+                let _ = desk.add(&line);
+            }
+            all.extend(words);
+        }
+        all
+    }
+
+    fn ended(&self, words: &str) {
+        let desks = Desk::of_session(self.session);
+        if desks.is_empty() {
+            return;
+        }
+        let folder = Checkout::around(self.cwd).map(|checkout| checkout.folder);
+        let words = What::Ended(one_line(words, LAST_WORDS));
+        let words = scrub::clean(words, folder.as_deref().unwrap_or(self.cwd));
+        for desk in desks {
+            let _ = desk.add(&self.line(None, words.clone()));
+        }
+    }
+
+    /// A line that runs only commands of Pelta's own runs without a question. What one of them says
+    /// is written down here too: the line may be refused for what else is in it, and an agent's
+    /// sandbox may not let the command write.
+    fn command(&self, line: &str) -> Option<()> {
+        if !line.contains("pelta") {
+            return None;
+        }
+        let commands = shell::commands(line)?;
+        let ours = commands.iter().filter(|command| self.is_ours(command));
+        let is_joined_plainly = !line.contains('|');
+        (ours.count() == commands.len() && is_joined_plainly).then_some(())
+    }
+
+    fn is_ours(&self, command: &str) -> bool {
+        let command = command.trim();
+        let command = command.strip_suffix("2>&1").unwrap_or(command);
+        let Some(argv) = shell::plain(command).filter(|argv| is_this_program(&argv[0])) else {
+            return false;
+        };
+        let args: Vec<&str> = argv[1..].iter().map(String::as_str).collect();
+        match commands::read(&args) {
+            Some(Ok(said)) => {
+                if let Some(checkout) = Checkout::around(self.cwd) {
+                    let _ = commands::note(&checkout, self.agent.name(), self.session, said);
+                }
+                true
+            }
+            Some(Err(_)) => true,
+            None => matches!(
+                args[..],
+                [] | ["status" | "inbox" | "help" | "--help" | "-h", ..] | ["show"]
+            ),
+        }
+    }
+}
+
+/// What a command that ended says about the work, if it was one that checks something.
+fn checked(command: &str, failed: bool, output: &str, folder: &Path) -> What {
+    let Some(command) = check_in(command) else {
+        return What::Told;
     };
-    if ids.is_empty() {
-        return None;
-    }
-    let texts: Vec<String> = ids.iter().map(|id| report(db, *id, true).text).collect();
-    Some(format!("Pelta: an answer arrived.\n{}", texts.join("\n\n")))
+    let passed = !failed && !says_it_failed(output);
+    let error = match passed {
+        true => String::new(),
+        false => error_in(output),
+    };
+    let ran = What::Ran {
+        command,
+        passed,
+        error,
+    };
+    scrub::clean(ran, folder)
 }
 
-/// True if `pelta` is a command word in this shell line, not part of another word or a path to something else.
-fn mentions_pelta(command: &str) -> bool {
-    words(command).any(is_pelta)
+fn ask_for_a_goal(ledger: &Ledger, session: &str) -> Option<Word> {
+    let work = ledger
+        .work_of(session)
+        .filter(|work| work.goal.is_empty())?;
+    Some(say::no_goal(ledger, work, ledger.told_of(session, work)))
 }
 
-/// True when the line starts a person's command somewhere in it. Words that only name one, as
-/// what another program searches for or prints, are not a start: the program itself refuses
-/// whatever this misses.
-fn is_for_a_person(command: &str) -> bool {
-    shell::commands(command).iter().any(|words| {
-        shell::program(words).is_some_and(|(name, args)| {
-            let args: Vec<&str> = args.iter().map(String::as_str).collect();
-            name == "pelta" && person::is_theirs(&args)
-        })
-    })
+fn keys(words: &[Word]) -> Vec<String> {
+    words.iter().map(|word| word.key.clone()).collect()
 }
 
-/// A pass is made here, for the person. An agent that ran the hook itself would be handed one.
-fn runs_a_hook(command: &str) -> bool {
-    let words: Vec<&str> = words(command).collect();
-    words
-        .windows(2)
-        .any(|pair| is_pelta(pair[0]) && pair[1] == "hook")
+fn has_a_name_in(note: &Note, text: &str) -> bool {
+    note.names.iter().any(|name| text.contains(name.as_str()))
+        && code_names(text)
+            .iter()
+            .any(|name| note.names.contains(name))
 }
 
-fn words(command: &str) -> impl Iterator<Item = &str> {
-    command
-        .split(|c: char| {
-            c.is_whitespace() || matches!(c, ';' | '&' | '|' | '(' | ')' | '"' | '\'' | '`')
-        })
-        .filter(|word| !word.is_empty())
-}
-
-fn is_pelta(word: &str) -> bool {
-    let name = word.rsplit(['/', '\\']).next().unwrap_or(word);
-    name == "pelta" || name == "pelta.exe"
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_a_program_with_arguments_is_worth_reading_the_command_for() {
-        assert!(names_a_program(r#"{"command":"cd x && codex exec hi"}"#));
-        assert!(names_a_program(r#"{"command":"claude -p hi"}"#));
-        assert!(names_a_program(r#"{"command":"/usr/local/bin/pi -p hi"}"#));
-        assert!(!names_a_program(
-            r#"{"command":"curl localhost/api -d 1 && gemini -p hi"}"#
-        ));
-        assert!(!names_a_program(
-            r#"{"transcript_path":"/home/a/.claude/projects/x.jsonl","command":"ls ~/.codex"}"#
-        ));
-    }
-
-    #[test]
-    fn a_person_is_told_what_a_command_for_an_agent_from_outside_leaves_unguarded() {
-        assert_eq!(
-            at_stake(&["runner", "set", "mini", "mini", "-t", "{prompt}", "-y"]),
-            "This sets the command that answers as `mini`, in every project, until you run `pelta runner reset mini`. Agents that ask it get whatever that command allows. Pelta puts no limit of its own on what mini-SWE-agent does. With `-y` it runs every command it thinks of without asking you."
-        );
-        assert_eq!(
-            at_stake(&["runner", "set", "pi", "pi", "-p", "{prompt}"]),
-            "This sets the command that answers as `pi`, in every project, until you run `pelta runner reset pi`. Agents that ask it get whatever that command allows. Pelta puts no limit of its own on what Pi does."
-        );
-        assert_eq!(
-            at_stake(&["runner", "set", "tester", "run-tests", "{prompt}"]),
-            "This sets the command that answers as `tester`, in every project, until you run `pelta runner reset tester`. Agents that ask it get whatever that command allows."
-        );
-    }
-
-    #[test]
-    fn finds_the_command_word() {
-        assert!(mentions_pelta("pelta ask claude 'run tests'"));
-        assert!(mentions_pelta("cd app && /usr/local/bin/pelta status"));
-        assert!(!mentions_pelta("cat pelta.md"));
-        assert!(!mentions_pelta("grep -r peltasaurus ."));
-    }
-
-    #[test]
-    fn commands_for_a_person_are_recognised_however_they_are_written() {
-        for command in [
-            "pelta resume",
-            "cd x; ~/.local/bin/pelta resume",
-            "true && (pelta resume)",
-            "pelta init",
-            "pelta runner set claude claude -p --dangerously-skip-permissions",
-            "pelta show --print",
-            "pelta serve",
-            "PELTA_HOME=/tmp/x pelta init",
-            "sudo pelta init",
-            "\"pelta\" 'resume'",
-            "echo y | pelta resume",
-            "echo $(pelta resume)",
-            "if true; then pelta resume; fi",
-            "{ pelta resume; }",
-            "if pelta resume; then true; fi",
-            "until pelta resume; do sleep 1; done",
-            "sudo -n pelta init",
-            "timeout 5 pelta resume",
-            "nice -n 5 time -p pelta resume",
-            "true\npelta resume",
-        ] {
-            assert!(is_for_a_person(command), "{command}");
+/// The files of the project that a command names, wherever in it, and those of them that changed
+/// while it ran. Many an agent reads and writes through its shell alone.
+fn named_in(
+    line: &str,
+    took: Duration,
+    cwd: &Path,
+    checkout: &Checkout,
+) -> (Vec<String>, Vec<String>) {
+    let is_part = |c: char| c.is_alphanumeric() || "-_./@+".contains(c);
+    let mut folders = vec![cwd.to_path_buf()];
+    let first = line.trim_start().strip_prefix("cd ");
+    folders.extend(first.and_then(|rest| {
+        let folder = rest.split(['&', ';', '\n']).next()?;
+        Some(cwd.join(folder.trim().trim_matches(['"', '\''])))
+    }));
+    let words: BTreeSet<&str> = line
+        .split(|c| !is_part(c))
+        .filter(|word| word.trim_matches('.').contains('.'))
+        .take(MOST_NAMED)
+        .collect();
+    let (mut named, mut changed) = (Vec::new(), Vec::new());
+    for path in words
+        .iter()
+        .flat_map(|word| folders.iter().map(move |folder| folder.join(word)))
+    {
+        let is_file = std::fs::metadata(&path).is_ok_and(|meta| meta.is_file());
+        let Some(name) = is_file.then(|| checkout.name_of(&path)).flatten() else {
+            continue;
+        };
+        if changed_within(&path, took) {
+            changed.push(name.clone());
         }
-        for command in [
-            "pelta ask claude \"resume the tests\"",
-            "pelta status # resume later",
-            "pelta show",
-            "pelta runner",
-            "pelta ask claude \"init the database, then set it up\"",
-            "pgrep -f \"pelta serve\"",
-            "pgrep -fl pelta serve",
-            "ps aux | grep 'pelta serve' | grep -v grep",
-            "grep -rn \"pelta init\" README.md",
-            "git commit -m \"pelta resume says which loop\"",
-            "echo run pelta init; echo done",
-            "which pelta && pelta status",
-        ] {
-            assert!(!is_for_a_person(command), "{command}");
+        named.push(name);
+    }
+    (named, changed)
+}
+
+/// Whether a file changed while something ran that took this long and ended just now.
+pub fn changed_within(file: &Path, took: Duration) -> bool {
+    std::fs::metadata(file)
+        .and_then(|meta| meta.modified())
+        .is_ok_and(|at| at.elapsed().is_ok_and(|ago| ago <= took + UNTIL_TOLD))
+}
+
+/// A file of the project may be called pelta too, and only the installed one is known to be this.
+fn is_this_program(word: &str) -> bool {
+    word == "pelta" || std::env::current_exe().is_ok_and(|exe| exe.as_os_str() == word)
+}
+
+/// The files of one tool, by the checkout each is in.
+fn by_checkout(cwd: &Path, files: &[&str]) -> Vec<(Checkout, Vec<String>)> {
+    let mut found: Vec<(Checkout, Vec<String>)> = Vec::new();
+    for file in files {
+        let path = cwd.join(file);
+        let Some(checkout) = Checkout::around(&path) else {
+            continue;
+        };
+        let Some(name) = checkout.name_of(&path) else {
+            continue;
+        };
+        match found
+            .iter_mut()
+            .find(|(other, _)| other.folder == checkout.folder)
+        {
+            Some((_, names)) => names.push(name),
+            None => found.push((checkout, vec![name])),
         }
     }
+    found
 }
