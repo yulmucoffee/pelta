@@ -4,8 +4,11 @@
 
 use crate::core::checkout::Checkout;
 use crate::core::desk::Desk;
-use crate::core::work::{Kind, Note};
+use crate::core::team::Others;
+use crate::core::wire::{Shared, Stage as Progress};
+use crate::core::work::{id_of, Kind, Note};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -13,12 +16,28 @@ pub use crate::core::work::{State as Stage, Work as Job};
 
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Told {
+    pub mine: Records,
+    /// Whoever shares this project with the person at this computer.
+    pub mates: Vec<Mate>,
+}
+
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Mate {
+    /// What tells this one from the others.
+    pub name: String,
+    /// The name they gave themselves, which is likely the one on their commits.
+    pub signs_as: String,
+    pub records: Records,
+}
+
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Records {
     pub work: Vec<Job>,
     pub notes: Vec<Note>,
 }
 
 /// When the records of a project were last written to.
-pub type Written = [Option<SystemTime>; 2];
+pub type Written = [Option<SystemTime>; 3];
 
 /// `None` where no agent has told anything yet.
 pub fn desk(folder: &Path) -> Option<Desk> {
@@ -26,7 +45,7 @@ pub fn desk(folder: &Path) -> Option<Desk> {
 }
 
 pub fn written(desk: &Desk) -> Written {
-    [desk.journal(), desk.ledger_file()]
+    [desk.journal(), desk.ledger_file(), Others::file(desk)]
         .map(|file| file.metadata().and_then(|meta| meta.modified()).ok())
 }
 
@@ -36,11 +55,72 @@ impl Told {
         let mut work = desk.past();
         work.extend(ledger.work);
         Told {
-            work,
-            notes: ledger.notes,
+            mine: Records {
+                work,
+                notes: ledger.notes,
+            },
+            mates: mates(desk),
         }
     }
 
+    pub fn drawn(&self) -> Value {
+        let mates = self.mates.iter().map(|mate| {
+            let mut drawn = mate.records.drawn();
+            drawn["name"] = json!(mate.name);
+            drawn["known"] = json!(mate.signs_as);
+            drawn
+        });
+        let mut drawn = self.mine.drawn();
+        drawn["mates"] = mates.collect();
+        drawn
+    }
+}
+
+/// Several computers of one person are one, but for a name that came from a new one: that may be
+/// someone else.
+fn mates(desk: &Desk) -> Vec<Mate> {
+    let others = Others::of(desk).unwrap_or_default();
+    let mut mates: BTreeMap<String, Mate> = BTreeMap::new();
+    for (id, person) in &others.people {
+        let mate = mates.entry(person.called()).or_insert_with(|| Mate {
+            name: person.called(),
+            signs_as: person.state.name.clone(),
+            ..Mate::default()
+        });
+        let work = person.state.work.iter().map(|shared| job(id, shared));
+        mate.records.work.extend(work);
+    }
+    mates.into_values().collect()
+}
+
+fn job(person: &str, shared: &Shared) -> Job {
+    Job {
+        id: id_of(&[
+            person,
+            &shared.branch,
+            &shared.goal,
+            &shared.began.to_string(),
+        ]),
+        agent: shared.agent.clone(),
+        branch: shared.branch.clone(),
+        goal: shared.goal.clone(),
+        topic: shared.topic.clone(),
+        blocked: shared.blocked.clone(),
+        state: match shared.stage {
+            Progress::Working => Stage::Working,
+            Progress::Paused => Stage::Yours,
+            Progress::Done => Stage::Done,
+        },
+        began: shared.began,
+        at: shared.at,
+        files: shared.files.clone(),
+        touched: shared.files.clone(),
+        was_seen: true,
+        ..Job::default()
+    }
+}
+
+impl Records {
     /// Why it was given up, where someone wrote that down.
     pub fn why(&self, job: &Job) -> &str {
         self.notes
@@ -50,7 +130,7 @@ impl Told {
     }
 
     /// What is over is drawn from the tasks, so the page is told of the rest.
-    pub fn drawn(&self) -> Value {
+    fn drawn(&self) -> Value {
         let work = self.work.iter().filter(|job| !job.state.is_over());
         json!({
             "work": work.map(|job| json!({

@@ -22,58 +22,67 @@ const todayFrom = (now) => dayOf(now, -1, new Date(now * 1000).getHours() < 12 ?
 
 /** A task is live while an agent says so, or else while its last commit is minutes old. One left for a week waits for nothing more. */
 function tasksOf(project, now) {
-  const work = project.work || { tasks: [], releases: [] };
+  const work = project.work || { tasks: [], releases: [] }, mates = new Map(project.told.mates.map((mate) => [mate.name, mate]));
   const tasks = work.tasks.map((task, i) => {
     const last = task.parts.at(-1)[1], left = task.state === 'open' && last < weekFrom(now), state = left ? 'left' : task.state;
     const live = (state === 'open' || state === 'direct') && (task.working ?? now - last <= LIVE);
     const parts = live ? [...task.parts.slice(0, -1), [task.parts.at(-1)[0], now]] : task.parts;
-    const job = task.of && project.told.work.find((some) => some.id === task.of);
-    const one = { ...task, job, id: `${project.folder}|${i}`, project, state, parts, last, live, start: parts[0][0], end: live || state === 'open' ? now : last, marks: [] };
+    const job = task.of && (task.person ? mates.get(task.person) : project.told).work.find((some) => some.id === task.of);
+    const one = { ...task, job, tone: isTogether() ? `person ${task.person || ''}` : task.agent, id: `${project.folder}|${i}`, project, state, parts, last, live, start: parts[0][0], end: live || state === 'open' ? now : last, marks: [] };
     if (state === 'merged') one.marks.push({ at: last, kind: 'done', text: task.title });
     if (state === 'dropped') one.marks.push({ at: last, kind: 'drop', text: task.title, why: task.why });
-    return one;
+    return one.person && !isTogether() ? null : one;
   });
   for (const release of work.releases) tasks[release.task]?.marks.push({ at: release.at, kind: 'ship', text: release.name });
-  return tasks;
+  return tasks.filter(Boolean);
 }
 
 const overlap = (a, b) => a.start < b.end && b.start < a.end;
-/** Which tasks ran beside the others of their topic. There is room for one at a time, and the longest say the most. */
+/** Which tasks ran beside the others of their topic. There is room for one at a time. A teammate's is told apart from mine first, and then the longest say the most. */
 function branchesOf(tasks) {
   const branches = [];
-  for (const task of [...tasks].sort((a, b) => b.end - b.start - (a.end - a.start) || b.start - a.start)) {
-    if (task.end - task.start < BRANCH) break;
-    if (task.state !== 'direct' && !branches.some((other) => overlap(task, other)) && tasks.some((other) => other !== task && !branches.includes(other) && overlap(task, other))) branches.push(task);
+  const isApart = (task) => Boolean(task.person) && tasks.some((other) => other.person !== task.person);
+  for (const task of [...tasks].sort((a, b) => isApart(b) - isApart(a) || b.end - b.start - (a.end - a.start) || b.start - a.start)) {
+    // What a teammate does beside me never hides on my line, however short it is and whoever else is there.
+    if (isApart(task) && tasks.some((other) => other.person !== task.person && !branches.includes(other) && overlap(task, other))) {
+      task.lane = 1;
+      while (branches.some((other) => other.lane === task.lane && overlap(task, other))) task.lane++;
+      branches.push(task);
+      continue;
+    }
+    if (task.end - task.start < BRANCH) continue;
+    if (task.state !== 'direct' && !branches.some((other) => overlap(task, other)) && tasks.some((other) => other !== task && !branches.includes(other) && overlap(task, other))) { task.lane = 1; branches.push(task); }
   }
   return branches;
 }
 
 /** One line for all of these tasks: where there was work, where it rested, and what ran beside it. */
 function rowOf(key, tasks, now, rest = ENDED) {
-  const branches = new Set(branchesOf(tasks)), stretches = [];
+  const branches = new Set(branchesOf(tasks)), stretches = [], trunk = tasks.find((task) => !branches.has(task))?.tone;
   for (const task of tasks) {
     task.branch = branches.has(task);
+    task.apart = task.branch && Boolean(task.person);
     // A branch leaves its line and comes back to it, so the line reaches at least from the one to the other.
-    if (task.branch) for (const at of task.state === 'merged' ? [task.start, task.end] : [task.start]) stretches.push({ from: at, to: at, agent: task.agent });
-    else for (const [from, to] of task.parts) stretches.push({ from, to, agent: task.agent });
+    if (task.branch) for (const at of task.state === 'merged' ? [task.start, task.end] : [task.start]) stretches.push({ from: at, to: at, tone: task.apart ? trunk : task.tone });
+    else for (const [from, to] of task.parts) stretches.push({ from, to, tone: task.tone });
   }
   stretches.sort((a, b) => a.from - b.from);
   const line = [];
   let reached = null;
-  for (const { from, to, agent } of stretches) {
+  for (const { from, to, tone } of stretches) {
     const last = line.at(-1);
     if (reached && from > reached.to && from - reached.to <= rest) {
       const wasShort = from - reached.to <= REST;
-      if (wasShort && last?.agent === agent && !last.rest) last.to = from;
-      else line.push({ from: reached.to, to: from, agent: reached.agent, rest: !wasShort });
+      if (wasShort && last?.tone === tone && !last.rest) last.to = from;
+      else line.push({ from: reached.to, to: from, tone: reached.tone, rest: !wasShort });
     }
     const open = line.at(-1);
-    if (open && !open.rest && open.agent === agent && from <= open.to) open.to = Math.max(open.to, to);
-    else line.push({ from, to, agent });
-    if (!reached || to >= reached.to) reached = { to, agent };
+    if (open && !open.rest && open.tone === tone && from <= open.to) open.to = Math.max(open.to, to);
+    else line.push({ from, to, tone });
+    if (!reached || to >= reached.to) reached = { to, tone };
   }
   const waits = tasks.some((task) => task.state === 'open' && !task.branch);
-  if (waits && reached.to < now) line.push({ from: reached.to, to: now, agent: reached.agent, rest: true });
+  if (waits && reached.to < now) line.push({ from: reached.to, to: now, tone: reached.tone, rest: true });
   const newestFirst = [...tasks].sort((a, b) => b.last - a.last);
   return { key, tasks: newestFirst, line, branches: [...branches], last: newestFirst[0].last, start: Math.min(...tasks.map((task) => task.start)), end: Math.max(...tasks.map((task) => task.end)) };
 }
@@ -85,20 +94,20 @@ function rowsOf(tasks, now) {
   return rows.sort((a, b) => weight(b) - weight(a));
 }
 
-/** All that one agent did in a project, on one line. */
+/** All that one agent or person did in a project, on one line. */
 const wholeOf = (tasks, now) => rowOf(`${tasks[0].project.folder}|all|${tasks[0].by}`, tasks.map((task) => ({ ...task })), now);
 const newest = (some) => Math.max(0, ...some.map((one) => one.last));
 
-/** The rows as far back as there are tasks, by project or by agent. */
+/** The rows as far back as there are tasks, by project, or else by agent, or by person where several share. */
 function groupsOf(projects, by, now) {
   const groups = new Map();
   for (const project of projects) {
     const tasks = tasksOf(project, now).filter((task) => task.end >= farFrom(now));
-    const keys = by === 'project' ? [project.folder] : [...new Set(tasks.map((task) => task.agent))];
+    const keys = by === 'project' ? [project.folder] : [...new Set(tasks.map(ownerOf))];
     for (const key of keys) {
-      const some = by === 'project' ? tasks : tasks.filter((task) => task.agent === key).map((task) => ({ ...task, by: key || 'me' }));
+      const some = by === 'project' ? tasks : tasks.filter((task) => ownerOf(task) === key).map((task) => ({ ...task, by: key || 'me' }));
       if (!some.length) continue;
-      const group = groups.get(key) || { key, by, project: by === 'project' ? project : null, agent: by === 'agent' ? key : null, parts: [] };
+      const group = groups.get(key) || { key, by, project: by === 'project' ? project : null, owner: by === 'agent' ? key : null, parts: [] };
       group.parts.push(some);
       groups.set(key, group);
     }
@@ -117,7 +126,7 @@ function yearsOf(projects, by, now) {
     for (const [hour, agent, n] of project.work?.hours || []) {
       const at = hour * HOUR;
       if (at < from) continue;
-      const key = by === 'project' ? project.folder : agent;
+      const key = by === 'project' ? project.folder : isTogether() ? 'person ' : agent;
       const one = found.get(key) || { key, by, project: by === 'project' ? project : null, days: new Set(), agents: new Map(), weeks: [] };
       one.days.add(dayOf(at));
       one.agents.set(agent, (one.agents.get(agent) || 0) + n);
@@ -133,9 +142,9 @@ function yearsOf(projects, by, now) {
     const last = days.at(-1), live = last >= dayOf(now, -1);
     parts.at(-1)[1] = live ? now : Math.min(last + DAY, now);
     const agent = [...one.agents].sort((a, b) => b[1] - a[1])[0][0];
-    const task = { id: `year ${one.key}`, project: one.project, agent, parts, start: days[0], last, end: parts.at(-1)[1], state: 'direct', marks: [] };
+    const task = { tone: isTogether() ? 'person ' : agent, id: `year ${one.key}`, project: one.project, agent, parts, start: days[0], last, end: parts.at(-1)[1], state: 'direct', marks: [] };
     const row = { ...rowOf(task.id, [task], now, Infinity), year: true, since: live ? days[0] : null };
-    return { key: one.key, by, project: one.project, agent: by === 'agent' ? one.key : null, last, rows: [row] };
+    return { key: one.key, by, project: one.project, owner: by === 'agent' ? one.key : null, last, rows: [row] };
   }).sort((a, b) => b.last - a.last || b.rows[0].start - a.rows[0].start);
 }
 

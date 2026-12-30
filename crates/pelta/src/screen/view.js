@@ -5,7 +5,20 @@ const AGENTS = {
   antigravity: ['Antigravity', 'light-dark(#179f94,#2fa896)'],
 };
 const nameOf = (agent) => (agent ? own(AGENTS, agent)?.[0] || agent : T.me);
-const colorOf = (agent) => own(AGENTS, agent || '')?.[1] || 'light-dark(#8a8a8a,#8f8f8f)';
+/** A line has the colour of its agent, or of its person where several share. I am the one in ink. */
+const PEOPLE = ['light-dark(#8347d8,#a97bf0)', 'light-dark(#0a86b8,#3fb2df)', 'light-dark(#c23f86,#e573ad)', 'light-dark(#8a6d00,#c9a62b)'];
+const mates = () => [...new Set(D.projects.flatMap((project) => project.told.mates.map((mate) => mate.name)))].sort();
+/** A name that came from another computer than before may be someone else, so it says so. */
+const called = (person) => {
+  const mate = D.projects.flatMap((project) => project.told.mates).find((one) => one.name === person);
+  return mate && mate.known !== person ? T.elsewhere(mate.known) : person;
+};
+const isTogether = () => state.together && mates().length > 0;
+const ownerOf = (task) => (isTogether() ? task.tone : task.agent);
+const colorOf = (tone) => {
+  if (!tone?.startsWith('person ')) return own(AGENTS, tone || '')?.[1] || 'light-dark(#8a8a8a,#8f8f8f)';
+  return tone === 'person ' ? 'var(--ink)' : PEOPLE[mates().indexOf(tone.slice(7)) % PEOPLE.length];
+};
 const TONES = { done: 'var(--green)', ship: 'var(--dim)', drop: 'var(--red)' };
 const ICONS = {
   done: 'M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0M8.4 12.2l2.5 2.5 4.9-5',
@@ -32,7 +45,7 @@ const HOME = { open: null, row: null, settings: false };
 
 const $ = (id) => document.getElementById(id);
 /** `end` is the time that stands where now does while the timeline has not been moved. `head` is the time the upright line was put on. `near` is the span before the year, which has no other time to show. */
-const state = { ...HOME, span: TODAY, near: TODAY, end: null, head: null, by: 'project', all: false, whole: false, learned: false, hover: null };
+const state = { ...HOME, span: TODAY, near: TODAY, end: null, head: null, by: 'project', together: true, who: null, all: false, whole: false, learned: false, hover: null };
 let D = null, scene = null;
 
 function h(tag, props, ...kids) {
@@ -53,6 +66,7 @@ function icon(name, color) {
   el.append(s('path', { d: ICONS[name] }));
   return el;
 }
+const face = (person) => h('span', { class: 'face', style: `--own:${colorOf(`person ${person}`)}`, 'aria-hidden': 'true' }, [...person][0]);
 const logo = (agent) => h('i', { class: `logo ${own(AGENTS, agent || '') ? agent : 'other'}`, 'aria-hidden': 'true' });
 /** An element made once for each key and kept, so focus and movement last while the data changes. */
 function keep(parent, items, make, fill) {
@@ -117,7 +131,7 @@ function place() {
   const scales = scalesOf(now, D.projects), scale = scales[state.span], left = scale(endNow(now)) - 1, right = left + 1 / nowAt(narrow);
   // What is older than a week has a place only while it is in view.
   const isNear = (task) => task.end >= weekFrom(now) || (scale(task.end) > left && scale(task.start) < right), has = (row) => row.tasks.some(isNear);
-  const laneOf = (row) => (!isYear && row.branches.some(isNear) ? LANE : 0);
+  const laneOf = (row) => (isYear ? 0 : LANE * Math.max(0, ...row.branches.filter(isNear).map((task) => task.lane)));
   const groups = (isYear ? year : week.map((group) => ({ ...group, rows: group.rows.filter(has), whole: group.whole.filter(has) }))).filter((group) => group.rows.length);
   const opened = state.open && (groups.find((group) => group.key === state.open) || [...week, ...year].find((group) => group.key === state.open));
   if (state.open && !opened) state.open = null;
@@ -133,8 +147,9 @@ function place() {
   if (opened) {
     const rows = groups.includes(opened) ? groups.find((group) => group === opened).rows : [], gap = rows.length > ROWS && !narrow ? 40 : 64;
     let y = 52;
-    for (const row of rows.slice(0, state.all ? undefined : ROWS)) { put(opened, row, y, !isYear && gap === 64); y += gap + laneOf(row); }
-    hidden = Math.max(0, rows.length - ROWS);
+    const shown = state.all ? rows : fitting(rows);
+    for (const row of shown) { put(opened, row, y, !isYear && gap === 64); y += gap + laneOf(row); }
+    hidden = rows.length - fitting(rows).length;
     height = y - gap + 52 + lineUp;
   } else if (isYear) {
     const gap = narrow ? 56 : 36;
@@ -143,7 +158,7 @@ function place() {
   } else {
     const gap = narrow ? 56 : 32;
     for (const group of groups.slice(0, state.all ? undefined : PROJECTS)) {
-      const rows = (group.by === 'agent' ? group.whole : group.rows).slice(0, ROWS);
+      const rows = fitting(group.by === 'agent' ? group.whole : group.rows);
       let y = 52;
       for (const row of rows) { put(group, row, height + y, false); y += gap + laneOf(row); }
       const tall = y - gap + 28 + lineUp;
@@ -227,8 +242,8 @@ function endFor(t, x, span = seen.span) {
 /** What fades where the edge of the screen comes near. */
 const roomFor = (px) => clamp((widthOf() - X(scene.now) - px) / 24, 0, 1);
 
-/** How far down a branch is: all the way once its two bends have room, and on its line where they have none. */
-const depthOf = (task) => (task.branch ? LANE * clamp((Math.min(X(task.end), widthOf() + BEND) - X(task.start) - BEND * 2.5) / 8, 0, 1) : 0);
+/** How far down a branch is: all the way once its two bends have room, and on its line where they have none. A teammate's always is. */
+const depthOf = (task) => (!task.branch ? 0 : task.apart ? LANE * task.lane : LANE * clamp((Math.min(X(task.end), widthOf() + BEND) - X(task.start) - BEND * 2.5) / 8, 0, 1));
 
 /** One icon where several would touch, with another behind it. A release says more than what went into it. */
 function marksOf(row) {
@@ -244,34 +259,41 @@ function marksOf(row) {
 
 function pathsOf(row, y) {
   const paths = [], wide = widthOf();
-  const push = (d, span, agent, extra) => paths.push({ key: `${row.key} ${paths.length}`, d, span, agent, row, ...extra });
-  const across = (from, to, agent, depth, rest, least = SHORTEST) => {
+  const push = (d, span, tone, extra) => paths.push({ key: `${row.key} ${paths.length}`, d, span, tone, row, ...extra });
+  const across = (from, to, tone, depth, rest, least = SHORTEST) => {
     const right = X(to), left = rest ? X(from) + 6 : Math.min(X(from), right - least);
     if (right < -60 || left > wide + 60 || (rest && right - left < 0)) return;
-    push(`M${Math.max(left, -60)} ${y + depth}H${rest ? right - 3 : right}`, [from, to], agent, { rest });
+    push(`M${Math.max(left, -60)} ${y + depth}H${rest ? right - 3 : right}`, [from, to], tone, { rest });
   };
-  for (const { from, to, agent, rest } of row.line) if (rest || to > from) across(from, to, agent, 0, rest); else if (!row.branches.some((task) => task.start === from || task.end === from)) across(from, to, agent, 0);
+  for (const { from, to, tone, rest } of row.line) if (rest || to > from) across(from, to, tone, 0, rest); else if (!row.branches.some((task) => task.start === from || task.end === from)) across(from, to, tone, 0);
   for (const task of row.branches) {
-    const depth = depthOf(task), own = [task.start, task.end], low = y + depth, start = X(task.start), end = X(task.end), comesBack = task.state === 'merged', k = depth / LANE;
+    const depth = depthOf(task), own = [task.start, task.end], low = y + depth, start = X(task.start), end = X(task.end), comesBack = task.state === 'merged', k = task.apart ? clamp((end - start) / BEND / 2.5, 0, 1) : depth / LANE;
     if (end < -60 || start > wide + 60) continue;
     const inner = start + BEND * k, outer = comesBack ? end - BEND * k : end;
-    if (depth) push(`M${start} ${y}C${start + BEND / 2} ${y} ${start + BEND / 2} ${low} ${inner} ${low}`, own, task.agent);
-    if (depth && comesBack) push(`M${outer} ${low}C${outer + BEND / 2} ${low} ${outer + BEND / 2} ${y} ${end} ${y}`, own, task.agent);
+    if (depth) push(`M${start} ${y}C${(start + inner) / 2} ${y} ${(start + inner) / 2} ${low} ${inner} ${low}`, own, task.tone);
+    if (depth && comesBack) push(`M${outer} ${low}C${(outer + end) / 2} ${low} ${(outer + end) / 2} ${y} ${end} ${y}`, own, task.tone);
     const within = (x) => clamp(x, Math.max(inner, -60), Math.min(outer, wide + 60));
     task.parts.forEach(([from, to], i) => {
       const left = within(X(from)), right = within(Math.max(X(to), X(from) + 3));
       const before = i ? within(X(task.parts[i - 1][1])) : null;
-      if (i && left - before > 8) push(`M${before + 6} ${low}H${left - 3}`, own, task.agent, { rest: true });
-      if (right > left || i === 0) push(`M${left} ${low}H${Math.max(right, left + 1)}`, own, task.agent);
+      if (i && left - before > 8) push(`M${before + 6} ${low}H${left - 3}`, own, task.tone, { rest: true });
+      if (right > left || i === 0) push(`M${left} ${low}H${Math.max(right, left + 1)}`, own, task.tone);
     });
     const last = within(X(task.parts.at(-1)[1]));
-    if (outer - last > 8 && (task.state === 'open' || comesBack)) push(`M${last + 6} ${low}H${outer - 3}`, own, task.agent, { rest: true });
+    if (outer - last > 8 && (task.state === 'open' || comesBack)) push(`M${last + 6} ${low}H${outer - 3}`, own, task.tone, { rest: true });
   }
   return paths;
 }
 
+/** The first rows, but never without one that something waits on: a row at rest gives way to it. */
+function fitting(rows) {
+  const waits = new Set(rows.filter((row) => headsOf(row).length));
+  let room = ROWS - waits.size;
+  return rows.filter((row) => waits.has(row) || room-- > 0);
+}
+
 /** What a task waits for: the person, or something its agent is stuck on, or else to be merged. */
-const waitOf = ({ job, state }) => (job && isBlocked(job) ? 'blocked' : job?.state === 'yours' ? 'yours' : state === 'open' ? 'merge' : null);
+const waitOf = ({ job, state, person }) => (job && isBlocked(job) ? 'blocked' : job?.state === 'yours' && !person ? 'yours' : state === 'open' ? 'merge' : null);
 /** What a row has where now is, on its line and on a branch: an agent at work, or work that waits. */
 function headsOf(row) {
   if (row.year) return [];
@@ -279,7 +301,7 @@ function headsOf(row) {
   // A branch without room for its bends is on its line, and only one word fits there.
   for (const task of row.tasks.filter((one) => one.live || one.state === 'open').sort((a, b) => rank(a) - rank(b))) {
     const depth = depthOf(task);
-    if (!heads.some((head) => Math.abs(head.depth - depth) < 12)) heads.push({ key: `${row.key} ${task.branch}`, row, task, depth, wait: waitOf(task) });
+    if (!heads.some((head) => Math.abs(head.depth - depth) < 12)) heads.push({ key: `${row.key} ${task.branch ? task.lane : 0}`, row, task, depth, wait: waitOf(task) });
   }
   if (row.later && !heads.some((head) => !head.depth)) heads.push({ key: `${row.key} later`, row, depth: 0, wait: 'later' });
   return heads;
@@ -289,50 +311,52 @@ function draw() {
   const nowLine = Math.min(X(scene.now), widthOf());
   const at = seen.at, rows = [...seen.labels.values()].map((label) => label.row).filter((row) => at.has(row.key));
   const lit = state.hover?.row ?? (scene.opened && state.row), dim = (row) => (lit && row.key !== lit ? 0.5 : 1);
+  // With a person chosen, only what is theirs keeps its colour.
+  const isOf = (tone) => !state.who || !isTogether() || tone === `person ${state.who}`, has = (row) => (row.tasks.some((task) => isOf(task.tone)) ? 1 : ABSENT);
 
   keep($('svg'), rows.flatMap((row) => pathsOf(row, at.get(row.key).y)), () => s('path', {}), (el, path) => {
     el.setAttribute('d', path.d);
-    el.setAttribute('class', path.rest ? 'rest' : '');
-    el.style.stroke = isUnder(...path.span) ? colorOf(path.agent) : 'var(--rest)';
+    el.setAttribute('class', [path.rest && 'rest', path.tone === 'person ' && 'mine'].filter(Boolean).join(' '));
+    el.style.stroke = isUnder(...path.span) && isOf(path.tone) ? colorOf(path.tone) : 'var(--rest)';
     el.style.opacity = at.get(path.row.key).o * dim(path.row);
   });
   keep($('marks'), rows.flatMap((row) => marksOf(row).map((mark) => ({ ...mark, row, key: `${mark.task.id} ${mark.kind} ${mark.at}` }))), (mark) => h('div', { class: 'mark' }, icon(mark.kind, TONES[mark.kind])), (el, mark) => {
     const { y, o } = at.get(mark.row.key);
     el.className = `mark${mark.with.length && mark.kind !== 'ship' ? ' many' : ''}`;
-    el.style.cssText = `left:${mark.x}px;top:${y + mark.deep}px;opacity:${o};color:${isUnder(mark.task.start, mark.task.end) ? TONES[mark.kind] : 'var(--rest)'}`;
+    el.style.cssText = `left:${mark.x}px;top:${y + mark.deep}px;opacity:${o};color:${isUnder(mark.task.start, mark.task.end) && isOf(mark.task.tone) ? TONES[mark.kind] : 'var(--rest)'}`;
     el.firstChild.style.cssText = `opacity:${dim(mark.row)}`;
   });
   const heads = rows.flatMap(headsOf);
   keep($('heads'), heads, () => h('div', {}, h('i'), h('b'), h('button', { class: 'cut', tabindex: -1 })), (el, { row, task, depth, wait }) => {
     const { y, o } = at.get(row.key);
     el.className = !task ? 'later' : task.live ? 'live' : 'idle';
-    el.style.cssText = `left:${nowLine}px;top:${y + depth}px;opacity:${o * dim(row) * roomFor(0)};--own:${task && isUnder(task.start, task.end) ? colorOf(task.agent) : 'var(--rest)'}`;
+    el.style.cssText = `left:${nowLine}px;top:${y + depth}px;opacity:${o * dim(row) * roomFor(0)};--own:${task && isUnder(task.start, task.end) && isOf(task.tone) ? colorOf(task.tone) : 'var(--rest)'}`;
     el.children[1].hidden = !task || !wait || scene.narrow;
-    el.lastChild.style.cssText = `opacity:${roomFor(NEXT + 40)};max-width:${widthOf() - nowLine - NEXT - 8}px`;
+    el.lastChild.style.cssText = `opacity:${roomFor(NEXT + 40) * (!task || isOf(task.tone) ? 1 : ABSENT)};max-width:${widthOf() - nowLine - NEXT - 8}px`;
     el.lastChild.className = `cut ${wait}`;
     el.lastChild.dataset.row = row.key;
     el.lastChild.dataset.task = task?.id ?? '';
     el.lastChild.hidden = !wait || !roomFor(NEXT + 40);
-    el.lastChild.textContent = wait === 'later' ? row.later : T.waits[wait];
+    el.lastChild.replaceChildren(...[task?.person && state.by !== 'agent' && face(task.person), wait === 'later' ? row.later : own(T.waits, wait)].filter(Boolean));
   });
 
   keep($('boxes'), [...seen.boxes.values()], (box) => h('button', { class: 'box', 'data-key': box.key }, h('span', { class: 'name cut' })), (el, box) => {
     const { y, o } = at.get(`box ${box.key}`);
     el.style.cssText = `top:${y}px;height:${box.tall}px;opacity:${o}`;
     el.firstChild.style.opacity = isThere(box.group.project) ? 1 : ABSENT;
-    el.firstChild.textContent = box.group.project?.name || nameOf(box.group.agent);
+    el.firstChild.textContent = titleOf(box.group);
     el.inert = !scene.at.has(`box ${box.key}`);
   });
   keep($('names'), [...seen.labels.values()], (label) => h('button', { class: 'row', 'data-key': label.key }), (el, label) => {
-    const { y, o } = at.get(`label ${label.key}`), { row } = label, [task] = row.tasks;
-    el.style.cssText = `top:${y}px;opacity:${o * dim(row) * (isThere(task.project) ? 1 : ABSENT)}`;
+    const { y, o } = at.get(`label ${label.key}`), { row } = label, task = chief(row);
+    el.style.cssText = `top:${y}px;opacity:${o * dim(row) * has(row) * (isThere(task.project) ? 1 : ABSENT)}`;
     el.className = `row${row.tasks.some((one) => one.live) && !row.year ? ' live' : ''}${row.year ? ' year' : ''}`;
     el.inert = !scene.at.has(`label ${label.key}`);
     el.setAttribute('aria-pressed', String(Boolean(scene.opened) && state.row === label.key));
     const text = labelOf(label), sign = JSON.stringify([task.agent, text]);
     if (el.sign === sign) return;
     el.sign = sign;
-    el.replaceChildren(h('span', { class: 'who' }, text.logo && logo(task.agent), h('span', { class: 'cut' }, text.who)),
+    el.replaceChildren(h('span', { class: 'who' }, text.logo && logo(task.agent), h('span', { class: 'cut' }, text.who), text.faces?.length > 0 && h('span', { class: 'faces' }, ...text.faces.map(face))),
       h('span', { class: 'what' }, h('span', { class: 'title' }, h('span', { class: 'cut' }, text.title), text.wait && h('span', { class: text.wait }, T.waits[text.wait])), text.more && h('small', {}, text.more)));
     el.title = row.year ? '' : task.title;
   });
@@ -351,17 +375,21 @@ const isPointing = () => state.head && state.span !== YEAR;
 const isUnder = (from, to) => !isPointing() || (from <= state.head && state.head <= to);
 const isThere = (project) => !isPointing() || !project || project.work.hours.some(([hour]) => hour * HOUR <= state.head);
 const isSeen = (x) => x >= -1 && x <= widthOf() + 1;
+/** Which task a row is called by: mine that is under way, or else the newest. */
+const chief = (row) => row.tasks.find((task) => !task.person && (task.live || task.state === 'open')) || row.tasks[0];
+const titleOf = (group) => group.project?.name || (isTogether() ? called(group.owner.slice(7)) || T.me : nameOf(group.owner));
 function labelOf({ row, group, two }) {
-  const [task] = row.tasks;
+  const task = chief(row);
   if (row.year) {
     const title = row.since ? T.since(monthDay(row.since)) : T.until(monthDay(row.last));
     if (scene.opened) return { logo: true, who: nameOf(task.agent), title };
-    return { logo: group.by === 'agent', who: group.project?.name || nameOf(group.agent), title };
+    return { logo: group.by === 'agent', who: titleOf(group), title };
   }
   const byAgent = group.by === 'agent';
   const label = { logo: !byAgent, who: byAgent && !scene.opened ? task.project.name : task.topic || nameOf(task.agent), title: task.title };
+  if (isTogether() && !byAgent) label.faces = [...new Set(row.tasks.filter((one) => one.person && one.end >= weekFrom(scene.now)).map((one) => one.person))];
   // A phone has no room after now.
-  if (scene.narrow) label.wait = headsOf(row).map((head) => head.wait).find((wait) => wait === 'blocked' || wait === 'yours');
+  if (scene.narrow) label.wait = headsOf(row).filter((head) => head.task && head.task.person === task.person).map((head) => head.wait).find((wait) => wait === 'blocked' || wait === 'yours');
   if (two) label.more = [T.tasks(row.tasks.length), own(T.work, task.state)].filter(Boolean).join(', ');
   return label;
 }
@@ -423,19 +451,21 @@ function logOf(group) {
   for (const project of D.projects) {
     if (group.project && project !== group.project) continue;
     const name = group.project ? null : project.name;
-    const mine = (agent, id) => (group.project || agent === group.agent) && (!of || of.has(id));
+    const mine = (task, id) => (group.project ? isTogether() || !task.person : ownerOf(task) === group.owner) && (!of || of.has(id));
     project.work?.log.forEach((entry, i) => {
-      const { agent } = entry;
-      if (mine(agent, `${project.folder}|${entry.task}`)) entries.push({ key: `${project.folder} ${i} ${entry.at}`, at: entry.at, agent, name, icon: { merged: 'done', dropped: 'drop' }[entry.state], text: entry.title });
+      const task = project.work.tasks[entry.task];
+      if (mine(task, `${project.folder}|${entry.task}`)) entries.push({ key: `${project.folder} ${i} ${entry.at}`, at: entry.at, agent: entry.agent, person: task.person, name, icon: { merged: 'done', dropped: 'drop' }[entry.state], text: entry.title });
     });
     (project.work?.releases || []).forEach((release) => {
       const task = project.work.tasks[release.task];
-      if (task && mine(task.agent, `${project.folder}|${release.task}`)) entries.push({ key: `${project.folder} ${release.name}`, at: release.at, agent: task.agent, name, icon: 'ship', text: T.release(release.name) });
+      if (task && mine(task, `${project.folder}|${release.task}`)) entries.push({ key: `${project.folder} ${release.name}`, at: release.at, agent: task.agent, person: task.person, name, icon: 'ship', text: T.release(release.name) });
     });
   }
   return entries.sort((a, b) => b.at - a.at);
 }
 
+/** Who did it: a teammate by name, and my agents by theirs. */
+const byline = ({ agent, person }) => (person ? [face(person), h('span', { class: 'cut' }, called(person))] : [logo(agent), h('span', { class: 'cut' }, nameOf(agent))]);
 const unfolded = new Set();
 function log() {
   const group = scene.opened, entries = group && !state.settings ? logOf(group) : [];
@@ -445,7 +475,7 @@ function log() {
     const sign = JSON.stringify([entry, isToday(entry.at)]);
     if (el.sign === sign) return;
     el.sign = sign;
-    const who = entry.name ? [h('span', { class: 'cut' }, entry.name)] : [logo(entry.agent), nameOf(entry.agent)];
+    const who = entry.name ? [h('span', { class: 'cut' }, entry.name)] : byline(entry);
     el.replaceChildren(h('span', { class: 'when' }, entry.time || when(entry.at)), h('span', { class: 'who' }, ...who),
       h('span', { class: 'what' }, entry.icon ? icon(entry.icon, TONES[entry.icon]) : !entry.plain && h('i', { class: 'bullet' }), h('span', { class: `text${unfolded.has(entry.key) ? ' whole' : ''}` }, entry.text)));
   });
@@ -456,14 +486,14 @@ function log() {
 const NOTES = 5;
 /** What was learned in the project that is open, in the log's own shape. */
 function notes() {
-  const project = scene.opened?.project, some = project && !state.settings && state.span !== YEAR ? [...project.told.notes].sort((a, b) => b.at - a.at) : [];
+  const project = scene.opened?.project, some = project && !state.settings && state.span !== YEAR ? [...project.told.notes, ...(isTogether() ? project.told.mates.flatMap((mate) => mate.notes.map((note) => ({ ...note, person: mate.name }))) : [])].sort((a, b) => b.at - a.at) : [];
   $('notes').hidden = !some.length;
   $('notes-name').textContent = T.learned;
   keep($('lessons'), some.slice(0, state.learned ? undefined : NOTES).map((note) => ({ key: note.id, note })), () => h('div', { class: 'entry' }), (el, { note }) => {
     const sign = JSON.stringify([note, isToday(note.at)]);
     if (el.sign === sign) return;
     el.sign = sign;
-    el.replaceChildren(h('span', { class: 'when' }, when(note.at)), h('span', { class: 'who' }, logo(note.agent), h('span', { class: 'cut' }, nameOf(note.agent))),
+    el.replaceChildren(h('span', { class: 'when' }, when(note.at)), h('span', { class: 'who' }, ...byline(note)),
       h('span', { class: 'what' }, h('span', { class: 'kind' }, own(T.kinds, note.kind) || ''), h('span', { class: 'text whole' }, note.line)));
   });
   $('notes-rest').hidden = some.length <= NOTES;
@@ -472,19 +502,19 @@ function notes() {
 
 /** What the next agent would be handed of the work on the chosen line: its files, how the last test went, and how the last answer began. */
 function handoff() {
-  const row = !state.settings && scene.opened?.rows.find((one) => one.key === state.row), jobs = row ? row.tasks.map((task) => task.job).filter((job) => job && (job.state === 'working' || job.state === 'yours')) : [];
+  const row = !state.settings && scene.opened?.rows.find((one) => one.key === state.row), jobs = row ? row.tasks.filter((task) => task.job).map((task) => ({ ...task.job, person: task.person })).filter((job) => (job.state === 'working' || job.state === 'yours')) : [];
   $('handoff').hidden = !jobs.length;
   keep($('handoff'), jobs.map((job) => ({ key: job.id, job })), () => h('div', {}), (el, { job }) => {
     const sign = JSON.stringify(job);
     if (el.sign === sign) return;
     el.sign = sign;
-    el.replaceChildren(h('h2', {}, job.goal), ...[job.blocked && h('p', { class: 'blocked' }, job.blocked), job.files.length > 0 && h('p', {}, job.files.join('\n')),
+    el.replaceChildren(h('h2', {}, job.person && face(job.person), job.goal), ...[job.blocked && h('p', { class: 'blocked' }, job.blocked), job.files.length > 0 && h('p', {}, job.files.join('\n')),
       job.check && h('p', {}, h('code', {}, job.check.command), ` ${job.check.passed ? T.passed : T.failed}`), job.said && h('p', {}, job.said)].filter(Boolean));
   });
 }
 
 function header() {
-  const top = state.settings ? { say: T.settings } : scene.opened ? { say: scene.opened.project?.name || nameOf(scene.opened.agent) } : headline();
+  const top = state.settings ? { say: T.settings } : scene.opened ? { say: titleOf(scene.opened) } : headline();
   $('say').replaceChildren(...[top.of && h('span', {}, top.of), top.say].filter(Boolean));
   $('sub').hidden = !top.sub;
   $('sub').textContent = $('sub').title = top.sub || '';
@@ -492,7 +522,13 @@ function header() {
   $('gear').style.visibility = state.settings ? 'hidden' : '';
   $('bys').style.visibility = scene.opened ? 'hidden' : '';
   document.querySelector('.tabs').style.visibility = state.settings ? 'hidden' : '';
-  keep($('bys'), Object.entries(T.by).map(([key, name]) => ({ key, name })), ({ key, name }) => h('button', { 'data-key': key, 'data-name': name }, name), (el, { key }) => el.setAttribute('aria-pressed', String(key === state.by)));
+  const some = scene.opened?.project ? scene.opened.project.told.mates.map((mate) => mate.name) : mates();
+  $('team').hidden = !some.length;
+  $('together').setAttribute('aria-checked', String(state.together));
+  $('together').textContent = T.together;
+  keep($('mates'), state.together ? some.map((name) => ({ key: name })) : [], ({ key }) => h('button', { 'data-key': key, title: called(key), 'aria-label': called(key) }, face(key)), (el, { key }) => el.setAttribute('aria-pressed', String(key === state.who)));
+  $('mates').classList.toggle('one', Boolean(state.who));
+  keep($('bys'), ['project', 'agent'].map((key) => ({ key, name: T.by[key === 'agent' && isTogether() ? 'person' : key] })), ({ key, name }) => h('button', { 'data-key': key, 'data-name': name }, name), (el, { key, name }) => { el.textContent = el.dataset.name = name; el.setAttribute('aria-pressed', String(key === state.by)); });
   $('span').value = state.span;
   const still = state.span === YEAR;
   $('before').disabled = still || scaled(endNow(scene.now), state.span) <= scaled(farFrom(scene.now), state.span) + 1.001;
@@ -540,7 +576,7 @@ function hoverAt(event) {
   if (x < 0) return null;
   for (const label of scene.labels) {
     const { row } = label, far = y - seen.at.get(row.key).y;
-    if (far < -14 || far > LANE + 14) continue;
+    if (far < -14 || far > LANE * Math.max(1, ...row.branches.map((task) => task.lane)) + 14) continue;
     const mark = marksOf(row).find((one) => Math.abs(one.x - x) <= 13 && Math.abs(one.deep - far) <= 14);
     if (mark) return { row: row.key, x: mark.x, y, task: mark.task, text: wordsFor(mark), time: when(mark.at) };
     const head = x > X(scene.now) + 6 && headsOf(row).find((one) => one.task && Math.abs(one.depth - far) <= 14);
@@ -570,8 +606,8 @@ function hover(found) {
   state.hover = found;
   $('tip').hidden = !found?.text;
   if (found?.text) {
-    const { task } = found, name = state.by === 'agent' || found.year ? task.project?.name || nameOf(task.agent) : nameOf(task.agent);
-    $('tip').replaceChildren(h('span', { class: 'who' }, logo(task.agent), name), h('span', { class: 'text' }, found.text), ...(found.time ? [h('small', {}, found.time)] : []));
+    const { task } = found, name = state.by === 'agent' || found.year ? task.project?.name || nameOf(task.agent) : called(task.person) || nameOf(task.agent);
+    $('tip').replaceChildren(h('span', { class: 'who' }, task.person && face(task.person), logo(task.agent), name), h('span', { class: 'text' }, found.text), ...(found.time ? [h('small', {}, found.time)] : []));
     const left = $('lines').offsetLeft, wide = $('area').clientWidth;
     $('tip').style.left = `${clamp(left + found.x + 12, 0, wide - $('tip').offsetWidth - 8)}px`;
     $('tip').style.top = `${found.y + 18}px`;
@@ -656,6 +692,8 @@ $('gear').onclick = () => visit({ settings: true });
 $('back').append(icon('back'));
 $('back').setAttribute('aria-label', T.back);
 $('back').onclick = () => history.back();
+$('together').onclick = () => choose({ together: !state.together, who: null, ...(state.by === 'agent' && { open: null, row: null }) }, 240);
+$('mates').onclick = ({ target }) => { const key = target.closest('button')?.dataset.key; if (key) choose({ who: key === state.who ? null : key }, 0); };
 $('bys').onclick = ({ target }) => target.dataset.key && choose({ by: target.dataset.key, all: false });
 $('span').append(...T.spans.map((name, i) => h('option', { value: i }, name)));
 $('span').setAttribute('aria-label', T.span);
