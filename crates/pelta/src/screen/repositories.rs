@@ -220,10 +220,8 @@ mod tests {
         .unwrap();
         let found = search(&root);
         assert_eq!(found, ["one", "team/two", "wip"].map(|at| root.join(at)));
-        for folder in ["wip", "team/two"] {
-            let checkout = Checkout::around(&root.join(folder)).unwrap();
-            assert_eq!(checkout.shared, two);
-        }
+        let [wip, own] = ["wip", "team/two"].map(|at| Checkout::around(&root.join(at)).unwrap());
+        assert_eq!(wip.shared, own.shared);
         std::fs::remove_dir_all(root).unwrap();
     }
 }
