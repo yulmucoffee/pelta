@@ -84,7 +84,7 @@ pub fn guide(remove: bool) -> Result<String, String> {
     let here = std::env::current_dir().map_err(|e| e.to_string())?;
     let checkout = Checkout::around(&here)
         .ok_or("this folder is not in a git repository\nnext: cd into the project it is about")?;
-    let file = guide::file(&checkout.folder)?;
+    let file = guide::file(&checkout.folder, "AGENTS.md")?;
     let is_changed = match remove {
         true => guide::take_out(&file)?,
         false => guide::put_in(&file)?,

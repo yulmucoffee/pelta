@@ -303,11 +303,15 @@ pub fn clean(what: What, folder: &Path) -> What {
             goal,
             after,
             to,
+            person,
+            hands_over,
         } => What::Kept {
             id,
             goal: hide(goal),
             after,
             to,
+            person,
+            hands_over,
         },
         What::Answered { id, answer } => What::Answered {
             id,

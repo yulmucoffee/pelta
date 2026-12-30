@@ -10,6 +10,9 @@ use std::time::Duration;
 /// and Codex warns its person of more at the end of a session.
 const PATIENCE: u32 = 3;
 
+/// How long one that wakes the agent may wait before it does, in seconds.
+const WAKING: u32 = 8 * 60 * 60;
+
 /// How long a command is taken to have run where the agent does not say.
 const UNTOLD: Duration = Duration::from_secs(2);
 
@@ -18,22 +21,48 @@ const UNTOLD: Duration = Duration::from_secs(2);
 pub struct Entry {
     event: &'static str,
     tools: Option<&'static str>,
+    how: How,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum How {
+    InFront,
     /// The agent goes on without waiting for it.
-    is_beside: bool,
+    Beside,
+    /// The same, and it wakes the agent when it has something to say.
+    Waking,
+}
+
+impl How {
+    fn command(self) -> &'static str {
+        match self {
+            How::InFront => "hook",
+            How::Beside => "tend",
+            How::Waking => "wait",
+        }
+    }
+
+    fn of(command: &str) -> How {
+        let is = |how: &How| command.contains(&format!(" {} ", how.command()));
+        [How::Beside, How::Waking]
+            .into_iter()
+            .find(is)
+            .unwrap_or(How::InFront)
+    }
 }
 
 pub const fn hook(event: &'static str, tools: Option<&'static str>) -> Entry {
     Entry {
         event,
         tools,
-        is_beside: false,
+        how: How::InFront,
     }
 }
 
 impl Entry {
     pub const fn beside(self) -> Entry {
         Entry {
-            is_beside: true,
+            how: How::Beside,
             ..self
         }
     }
@@ -56,6 +85,13 @@ pub const TOLD_OF_FAILURES: &[Entry] = &[
     hook("PostToolUseFailure", Some("Bash")),
     hook("PostToolUseFailure", Some("Bash")).beside(),
 ];
+
+/// For an agent that a hook it left running can wake.
+pub const WOKEN: &[Entry] = &[Entry {
+    event: "Stop",
+    tools: None,
+    how: How::Waking,
+}];
 
 /// Where one agent keeps its hooks, and which.
 pub struct Hooks {
@@ -95,7 +131,7 @@ impl Hooks {
         read_file(file).is_ok_and(|settings| {
             let mut wanted: Vec<_> = self
                 .wanted()
-                .map(|entry| (entry.event, entry.tools, entry.is_beside))
+                .map(|entry| (entry.event, entry.tools, entry.how))
                 .collect();
             let mut found = self.found(&settings);
             wanted.sort_unstable();
@@ -104,8 +140,8 @@ impl Hooks {
         })
     }
 
-    /// Pelta's own entries in a settings file: event, tools, and whether it runs beside.
-    fn found<'a>(&self, settings: &'a Value) -> Vec<(&'a str, Option<&'a str>, bool)> {
+    /// Pelta's own entries in a settings file.
+    fn found<'a>(&self, settings: &'a Value) -> Vec<(&'a str, Option<&'a str>, How)> {
         let events = settings.get("hooks").and_then(Value::as_object);
         events
             .into_iter()
@@ -115,9 +151,9 @@ impl Hooks {
             .filter(|(_, group)| is_ours(group, self.id))
             .map(|(event, group)| {
                 let command = group.pointer("/hooks/0/command").and_then(Value::as_str);
-                let is_beside = command.is_some_and(|command| command.contains(" tend "));
+                let how = How::of(command.unwrap_or_default());
                 let tools = group.get("matcher").and_then(Value::as_str);
-                (event.as_str(), tools, is_beside)
+                (event.as_str(), tools, how)
             })
             .collect()
     }
@@ -142,7 +178,13 @@ pub fn read<'a>(event: &str, input: &'a Value) -> Option<Event<'a>> {
     let moment = match (event, tool) {
         ("SessionStart", _) => Moment::Started,
         ("UserPromptSubmit", _) => Moment::Prompted,
-        ("PreToolUse", "Bash" | "run_terminal_command") => Moment::Command(command),
+        ("PreToolUse", "Bash" | "run_terminal_command") => Moment::Command {
+            line: command,
+            can_ask: matches!(
+                text("permission_mode"),
+                Some("default" | "acceptEdits" | "plan")
+            ),
+        },
         ("PreToolUse", "Read") => Moment::Reading(given("/tool_input/file_path")?),
         ("PreToolUse", "read_file") => Moment::Reading(given("/tool_input/target_file")?),
         ("PreToolUse", _) => Moment::Editing {
@@ -220,24 +262,30 @@ fn files(input: &Value) -> Vec<&str> {
 /// What an agent lets a hook do besides telling it something.
 #[derive(PartialEq)]
 pub enum Can {
-    /// Let a command run without a question to the person.
-    LetCommandsRun,
+    /// Let a command run without a question to the person, or have them asked.
+    DecideOnCommands,
     OnlyTell,
 }
 
 pub fn say(event: &str, reply: Reply, can: Can) -> Option<Value> {
     match reply {
         Reply::Tell { agent, person } => {
-            let mut said = json!({"hookSpecificOutput": {
-                "hookEventName": event,
-                "additionalContext": agent,
-            }});
+            let mut said = json!({});
+            if !agent.is_empty() {
+                said["hookSpecificOutput"] =
+                    json!({"hookEventName": event, "additionalContext": agent});
+            }
             if !person.is_empty() {
                 said["systemMessage"] = json!(person);
             }
             Some(said)
         }
-        Reply::Let if can == Can::OnlyTell => None,
+        Reply::Let | Reply::Ask(_) if can == Can::OnlyTell => None,
+        Reply::Ask(why) => Some(json!({"hookSpecificOutput": {
+            "hookEventName": event,
+            "permissionDecision": "ask",
+            "permissionDecisionReason": why,
+        }})),
         Reply::Let => Some(json!({"hookSpecificOutput": {
             "hookEventName": event,
             "permissionDecision": "allow",
@@ -313,7 +361,7 @@ fn write_file(path: &Path, settings: &Value) -> Result<(), String> {
 }
 
 fn is_ours(group: &Value, id: &str) -> bool {
-    let calls = [format!(" hook {id} "), format!(" tend {id} ")];
+    let calls = ["hook", "tend", "wait"].map(|call| format!(" {call} {id} "));
     let hooks = group.get("hooks").and_then(Value::as_array);
     hooks.into_iter().flatten().any(|hook| {
         hook.get("command")
@@ -346,15 +394,19 @@ fn edit(root: &mut Map<String, Value>, ours: &Hooks, exe: Option<&str>) {
 }
 
 fn group(entry: &Entry, id: &str, exe: &str) -> Value {
-    let event = entry.event;
-    // Not every agent has a word for a hook it does not wait for, and those that do end it when they
-    // end. The shell puts it aside in all of them. What a shell puts aside has nothing to read, unless
-    // it is handed over under another number.
-    let command = match entry.is_beside {
-        true => format!("{{ \"{exe}\" tend {id} {event} <&3 >/dev/null 2>&1 & }} 3<&0"),
-        false => format!("\"{exe}\" hook {id} {event}"),
-    };
-    let hook = json!({"type": "command", "command": command, "timeout": PATIENCE});
+    let (what, event) = (entry.how.command(), entry.event);
+    let mut command = format!("\"{exe}\" {what} {id} {event}");
+    if entry.how == How::Beside {
+        // Not every agent has a word for a hook it does not wait for, and those that do end it when
+        // they end. The shell puts it aside in all of them. What a shell puts aside has nothing to
+        // read, unless it is handed over under another number.
+        command = format!("{{ {command} <&3 >/dev/null 2>&1 & }} 3<&0");
+    }
+    let mut hook = json!({"type": "command", "command": command, "timeout": PATIENCE});
+    if entry.how == How::Waking {
+        hook["asyncRewake"] = json!(true);
+        hook["timeout"] = json!(WAKING);
+    }
     let mut group = Map::new();
     if let Some(tools) = entry.tools {
         group.insert("matcher".into(), json!(tools));
@@ -369,7 +421,7 @@ mod tests {
 
     const CLAUDE: Hooks = Hooks {
         id: "claude-code",
-        entries: &[EVERY_AGENT, TOLD_OF_FAILURES],
+        entries: &[EVERY_AGENT, TOLD_OF_FAILURES, WOKEN],
     };
     const CODEX: Hooks = Hooks {
         id: "codex",
@@ -492,7 +544,10 @@ mod tests {
         let patch = "*** Begin Patch\n*** Update File: src/a.rs\n*** Move to: src/b.rs\n@@\n-x\n+*** y: z\n*** Add File: c.md\n+hi\n*** End Patch";
         let patch = with("apply_patch", json!({"command": patch}));
         let command = with("Bash", json!({"command": "ls"}));
-        assert_eq!(moment("PreToolUse", &command).unwrap(), "Command(\"ls\")");
+        assert_eq!(
+            moment("PreToolUse", &command).unwrap(),
+            "Command { line: \"ls\", can_ask: false }"
+        );
         assert_eq!(
             moment("PreToolUse", &edit).unwrap(),
             "Editing { files: [\"/w/a.rs\"], text: \"y\" }"
@@ -541,7 +596,7 @@ mod tests {
     fn an_agent_that_only_listens_is_not_sent_a_decision() {
         assert_eq!(say("PreToolUse", Reply::Let, Can::OnlyTell), None);
         assert_eq!(
-            say("PreToolUse", Reply::Let, Can::LetCommandsRun).unwrap(),
+            say("PreToolUse", Reply::Let, Can::DecideOnCommands).unwrap(),
             json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow"}})
         );
         let told = |person| {

@@ -58,12 +58,16 @@ pub enum What {
         line: String,
     },
     Unlearned(String),
-    /// Kept for later, or put to another agent.
+    /// Kept for later, or put to another agent or a teammate.
     Kept {
         id: String,
         goal: String,
         after: String,
         to: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        person: Vec<String>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        hands_over: String,
     },
     /// This session takes it on.
     Taken(String),

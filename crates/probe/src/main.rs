@@ -12,6 +12,9 @@ use std::time::{Duration, Instant};
 const WARM_UP_RUNS: usize = 20;
 /// Sessions that each changed a file, are not merged yet, and left a note about it.
 const SESSIONS: usize = 50;
+/// People who share the project, each with as much under way as is ever sent.
+const TEAMMATES: usize = 5;
+const SESSIONS_OF_A_TEAMMATE: usize = 10;
 /// What is added between two runs of what brings the ledger up to date. An agent has it run after
 /// every change, so this is more than there ever is.
 const EVENTS_SINCE: usize = 25;
@@ -34,8 +37,10 @@ fn main() {
         project,
         runs,
     };
-    let (unused, used) = (root.join("unused"), root.join("used"));
-    probe.fill(&used);
+    let (unused, used, shared) = (root.join("unused"), root.join("used"), root.join("shared"));
+    probe.fill(&used, SESSIONS);
+    probe.fill(&shared, SESSIONS);
+    probe.share(&root, &shared);
 
     let size = std::fs::metadata(&probe.pelta).map_or(0, |meta| meta.len());
     println!(
@@ -58,6 +63,7 @@ fn main() {
     probe.measure("before a command", &hook, &command, &used);
     probe.measure("before an edit, a new project", &hook, &edit, &unused);
     probe.measure("before an edit, a busy project", &hook, &edit, &used);
+    probe.measure("before an edit, busy and shared", &hook, &edit, &shared);
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -120,8 +126,8 @@ impl Probe {
     }
 
     /// Lets `pelta` itself write all it would have by now.
-    fn fill(&self, home: &Path) {
-        for session in 0..SESSIONS {
+    fn fill(&self, home: &Path, sessions: usize) {
+        for session in 0..sessions {
             let name = format!("session-{session}");
             let file = self.project.join(format!("file{session}.ts"));
             std::fs::write(&file, "changed\n").expect("file is written");
@@ -142,6 +148,49 @@ impl Probe {
         }
         let stop = self.here(&json!({"session_id": "session-0"}));
         self.run(&["tend", "claude-code", "Stop"], &stop, home);
+    }
+
+    /// Through a repository on this computer, which teammates have clones of.
+    fn share(&self, root: &Path, home: &Path) {
+        let hub = root.join("hub.git").display().to_string();
+        git(root, &["init", "-q", "--bare", "-b", "main", &hub]);
+        git(&self.project, &["remote", "add", "origin", &hub]);
+        let who = [
+            "-c",
+            "user.name=probe",
+            "-c",
+            "user.email=probe@example.invalid",
+        ];
+        let commit = ["commit", "-q", "--allow-empty", "-m", "start"];
+        git(&self.project, &[&who[..], &commit[..]].concat());
+        git(&self.project, &["push", "-q", "-u", "origin", "main"]);
+        for teammate in 0..TEAMMATES {
+            let project = root.join(format!("clone-{teammate}"));
+            git(root, &["clone", "-q", &hub, &project.display().to_string()]);
+            git(
+                &project,
+                &["config", "user.name", &format!("teammate {teammate}")],
+            );
+            let theirs = Probe {
+                pelta: self.pelta.clone(),
+                project,
+                runs: 0,
+            };
+            let at = root.join(format!("home-{teammate}"));
+            theirs.fill(&at, SESSIONS_OF_A_TEAMMATE);
+            theirs.turn_sharing_on(&at);
+        }
+        self.turn_sharing_on(home);
+    }
+
+    fn turn_sharing_on(&self, home: &Path) {
+        let output = Command::new(&self.pelta)
+            .args(["share", "on", "--even-if-public", "--agreed"])
+            .env("PELTA_HOME", home)
+            .current_dir(&self.project)
+            .output();
+        let output = output.expect("pelta runs");
+        assert!(output.status.success(), "{output:?}");
     }
 }
 

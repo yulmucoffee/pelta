@@ -16,6 +16,8 @@ const DAY: i64 = 24 * 60 * 60;
 const AT_HAND: i64 = 3 * DAY;
 const PAST: i64 = 90 * DAY;
 const UNUSED_NOTE: i64 = 90 * DAY;
+/// Longer than a request is shown to whoever was asked.
+const REPLY: i64 = 31 * DAY;
 const SESSION: i64 = 14 * DAY;
 const MOST_FILES: usize = 200;
 
@@ -94,6 +96,7 @@ pub fn settle(ledger: &mut Ledger, now: i64) -> Vec<Work> {
         .into_iter()
         .partition(|work| work.state.is_over() && now - work.ended >= AT_HAND);
     ledger.work = here;
+    ledger.replies.retain(|_, reply| now - reply.at < REPLY);
     ledger.notes.retain(|note| now - note.used < UNUSED_NOTE);
     ledger
         .sessions

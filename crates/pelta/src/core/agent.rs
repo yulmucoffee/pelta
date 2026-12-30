@@ -57,8 +57,12 @@ pub enum Moment<'a> {
     Started,
     /// The person sent something.
     Prompted,
-    /// The agent is about to run this shell command.
-    Command(&'a str),
+    /// The agent is about to run this shell command. `can_ask` where its person answers questions
+    /// about commands, and did not turn those off.
+    Command {
+        line: &'a str,
+        can_ask: bool,
+    },
     /// The agent is about to change these files, and this is what it writes.
     Editing {
         files: Vec<&'a str>,
@@ -84,6 +88,8 @@ pub enum Reply<'a> {
     Tell { agent: &'a str, person: &'a str },
     /// The command may run without asking the person.
     Let,
+    /// The person decides whether the command runs, whatever else they allowed, and this is why.
+    Ask(&'a str),
 }
 
 pub fn all() -> &'static [&'static dyn Agent] {

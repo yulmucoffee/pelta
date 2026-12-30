@@ -1,6 +1,6 @@
 //! Claude Code.
 
-use super::json_hooks::{self, Can, Hooks, EVERY_AGENT, TOLD_OF_FAILURES};
+use super::json_hooks::{self, Can, Hooks, EVERY_AGENT, TOLD_OF_FAILURES, WOKEN};
 use crate::core::agent::{Agent, Event, Reply};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -9,7 +9,7 @@ pub struct ClaudeCode;
 
 const HOOKS: Hooks = Hooks {
     id: "claude-code",
-    entries: &[EVERY_AGENT, TOLD_OF_FAILURES],
+    entries: &[EVERY_AGENT, TOLD_OF_FAILURES, WOKEN],
 };
 
 impl Agent for ClaudeCode {
@@ -55,6 +55,6 @@ impl Agent for ClaudeCode {
         json_hooks::read(event, input)
     }
     fn say(&self, event: &str, reply: Reply) -> Option<Value> {
-        json_hooks::say(event, reply, Can::LetCommandsRun)
+        json_hooks::say(event, reply, Can::DecideOnCommands)
     }
 }

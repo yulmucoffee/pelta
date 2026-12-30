@@ -47,6 +47,8 @@ pub struct Work {
     /// What the change is for, as the agent said it.
     pub goal: String,
     pub topic: String,
+    /// When it was said what the change is for.
+    pub said: i64,
     pub blocked: String,
     pub state: State,
     pub began: i64,
@@ -68,8 +70,12 @@ pub struct Work {
     pub last_words: String,
     /// The work this waits for.
     pub after: String,
-    /// The agent this is put to, and the answer.
+    /// The agent this is put to, or the teammate, and the answer.
     pub to: String,
+    /// The ids of that teammate, one for each of their computers.
+    pub person: Vec<String>,
+    /// The work that goes to them with it.
+    pub hands_over: String,
     pub answer: String,
 }
 
@@ -94,6 +100,14 @@ impl Work {
 
     pub fn is_kept(&self) -> bool {
         matches!(self.state, State::Later | State::Waiting)
+    }
+
+    pub fn is_put_to_a_person(&self) -> bool {
+        !self.person.is_empty()
+    }
+
+    pub fn is_answered_by_a_person(&self) -> bool {
+        self.is_put_to_a_person() && self.state == State::Done && !self.answer.is_empty()
     }
 }
 

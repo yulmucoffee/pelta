@@ -11,7 +11,9 @@ use super::journal::{Line, What};
 use super::ledger::{Ledger, TURN};
 use super::say::{self, Word};
 use super::scrub;
+use super::share;
 use super::shell;
+use super::team::Others;
 use super::text::one_line;
 use super::work::{code_names, error_in, Kind, Note, State, LAST_WORDS};
 use std::collections::BTreeSet;
@@ -67,8 +69,8 @@ impl Hook<'_> {
         let is_at_work = moment != Moment::Prompted;
         let words = match moment {
             Moment::Started | Moment::Stepped => return None,
-            Moment::Command(line) => match self.command(line) {
-                Some(()) => return self.agent.say(event, Reply::Let),
+            Moment::Command { line, can_ask } => match self.command(line, can_ask, event) {
+                Some(said) => return Some(said),
                 None => Vec::new(),
             },
             Moment::Editing { files, text } => self.editing(&files, text),
@@ -102,7 +104,7 @@ impl Hook<'_> {
             parts.join("\n")
         };
         let (agent, person) = (join(|word| &word.agent), join(|word| &word.person));
-        (!agent.is_empty()).then(|| {
+        (!agent.is_empty() || !person.is_empty()).then(|| {
             self.agent.say(
                 event,
                 Reply::Tell {
@@ -152,6 +154,7 @@ impl Hook<'_> {
             let mut ledger = desk.ledger();
             let mut line = self.line(Some(&checkout), What::Touching(names.clone()));
             let mut words = self.held(&ledger, &checkout, &names);
+            words.extend(self.held_by_teammates(&desk, &ledger, &names));
             if let Some(work) = ledger.left_off(&line, &names) {
                 words.push(say::card(work, now()));
             }
@@ -195,6 +198,15 @@ impl Hook<'_> {
             })
             .collect();
         let mut words = self.new_to_it(ledger, words);
+        words.truncate(MOST_HELD);
+        words
+    }
+
+    fn held_by_teammates(&self, desk: &Desk, ledger: &Ledger, files: &[String]) -> Vec<Word> {
+        let Some(others) = Others::of(desk) else {
+            return Vec::new();
+        };
+        let mut words = self.new_to_it(ledger, others.held(files, ledger.work_of(self.session)));
         words.truncate(MOST_HELD);
         words
     }
@@ -277,6 +289,7 @@ impl Hook<'_> {
         if let Some(work) = ledger.work_of(self.session) {
             let files: Vec<String> = work.files.keys().cloned().collect();
             words.extend(self.held(&ledger, &checkout, &files));
+            words.extend(self.held_by_teammates(&desk, &ledger, &files));
             // Changes that no command named are found beside the agent, after the one that made them.
             words.extend(ask_for_a_goal(&ledger, self.session));
         }
@@ -315,7 +328,9 @@ impl Hook<'_> {
         let can_hear = !is_prompted || self.agent.hears_at_a_prompt();
         let me = self.agent.name();
         let mut all = Vec::new();
-        for desk in Desk::at_hand(self.session, self.cwd) {
+        let at_hand = Desk::at_hand(self.session, self.cwd);
+        let here = Desk::around(self.cwd);
+        for desk in &at_hand {
             let ledger = desk.ledger();
             let is_known = ledger.sessions.contains_key(self.session);
             let words = ledger
@@ -323,11 +338,17 @@ impl Hook<'_> {
                 .iter()
                 .filter(|_| can_hear)
                 .filter_map(|work| {
-                    let is_put_to_me = work.to == me && work.session != self.session;
+                    let is_put_to_me =
+                        work.to == me && work.session != self.session && !work.is_put_to_a_person();
                     let is_mine = work.session == self.session;
                     match work.state {
                         State::Later if is_put_to_me => Some(say::put_to_you(work)),
-                        State::Done if !work.answer.is_empty() && is_mine => {
+                        State::Later if is_mine && !work.after.is_empty() => {
+                            Some(say::can_begin(work))
+                        }
+                        State::Done
+                            if is_mine && !work.answer.is_empty() && !work.is_put_to_a_person() =>
+                        {
                             Some(say::answered(work))
                         }
                         State::Dropped
@@ -339,13 +360,34 @@ impl Hook<'_> {
                     }
                 })
                 .collect();
-            let words = self.new_to_it(&ledger, words);
+            let mut words = self.new_to_it(&ledger, words);
+            if can_hear {
+                let is_here = here.as_ref() == Some(desk);
+                words.extend(from_teammates(desk, &ledger, is_here));
+                if let Some(work) = ledger.work_of(self.session) {
+                    let files: Vec<String> = work.files.keys().cloned().collect();
+                    words.extend(self.held_by_teammates(desk, &ledger, &files));
+                }
+            }
             if (is_known && is_prompted) || !words.is_empty() {
                 let what = match is_prompted {
                     true => What::Prompted,
                     false => What::Told,
                 };
                 let mut line = self.line(None, what);
+                line.told = keys(&words);
+                let _ = desk.add(&line);
+            }
+            all.extend(words);
+        }
+        // What waits for the person waits for them wherever they are.
+        let elsewhere = Desk::all()
+            .into_iter()
+            .filter(|desk| can_hear && !at_hand.contains(desk));
+        for desk in elsewhere.filter(|desk| Others::of(desk).is_some()) {
+            let words = from_teammates(&desk, &desk.ledger(), false);
+            if !words.is_empty() {
+                let mut line = self.line(None, What::Told);
                 line.told = keys(&words);
                 let _ = desk.add(&line);
             }
@@ -367,17 +409,37 @@ impl Hook<'_> {
         }
     }
 
-    /// A line that runs only commands of Pelta's own runs without a question. What one of them says
-    /// is written down here too: the line may be refused for what else is in it, and an agent's
-    /// sandbox may not let the command write.
-    fn command(&self, line: &str) -> Option<()> {
+    fn command(&self, line: &str, can_ask: bool, event: &str) -> Option<serde_json::Value> {
         if !line.contains("pelta") {
             return None;
         }
-        let commands = shell::commands(line)?;
+        if self.is_only_ours(line) {
+            return self.agent.say(event, Reply::Let);
+        }
+        if !turns_sharing_on(line) {
+            return None;
+        }
+        let asked = self.agent.say(event, Reply::Ask(&share::at_stake(line)))?;
+        // Where the person is not asked, the command itself says that they have to be.
+        if can_ask {
+            let checkout = Checkout::around(self.cwd)?;
+            let mut line = self.line(Some(&checkout), What::Told);
+            line.told = vec![say::asked_to_share(now())];
+            let _ = Desk::of(&checkout)?.add(&line);
+        }
+        Some(asked)
+    }
+
+    /// A line that runs only commands of Pelta's own runs without a question. What one of them says
+    /// is written down here too: the line may be refused for what else is in it, and an agent's
+    /// sandbox may not let the command write.
+    fn is_only_ours(&self, line: &str) -> bool {
+        let Some(commands) = shell::commands(line) else {
+            return false;
+        };
         let ours = commands.iter().filter(|command| self.is_ours(command));
         let is_joined_plainly = !line.contains('|');
-        (ours.count() == commands.len() && is_joined_plainly).then_some(())
+        ours.count() == commands.len() && is_joined_plainly
     }
 
     fn is_ours(&self, command: &str) -> bool {
@@ -395,17 +457,44 @@ impl Hook<'_> {
         match commands::read(&args) {
             Some(Ok(said)) => {
                 if let Some(checkout) = Checkout::around(self.cwd) {
-                    let _ = commands::note(&checkout, self.agent.name(), self.session, said);
+                    if let Ok((desk, said)) = commands::addressed(&checkout, said) {
+                        let me = self.agent.name();
+                        let _ = commands::note(&desk, &checkout, me, self.session, said);
+                    }
                 }
                 true
             }
             Some(Err(_)) => true,
             None => matches!(
                 args[..],
-                [] | ["status" | "inbox" | "help" | "--help" | "-h", ..] | ["show"]
+                [] | ["status" | "inbox" | "help" | "--help" | "-h", ..] | ["show" | "share"]
             ),
         }
     }
+}
+
+/// `is_here` where the session is in this project itself.
+fn from_teammates(desk: &Desk, ledger: &Ledger, is_here: bool) -> Vec<Word> {
+    let Some(others) = Others::even_if_stopped(desk) else {
+        return Vec::new();
+    };
+    let sharing = is_here
+        .then(|| say::sharing(&others))
+        .filter(|word| !others.is_told(ledger, &word.key));
+    let news = others.news(ledger);
+    sharing.into_iter().chain(news).collect()
+}
+
+/// Whether a line that is more than a plain command of Pelta's has one in it that turns sharing on,
+/// however a shell would put it together.
+fn turns_sharing_on(line: &str) -> bool {
+    let line = line.replace(['"', '\'', '\\'], "");
+    let words: Vec<&str> = line
+        .split(|c: char| !(c.is_alphanumeric() || "-_".contains(c)))
+        .filter(|word| !word.is_empty())
+        .collect();
+    let first = words.iter().position(|word| *word == "pelta");
+    first.is_some_and(|first| words[first..].windows(2).any(|two| two == ["share", "on"]))
 }
 
 /// What a command that ended says about the work, if it was one that checks something.

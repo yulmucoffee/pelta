@@ -4,7 +4,7 @@ mod agents;
 mod core;
 mod screen;
 
-use crate::core::{cannot, commands, desk, done, hook, init, tend, Outcome};
+use crate::core::{cannot, commands, desk, done, hook, init, share, tend, wait, Outcome};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -19,9 +19,12 @@ pelta: what your agents work on in a project, where each left off, and what they
   pelta learned drop <id>          take it out
   pelta later \"<what>\" [--after <id>]    keep something for later; `later start <id>` takes it on
   pelta later drop <id>            take it off the list
-  pelta ask <agent> \"<what>\"      put something to another agent of your person
+  pelta ask <agent | teammate> \"<what>\" [--with <id>]    put something to another agent of your
+                                   person, or to a teammate, with work they are to take on
   pelta answer <id> \"<result>\"   say what came of it
 
+  pelta share [on | off]           let teammates see what goes on here. Your person decides
+  pelta share notes                add lines about it to AGENTS.md, and a file for shared notes
   pelta show                       open the screen in the browser, for your person
   pelta init [<agent>] [--remove]  connect your agents (run once)
   pelta init AGENTS.md [--remove]  tell agents without hooks, in this project's file";
@@ -38,6 +41,13 @@ fn main() -> ExitCode {
             tend::beside(agent, event);
             return ExitCode::SUCCESS;
         }
+        ["wait", agent, event] => {
+            let Some(words) = wait::wait(agent, event) else {
+                return ExitCode::SUCCESS;
+            };
+            eprintln!("{words}");
+            return ExitCode::from(2);
+        }
         ["serve"] => {
             screen::serve();
             return ExitCode::SUCCESS;
@@ -51,6 +61,7 @@ fn main() -> ExitCode {
         ["goal" | "learned" | "later" | "ask" | "answer", ..] => {
             in_folder(|cwd| commands::say(&cwd, &args))
         }
+        ["share", rest @ ..] => in_folder(|cwd| share::command(&cwd, rest)),
         ["init", rest @ ..] => command_init(rest),
         ["show"] => command_show(false),
         ["show", "--print"] => command_show(true),

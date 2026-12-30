@@ -100,7 +100,7 @@ impl Desk {
     pub fn add(&self, line: &Line) -> Result<(), String> {
         make_folder(&self.at)?;
         journal::add(&self.journal(), line)?;
-        if !Desk::of_session(&line.session).contains(self) {
+        if !line.session.is_empty() && !Desk::of_session(&line.session).contains(self) {
             self.remember(&line.session);
         }
         Ok(())
@@ -214,7 +214,7 @@ pub fn add_folder(folder: &Path) {
     let _ = make_folder(&home).and_then(|()| write(&home.join("folders.json"), &all));
 }
 
-fn read<T: DeserializeOwned + Default>(path: &Path) -> T {
+pub fn read<T: DeserializeOwned + Default>(path: &Path) -> T {
     std::fs::read(path)
         .ok()
         .and_then(|text| serde_json::from_slice(&text).ok())
@@ -222,7 +222,7 @@ fn read<T: DeserializeOwned + Default>(path: &Path) -> T {
 }
 
 /// Writes beside the file and renames over it, so whoever reads it finds all of one version.
-fn write(path: &Path, value: &impl Serialize) -> Result<(), String> {
+pub fn write(path: &Path, value: &impl Serialize) -> Result<(), String> {
     let text = serde_json::to_vec(value).map_err(|e| e.to_string())?;
     let beside = path.with_extension(format!("{}.tmp", std::process::id()));
     let mut new = OpenOptions::new();

@@ -8,17 +8,25 @@ use super::journal::{Line, What};
 use super::ledger::Ledger;
 use super::say;
 use super::scrub;
+use super::share;
+use super::team::{self, Others};
 use super::tend;
 use super::text::{ago, one_line, some_of};
+use super::together::{self, Waiting};
+use super::wire::NAME;
 use super::work::{id_of, is_id, Kind, Note, State, Work, GOAL, LINE, TOPIC};
-use super::{cannot, done, Outcome};
+use super::{cannot, done, git, Outcome};
 use std::path::Path;
+use std::time::Duration;
 
 const DAY: i64 = 24 * 60 * 60;
 const WEEK: i64 = 7 * DAY;
 const MOST: usize = 10;
 const FILES: usize = 5;
 const TOPICS: usize = 6;
+/// How long a command waits for the exchange that carries what it said.
+const UNTIL_SENT: Duration = Duration::from_secs(30);
+const ASK: &str = "pelta ask <agent> \"<what, and how it can tell that it is done>\"";
 
 /// What a command says, or how it should have been written. `None` for one that says nothing.
 pub fn read(args: &[&str]) -> Option<Result<What, Outcome>> {
@@ -100,6 +108,8 @@ fn later(args: &[&str]) -> Result<What, Outcome> {
                 goal,
                 after: after.unwrap_or_default().to_string(),
                 to: String::new(),
+                person: Vec::new(),
+                hands_over: String::new(),
             })
         }
         _ => Err(cannot(
@@ -110,39 +120,44 @@ fn later(args: &[&str]) -> Result<What, Outcome> {
 }
 
 fn ask(args: &[&str]) -> Result<What, Outcome> {
-    let how = "pelta ask <agent> \"<what, and how it can tell that it is done>\"";
-    let names: Vec<&str> = agent::all().iter().map(|agent| agent.name()).collect();
+    let wrong = || cannot("ask takes an agent and what you want of it", ASK);
     let [who, words @ ..] = args else {
-        return Err(cannot("ask takes an agent and what you want of it", how));
+        return Err(wrong());
     };
-    let Some(to) = agent::named(&who.to_lowercase()) else {
-        return Err(cannot(
-            &format!(
-                "no agent `{}`. There is: {}",
-                one_line(who, 40),
-                names.join(", ")
-            ),
-            how,
-        ));
+    let Some((words, [with])) = parts(words, ["--with"]) else {
+        return Err(wrong());
     };
-    let goal = one_line(&words.join(" "), LINE);
-    if goal.is_empty() {
-        return Err(cannot("ask takes an agent and what you want of it", how));
+    let goal = one_line(&words, LINE);
+    if goal.is_empty() || with.is_some_and(|id| !is_id(id)) {
+        return Err(wrong());
     }
+    let agent = agent::named(&who.to_lowercase()).map(|agent| agent.name());
+    if agent.is_some() && with.is_some() {
+        return Err(cannot(
+            "--with is for a teammate. An agent on this computer is told of the work when it is at its files",
+            ASK,
+        ));
+    }
+    // Any other name is a teammate's, or nobody's: `addressed` finds out.
+    let to = agent.map_or_else(|| one_line(who, NAME), str::to_string);
     Ok(What::Kept {
-        id: id_of(&["ask", to.name(), &goal]),
+        id: id_of(&["ask", &to, &goal]),
         goal,
         after: String::new(),
-        to: to.name().to_string(),
+        to,
+        person: Vec::new(),
+        hands_over: with.unwrap_or_default().to_string(),
     })
 }
 
 fn answer(args: &[&str]) -> Result<What, Outcome> {
     match args {
-        [id, words @ ..] if is_id(id) && !words.is_empty() => Ok(What::Answered {
-            id: id.to_string(),
-            answer: one_line(&words.join(" "), LINE),
-        }),
+        [id, words @ ..] if (is_id(id) || team::is_number(id)) && !words.is_empty() => {
+            Ok(What::Answered {
+                id: id.to_string(),
+                answer: one_line(&words.join(" "), LINE),
+            })
+        }
         _ => Err(cannot(
             "answer takes the id of what was asked and what came of it",
             "pelta answer <id> \"<what came of it>\"",
@@ -150,9 +165,69 @@ fn answer(args: &[&str]) -> Result<What, Outcome> {
     }
 }
 
-/// Adds what was said to the journal of the project around it.
-pub fn note(checkout: &Checkout, agent: &str, session: &str, said: What) -> Result<Desk, String> {
-    let desk = Desk::of(checkout).ok_or("this computer names no home folder to keep records in")?;
+/// The project that something said is about, and the teammate behind the name in a request.
+pub fn addressed(checkout: &Checkout, said: What) -> Result<(Desk, What), Outcome> {
+    let desk = Desk::of(checkout).ok_or_else(|| {
+        cannot(
+            "this computer names no home folder to keep records in",
+            "set PELTA_HOME to a folder that can be written",
+        )
+    })?;
+    match said {
+        What::Kept {
+            to,
+            goal,
+            hands_over,
+            after,
+            ..
+        } if !to.is_empty() && agent::named(&to).is_none() => {
+            let others = Others::of(&desk).ok_or_else(|| {
+                let names: Vec<&str> = agent::all().iter().map(|agent| agent.name()).collect();
+                cannot(
+                    &format!("no agent `{to}`. There is: {}", names.join(", ")),
+                    ASK,
+                )
+            })?;
+            let (to, person) = others.find(&to)?;
+            let ledger = desk.ledger();
+            let is_at_hand = |id: &str| ledger.find(id).is_some_and(Work::is_under_way);
+            if !hands_over.is_empty() && !is_at_hand(&hands_over) {
+                return Err(no_such(&hands_over));
+            }
+            let said = What::Kept {
+                id: id_of(&["ask", &to, &goal]),
+                goal,
+                after,
+                to,
+                person,
+                hands_over,
+            };
+            Ok((desk, said))
+        }
+        What::Answered { ref id, .. } if team::is_number(id) => Ok((team::desk_asked(id)?, said)),
+        What::Answered { ref id, .. } => {
+            let ledger = desk.ledger();
+            let is_theirs = ledger.find(id).is_some_and(Work::is_put_to_a_person);
+            match is_theirs {
+                true => Err(cannot(
+                    &format!("{id} was put to a teammate, and only they can answer it"),
+                    &format!("pelta later drop {id}   (takes it back)"),
+                )),
+                false => Ok((desk, said)),
+            }
+        }
+        said => Ok((desk, said)),
+    }
+}
+
+/// Adds what was said to the journal of its project.
+pub fn note(
+    desk: &Desk,
+    checkout: &Checkout,
+    agent: &str,
+    session: &str,
+    said: What,
+) -> Result<(), String> {
     desk.add(&Line {
         at: now(),
         agent: agent.to_string(),
@@ -161,8 +236,7 @@ pub fn note(checkout: &Checkout, agent: &str, session: &str, said: What) -> Resu
         branch: checkout.branch(),
         told: Vec::new(),
         what: scrub::clean(said, &checkout.folder),
-    })?;
-    Ok(desk)
+    })
 }
 
 pub fn say(cwd: &Path, args: &[&str]) -> Outcome {
@@ -174,11 +248,9 @@ pub fn say(cwd: &Path, args: &[&str]) -> Outcome {
     let Some(checkout) = Checkout::around(cwd) else {
         return not_here();
     };
-    let Some(desk) = Desk::of(&checkout) else {
-        return cannot(
-            "this computer names no home folder to keep records in",
-            "set PELTA_HOME to a folder that can be written",
-        );
+    let (desk, said) = match addressed(&checkout, said) {
+        Ok(addressed) => addressed,
+        Err(outcome) => return outcome,
     };
     // The hook of whoever runs this has just written, and an agent that waits for another has not.
     let before = desk.ledger();
@@ -189,15 +261,36 @@ pub fn say(cwd: &Path, args: &[&str]) -> Outcome {
         // Any program can say what it works on. One without a session is known by its folder.
         None => ("", format!("in {}", checkout.folder.display())),
     };
-    let wrote = note(&checkout, agent, &session, said.clone());
-    let now_known = desk.ledger();
+    let wrote = note(&desk, &checkout, agent, &session, said.clone());
+    let mut now_known = desk.ledger();
     if let Err(error) = wrote {
         // An agent's sandbox may keep its commands from writing here. Its hook wrote it already.
         if !is_in(&now_known, &session, &said) {
             return cannot(&error, "run the same command outside the sandbox");
         }
     }
-    report(&said, &now_known)
+    let is_for_teammates = match &said {
+        What::Kept { person, .. } => !person.is_empty(),
+        What::Answered { id, .. } => team::is_number(id),
+        What::Crossed(id) | What::Taken(id) => {
+            before.find(id).is_some_and(Work::is_put_to_a_person)
+        }
+        _ => false,
+    };
+    if !is_for_teammates {
+        return report(&said, &now_known, share::is_on(&desk));
+    }
+    if matches!(&said, What::Kept { hands_over, .. } if !hands_over.is_empty()) {
+        now_known = tend::look(&desk);
+    }
+    let went = share::exchange(&desk, UNTIL_SENT);
+    let mut outcome = report(&said, &now_known, true);
+    if let Err(why) = went {
+        outcome.text.push_str(&format!(
+            "\nit has not gone up yet, and is tried again by itself: {why}"
+        ));
+    }
+    outcome
 }
 
 fn is_in(ledger: &Ledger, session: &str, said: &What) -> bool {
@@ -209,6 +302,7 @@ fn is_in(ledger: &Ledger, session: &str, said: &What) -> bool {
         What::Unlearned(id) => ledger.notes.iter().all(|note| note.id != *id),
         What::Kept { id, .. } => ledger.find(id).is_some(),
         What::Taken(id) => ledger.find(id).is_some_and(|work| work.is_on(session)),
+        What::Answered { id, .. } if team::is_number(id) => ledger.replies.contains_key(id),
         What::Answered { id, .. } | What::Crossed(id) => {
             ledger.find(id).is_some_and(|work| work.state.is_over())
         }
@@ -216,8 +310,11 @@ fn is_in(ledger: &Ledger, session: &str, said: &What) -> bool {
     }
 }
 
-fn report(said: &What, after: &Ledger) -> Outcome {
-    let no_such = |id: &str| cannot(&format!("nothing here goes by {id}"), "pelta status");
+fn no_such(id: &str) -> Outcome {
+    cannot(&format!("nothing here goes by {id}"), "pelta status")
+}
+
+fn report(said: &What, after: &Ledger, is_shared: bool) -> Outcome {
     match said {
         What::Goal {
             goal,
@@ -227,7 +324,8 @@ fn report(said: &What, after: &Ledger) -> Outcome {
             let mut words = vec![goal.as_str()];
             words.extend(blocked.as_deref());
             words.retain(|words| !words.is_empty());
-            let mut said = format!("noted: {}", words.join(" / blocked: "));
+            let whom = if is_shared { ", for your teammates too" } else { "" };
+            let mut said = format!("noted{whom}: {}", words.join(" / blocked: "));
             let mut others = after.topics();
             others.retain(|other| other != topic);
             // The same part of a project under two names would be two lines on the screen.
@@ -245,10 +343,27 @@ fn report(said: &What, after: &Ledger) -> Outcome {
             "" => format!("kept for later as {id}"),
             other => format!("kept for later as {id}, after {other}"),
         }),
+        What::Kept {
+            id,
+            goal,
+            to,
+            person,
+            hands_over,
+            ..
+        } if !person.is_empty() => {
+            let mut lines = vec![
+                format!("asked, as {id}:"),
+                format!("> {to}: {goal}"),
+                format!("They hear of it when they next speak to their agent, and the answer comes to your person by itself, so do not wait for it. `pelta later drop {id}` takes it back"),
+            ];
+            lines.extend(after.find(hands_over).and_then(cannot_be_reached));
+            done(lines.join("\n"))
+        }
         What::Kept { id, to, .. } => done(format!(
             "asked, as {id}. {} is told when your person next speaks to it, so do not wait for it",
             title(to)
         )),
+        What::Answered { id, .. } if team::is_number(id) => done(format!("answered {id}")),
         What::Taken(id) | What::Crossed(id) | What::Answered { id, .. } => {
             let Some(work) = after.find(id) else {
                 return no_such(id);
@@ -261,6 +376,19 @@ fn report(said: &What, after: &Ledger) -> Outcome {
         }
         _ => done(""),
     }
+}
+
+/// What keeps a teammate from taking on this work, if anything does.
+fn cannot_be_reached(work: &Work) -> Option<String> {
+    let what = match work.uncommitted {
+        0 if git::is_pushed(&work.folder, &work.branch) => return None,
+        0 => "its branch is not pushed".to_string(),
+        some => format!("{some} of its files are not committed"),
+    };
+    Some(format!(
+        "next: {what}, so they cannot get at the work yet. Ask your person whether to push branch {}",
+        work.branch
+    ))
 }
 
 fn not_here() -> Outcome {
@@ -290,14 +418,28 @@ fn desks() -> Vec<(Desk, Ledger)> {
     all
 }
 
+/// The same, with what teammates sent since.
+fn desks_with_teammates() -> Vec<(Desk, Ledger)> {
+    let mut all = desks();
+    let desks: Vec<Desk> = all.iter().map(|(desk, _)| desk.clone()).collect();
+    share::refresh(&desks);
+    for (desk, ledger) in &mut all {
+        if share::is_on(desk) {
+            *ledger = desk.ledger();
+        }
+    }
+    all
+}
+
 /// The project as its person would call it: by its folder.
-fn project(ledger: &Ledger) -> String {
+fn project(desk: &Desk, ledger: &Ledger) -> String {
     ledger
         .work
         .iter()
         .filter_map(|work| work.folder.file_name())
         .next_back()
         .map(|name| name.to_string_lossy().into_owned())
+        .or_else(|| Others::of(desk).map(|others| others.project))
         .unwrap_or_default()
 }
 
@@ -305,16 +447,25 @@ pub fn status(cwd: &Path) -> Outcome {
     let Some(desk) = Desk::around(cwd) else {
         return not_here();
     };
-    let ledger = match desk.at.is_dir() {
+    let mut ledger = match desk.at.is_dir() {
         true => tend::look(&desk),
         false => Ledger::default(),
     };
+    if share::is_on(&desk) {
+        share::refresh(std::slice::from_ref(&desk));
+        ledger = desk.ledger();
+    }
     let mut lines = under_way(&ledger);
     // An agent without hooks is told of these nowhere else.
     group(&mut lines, "learned here:", learned_here(&ledger));
+    let theirs = together::status(&desk, &ledger);
     if lines.is_empty() {
-        return done("nothing is under way here\nnext: pelta status all");
+        lines.push("nothing is under way here".to_string());
+        if theirs.is_empty() {
+            lines.push("next: pelta status all".to_string());
+        }
     }
+    lines.extend(theirs);
     done(lines.join("\n"))
 }
 
@@ -331,10 +482,11 @@ fn noted(note: &Note, at: i64) -> String {
 
 pub fn status_everywhere() -> Outcome {
     let mut lines = Vec::new();
-    for (_, ledger) in desks() {
-        let here = under_way(&ledger);
+    for (desk, ledger) in desks_with_teammates() {
+        let mut here = under_way(&ledger);
+        here.extend(together::status(&desk, &ledger));
         if !here.is_empty() {
-            lines.push(format!("{}:", project(&ledger)));
+            lines.push(format!("{}:", project(&desk, &ledger)));
             lines.extend(here);
         }
     }
@@ -394,6 +546,9 @@ fn group(lines: &mut Vec<String>, heading: &str, all: Vec<String>) {
 }
 
 fn kept(work: &Work) -> Option<String> {
+    if work.is_put_to_a_person() {
+        return None;
+    }
     let waits = match work.state {
         State::Later if work.to.is_empty() => String::new(),
         State::Later => format!(" (put to {}, no answer yet)", title(&work.to)),
@@ -422,9 +577,13 @@ pub fn inbox() -> Outcome {
     let at = now();
     let (mut answers, mut blocked, mut yours, mut later) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    for (_, ledger) in desks() {
-        let place = project(&ledger);
-        for work in ledger.work.iter().rev() {
+    let mut theirs = Waiting::default();
+    for (desk, ledger) in desks_with_teammates() {
+        let place = project(&desk, &ledger);
+        theirs.add(&desk, &ledger, &place);
+        heard(&desk, &ledger);
+        let own = ledger.work.iter().rev();
+        for work in own.filter(|work| !work.is_put_to_a_person()) {
             let files: Vec<String> = work.files.keys().cloned().collect();
             let line = format!("{} in {place}: {}", work.id, say::named(work));
             match work.state {
@@ -445,6 +604,21 @@ pub fn inbox() -> Outcome {
         }
     }
     let mut lines = Vec::new();
+    let is_any_asked = !theirs.asked.is_empty();
+    let is_any_theirs = is_any_asked || !theirs.answered.is_empty() || !theirs.stuck.is_empty();
+    group(&mut lines, "asked of your person:", theirs.asked);
+    group(&mut lines, "answers from teammates:", theirs.answered);
+    group(
+        &mut lines,
+        "teammates who say your person holds them up:",
+        theirs.stuck,
+    );
+    if is_any_theirs {
+        lines.push(together::RULES.to_string());
+    }
+    if is_any_asked {
+        lines.push(together::HOW_TO_ANSWER.to_string());
+    }
     group(&mut lines, "answers:", answers);
     group(&mut lines, "blocked:", blocked);
     group(
@@ -453,10 +627,35 @@ pub fn inbox() -> Outcome {
         yours,
     );
     group(&mut lines, "for later:", later);
+    group(
+        &mut lines,
+        "asked of teammates, no answer yet:",
+        theirs.open,
+    );
     if lines.is_empty() {
         lines.push("nothing waits for your person".to_string());
     }
+    lines.extend(theirs.trouble);
     done(lines.join("\n"))
+}
+
+/// The person is shown all of it now, so no session has to tell them.
+fn heard(desk: &Desk, ledger: &Ledger) {
+    let Some(news) = Others::of(desk).and_then(|others| others.news(ledger)) else {
+        return;
+    };
+    let (agent, session) = agent::running_this()
+        .next()
+        .map_or(("", "in a terminal".to_string()), |(agent, session)| {
+            (agent.name(), session)
+        });
+    let _ = desk.add(&Line {
+        at: now(),
+        agent: agent.to_string(),
+        session,
+        told: vec![news.key],
+        ..Line::default()
+    });
 }
 
 /// What came of the last seven days, on one page.
@@ -486,7 +685,7 @@ pub fn week() -> Outcome {
         if finished.len() + dropped.len() + notes.len() == 0 {
             continue;
         }
-        lines.push(format!("{}:", project(&ledger)));
+        lines.push(format!("{}:", project(&desk, &ledger)));
         group(&mut lines, &format!("{} done", finished.len()), finished);
         group(&mut lines, &format!("{} dropped", dropped.len()), dropped);
         group(&mut lines, &format!("{} learned", notes.len()), notes);
