@@ -3,6 +3,7 @@
 # What follows `sh -s --` is run as a pelta command after that.
 set -eu
 main() {
+  case "${1-join}" in join | invite) ;; *) echo "after \`sh -s --\` this takes only \`join\` or \`invite\`" >&2; exit 1 ;; esac
   repo=yulmucoffee/pelta
   again="then paste the same line again"
   command -v gh >/dev/null 2>&1 || { echo "GitHub's program gh is missing. Install it from https://cli.github.com (with Homebrew: brew install gh), $again." >&2; exit 1; }
