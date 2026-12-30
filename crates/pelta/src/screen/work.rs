@@ -23,7 +23,7 @@ const PUT_AWAY: i64 = DAY;
 const AT_ONCE: i64 = 4 * HOUR;
 /// How much of what a commit left behind has to be a branch's own for it to be that branch, landed.
 const SAME: f64 = 0.6;
-const LOG: usize = 1000;
+const LOG: usize = 200;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
@@ -576,15 +576,13 @@ fn lines(mut tasks: Vec<Task>, commits: &Commits, since: i64) -> Work {
             tasks: group.len(),
         });
         for task in group {
-            // What was finished goes by the name of the whole. Its steps matter only until then.
-            let whole = (task.state == State::Merged).then_some(&task.title);
             for (at, agent, title) in &task.log {
                 if *at >= since {
                     work.log.push(Entry {
                         at: *at,
                         line,
                         agent: *agent,
-                        title: whole.unwrap_or(title).clone(),
+                        title: title.clone(),
                         state: task.state,
                     });
                 }

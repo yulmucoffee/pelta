@@ -48,25 +48,34 @@ header { display: flex; align-items: flex-start; gap: 24px; padding-bottom: 40px
 .act { flex: none; min-height: 36px; padding: 0 12px; box-shadow: inset 0 0 0 1px var(--edge); font-weight: 600; }
 .tools { display: flex; flex-direction: column; align-items: flex-end; gap: 18px; margin: 4px -8px 0 0; }
 .tabs { display: flex; gap: 24px; }
-.tabs > div, #spans { display: flex; gap: 4px; }
-.tabs [role=group] button { height: var(--tall); padding: 0 8px; color: var(--dim); white-space: nowrap; }
+.tabs > div { display: flex; gap: 4px; }
+.tabs button { height: var(--tall); padding: 0 8px; color: var(--dim); white-space: nowrap; }
 /* The bold name keeps its place while it is not the chosen one, so choosing moves nothing. */
-.tabs [role=group] button::after { content: attr(data-name); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: 560; }
-.tabs .icon { color: var(--dim); }
-.tabs .icon:disabled { opacity: .35; background: none; cursor: default; }
-.tabs button:hover:enabled { color: var(--ink); }
-.tabs [role=group] [aria-pressed=true] { color: var(--ink); font-weight: 560; }
+.tabs button::after { content: attr(data-name); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: 560; }
+.tabs button:hover { color: var(--ink); }
+.tabs [aria-pressed=true] { color: var(--ink); font-weight: 560; }
 
 .axis { position: sticky; top: 0; z-index: 2; padding-left: var(--left); background: var(--paper); }
 #axis { position: relative; height: 40px; }
 #axis span { position: absolute; top: 6px; font-size: 13px; line-height: 20px; white-space: nowrap; color: var(--dim); font-variant-numeric: tabular-nums; }
 #axis .now { padding: 0 8px; color: var(--ink); font-weight: 600; }
+#axis .at { padding: 0 6px; border-radius: 4px; background: var(--ink); color: var(--paper); font-weight: 600; }
+#axis .now { cursor: pointer; }
+.axis, #area { touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+#axis, #head, #now { cursor: ew-resize; }
+.pointing :is(#axis, #axis *, #area, #area *) { cursor: ew-resize; }
+.moving :is(#area, #area *) { cursor: grabbing; }
 #area { position: relative; }
-#lines { position: absolute; left: var(--left); right: 0; top: 0; bottom: 0; pointer-events: none; }
-#svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; clip-path: inset(-400px -40px -400px 0); fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#lines { position: absolute; left: var(--left); right: 0; top: 0; bottom: 0; }
+.year #lines, #heads { pointer-events: none; }
+#svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; clip-path: inset(-400px 0); fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 #svg .rest { stroke-dasharray: .1 6; }
 #svg .next { stroke-dasharray: 4 6; }
-#now { position: absolute; top: -8px; bottom: 0; border-left: 1px solid var(--line); }
+#now, #head { position: absolute; top: -8px; bottom: 0; }
+#now { border-left: 1px solid var(--line); }
+#head { top: -14px; z-index: 1; border-left: 2px solid var(--ink); margin-left: -1px; }
+/* A line this thin is hard to take hold of. */
+#now::after, #head::after { content: ''; position: absolute; inset: 0 -8px; }
 .box { position: absolute; left: 0; width: 100%; }
 .box:hover { background: var(--ground); }
 .name { position: absolute; left: 8px; top: 9px; width: calc(var(--left) - 40px); height: 22px; display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; pointer-events: none; }
@@ -127,10 +136,6 @@ header { display: flex; align-items: flex-start; gap: 24px; padding-bottom: 40px
   .tools { margin: 0 -8px 0 0; }
   #gear { position: absolute; right: 12px; top: 14px; }
   .tabs { width: 100%; justify-content: space-between; gap: 0; }
-  .tabs > div, #spans { gap: 0; }
-  .tabs [role=group] button { padding: 0 7px; }
-  /* A push of the finger turns the day here. */
-  #before, #after { display: none; }
   .row { width: fit-content; max-width: 100%; height: 32px; margin-top: -16px; }
   .row .who { width: auto; }
   .row .what { text-shadow: 0 0 3px var(--paper), 0 0 3px var(--paper), 0 0 5px var(--paper), 0 0 5px var(--paper); }

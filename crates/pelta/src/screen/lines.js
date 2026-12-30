@@ -2,8 +2,6 @@
 const MINUTE = 60, HOUR = 60 * MINUTE, DAY = 24 * HOUR, WEEK = 7 * DAY;
 const LIVE = 20 * MINUTE, REST = 2 * HOUR, LONG_REST = 2 * WEEK;
 const TODAY = 0, YEAR = 3;
-/** How many days before today can be looked at one by one. */
-const DAYS_BACK = 6;
 
 const clamp = (value, low, high) => Math.min(Math.max(value, low), high);
 const mix = (a, b, k) => a + (b - a) * k;
@@ -40,14 +38,14 @@ function linesOf(project, now) {
   return lines;
 }
 
-/** The newest goal is on top. What ended before `shared` shares rows, so a week needs no more of them than a day. */
-function rowsOf(lines, now, shared = todayFrom(now)) {
-  const rows = [];
+/** The newest goal is on top. What ended before today shares rows, so a week needs no more of them than a day. */
+function rowsOf(lines, now) {
+  const today = todayFrom(now), rows = [];
   const weight = (line) => line.last + (line.end === now && now - line.last < DAY ? DAY : 0);
   const goals = [...lines].sort((a, b) => weight(b) - weight(a));
   for (const line of goals) {
     let best = null;
-    if (line.last < shared) {
+    if (line.last < today) {
       for (const row of rows) {
         const next = Math.min(...row.map((other) => other.start));
         if (next - line.end > REST / 4 && (!best || next < best.next)) best = { row, next };
@@ -64,18 +62,13 @@ function rowsOf(lines, now, shared = todayFrom(now)) {
 }
 
 const rowsIn = (parts) => ({ rows: parts.flat(), newest: parts.map(([first]) => first) });
+const newest = (lines) => Math.max(0, ...lines.map((line) => line.last));
 
-/** The last work on a line in the day that starts at `from`, or nothing. */
-function lastIn(line, from) {
-  const until = dayOf(from, 1), part = line.parts.findLast(([start, end]) => start < until && end >= from);
-  return part && Math.min(part[1], until);
-}
-
-/** The goals of the last week, by project or by agent. With a day, only what was worked on that day, each on a row of its own. */
-function groupsOf(projects, by, now, day) {
+/** The goals of the last week, by project or by agent. */
+function groupsOf(projects, by, now) {
   const groups = new Map();
   for (const project of projects) {
-    const lines = linesOf(project, now).filter((line) => (day ? lastIn(line, day) : line.end >= dayOf(now, -6)));
+    const lines = linesOf(project, now).filter((line) => line.end >= weekFrom(now));
     const keys = by === 'project' ? [project.folder] : [...new Set(lines.map((line) => line.agent))];
     for (const key of keys) {
       const some = by === 'project' ? lines : lines.filter((line) => line.agent === key);
@@ -85,10 +78,9 @@ function groupsOf(projects, by, now, day) {
       groups.set(key, group);
     }
   }
-  const newest = (lines) => Math.max(0, ...lines.map((line) => (day ? lastIn(line, day) : line.last)));
   const made = [...groups.values()].map((group) => {
     const parts = group.parts.sort((a, b) => newest(b) - newest(a));
-    return { ...group, last: newest(parts.flat()), ...rowsIn(parts.map((lines) => rowsOf(lines, now, day ? 0 : undefined))) };
+    return { ...group, last: newest(parts.flat()), ...rowsIn(parts.map((lines) => rowsOf(lines, now))) };
   });
   return made.sort((a, b) => b.last - a.last);
 }
@@ -126,42 +118,48 @@ function yearFrom(now) {
   return new Date(at.getFullYear(), at.getMonth() - 11, 1).getTime() / 1000;
 }
 
+/** The first day there is anything to show of, short of the year. */
+const weekFrom = (now) => dayOf(now, -6);
+
 function workedHours(projects) {
   const worked = new Set();
   for (const project of projects) for (const [hour] of project.work?.hours || []) worked.add(hour);
   return worked;
 }
+function isNight(at, worked) {
+  const hour = new Date(at * 1000).getHours();
+  return (hour < 8 || hour >= 22) && !worked.has(Math.floor(at / HOUR));
+}
+/** The middle of the night before today, where nobody worked for long enough to name it. */
+function nightOf(now, projects) {
+  const worked = workedHours(projects), nights = [];
+  for (let at = todayFrom(now); at < now; at += HOUR) if (isNight(at, worked)) nights.push((at + Math.min(at + HOUR, now)) / 2);
+  return nights.length > 2 ? nights[Math.floor(nights.length / 2)] : null;
+}
 
-/** How far a time is from the left edge, where the end is 1. Hours of the night nobody worked in are narrow. */
-function dayScale(from, end, worked, evening = from) {
-  const edges = [from], sums = [0], nights = [];
-  for (let at = from; at < end; at += HOUR) {
-    const hour = new Date(at * 1000).getHours(), night = (hour < 8 || hour >= 22) && !worked.has(Math.floor(at / HOUR));
-    const until = Math.min(at + HOUR, end);
-    if (night) nights.push((at + until) / 2);
+/**
+ * How far a time is from the left edge, where now is 1. Hours of the night nobody worked in are narrow.
+ * It reaches back past the edge, by the same measure, for as long as the timeline can be moved.
+ */
+function todayScale(now, projects) {
+  const first = weekFrom(now), evening = todayFrom(now), midnight = dayOf(now), worked = workedHours(projects);
+  const edges = [first], sums = [0];
+  for (let at = first; at < now; at += HOUR) {
+    const until = Math.min(at + HOUR, now);
     edges.push(until);
-    sums.push(sums.at(-1) + ((until - at) / HOUR) * (night ? 0.15 : at < evening ? 0.45 : 1));
+    sums.push(sums.at(-1) + ((until - at) / HOUR) * (isNight(at, worked) ? 0.15 : at >= evening && at < midnight ? 0.45 : 1));
   }
-  const all = sums.at(-1);
-  const at = (t) => {
-    if (t <= from) return ((t - from) / HOUR) * 0.45 / all;
-    if (t >= end) return 1 + ((t - end) / HOUR) * 0.45 / all;
-    const i = Math.min(Math.floor((t - from) / HOUR), edges.length - 2);
-    return mix(sums[i], sums[i + 1], clamp((t - edges[i]) / (edges[i + 1] - edges[i]), 0, 1)) / all;
+  const sum = (t) => {
+    if (t < first) return (t - first) / HOUR;
+    const i = Math.min(Math.floor((t - first) / HOUR), edges.length - 2);
+    return mix(sums[i], sums[i + 1], clamp((t - edges[i]) / (edges[i + 1] - edges[i]), 0, 1));
   };
-  return { from, at, nights };
+  const from = sum(todayFrom(now)), all = sums.at(-1) - from;
+  return (t) => (sum(t) - from) / all;
 }
 
-function evenScale(from, now) {
-  return { from, at: (t) => Math.min((t - from) / (now - from), 1) };
-}
+const evenScale = (from, now) => (t) => Math.min((t - from) / (now - from), 1);
 
-/** Today, then each day before it. */
-function daysOf(now, projects) {
-  const worked = workedHours(projects), before = Array.from({ length: DAYS_BACK }, (_, i) => dayScale(dayOf(now, -1 - i), dayOf(now, -i), worked));
-  return [dayScale(todayFrom(now), now, worked, dayOf(now)), ...before];
-}
-
-const scalesOf = (now, days) => [
-  days[0], evenScale(dayOf(now, -2), now), evenScale(dayOf(now, -6), now), evenScale(yearFrom(now), now),
+const scalesOf = (now, projects) => [
+  todayScale(now, projects), evenScale(dayOf(now, -2), now), evenScale(weekFrom(now), now), evenScale(yearFrom(now), now),
 ];
