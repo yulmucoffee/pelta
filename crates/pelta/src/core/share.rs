@@ -4,7 +4,7 @@
 use super::agent::{self, Moment};
 use super::checkout::Checkout;
 use super::courier::{readers, shown, sweep, Courier, Readers};
-use super::desk::{self, now, Desk};
+use super::desk::{self, now, Asked, Desk};
 use super::journal::{Line, What};
 use super::ledger::{Ledger, TURN};
 use super::person::{self, Tongue};
@@ -39,13 +39,13 @@ const FILE: Duration = Duration::from_secs(5);
 /// What came of a request nobody said more about.
 const MERGED: &str = "it is in the main branch";
 const ANYONE: &str = "--even-if-public";
-const AGREED: &str = "--agreed";
+pub const AGREED: &str = "--agreed";
 const WHAT_THEY_SEE: &str = "They see your name, which agent works on which branch, what the change is for, which files are changed and since when, what you ask, answer or hand over to them, and whether you saw what they asked and are at it. They never see what you type, what the agent answers you, or what is in the files.";
 
 const NOT_SENT_YET: &str =
     "What a change is for was not sent where it was said before now. The next `pelta goal` is.";
-/// How much of a command the person sees when it cannot be told what it is about.
-const LINE: usize = 400;
+/// The longest a path is where the system allows it.
+const PATH: usize = 4096;
 
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
 #[serde(default)]
@@ -163,18 +163,9 @@ fn now_and_show(cwd: &Path, desk: &Desk) -> Outcome {
     }
 }
 
-/// What a hook has the agent's own prompt ask the person. No projects where only a shell could tell
-/// which ones the line is about.
+/// What a hook has the agent's own prompt ask the person.
 pub fn question(line: &str, projects: &[Checkout], cwd: &Path) -> String {
     let is_for_anyone = line.contains(ANYONE);
-    if projects.is_empty() {
-        let what = "in each project that the command below names";
-        return format!(
-            "{}\n{}",
-            at_stake(what, is_for_anyone),
-            one_line(line, LINE)
-        );
-    }
     let names = names(projects, cwd);
     match Tongue::of_the_person() {
         Tongue::English => at_stake(&which(&names), is_for_anyone),
@@ -182,15 +173,17 @@ pub fn question(line: &str, projects: &[Checkout], cwd: &Path) -> String {
     }
 }
 
+/// In one line, whatever its name holds.
+fn folder_of(checkout: &Checkout) -> String {
+    one_line(&checkout.folder.to_string_lossy(), PATH)
+}
+
 /// None where it is only the one at hand.
 fn names(projects: &[Checkout], cwd: &Path) -> Vec<String> {
     let here = Checkout::around(cwd).map(|here| here.shared);
     match projects {
         [one] if Some(&one.shared) == here.as_ref() => Vec::new(),
-        some => some
-            .iter()
-            .map(|project| project.folder.display().to_string())
-            .collect(),
+        some => some.iter().map(folder_of).collect(),
     }
 }
 
@@ -264,8 +257,15 @@ fn turn_on(cwd: &Path, args: &[&str]) -> Outcome {
     // Every session here may have one, and none may be left for another command.
     let asked = sessions
         .iter()
-        .filter(|session| desk::take_question(session, &desks));
-    let was_asked = asked.count() > 0;
+        .map(|session| desk::take_question(session, &desks))
+        .collect::<Vec<_>>();
+    let was_asked = asked.contains(&Asked::OfThese);
+    if !was_asked && asked.contains(&Asked::OfOthers) {
+        return cannot(
+            "whether to share is your person's to decide, and what they were asked was not this",
+            &format!("`{again}`, in a command of its own"),
+        );
+    }
     if is_an_agent && !args.contains(&AGREED) && !was_asked {
         return cannot(
             &format!(
@@ -309,7 +309,7 @@ fn turn_on(cwd: &Path, args: &[&str]) -> Outcome {
     let mut lines = Vec::new();
     let mut code = 0;
     for (checkout, turned) in checkouts.iter().zip(turned) {
-        let folder = checkout.folder.display();
+        let folder = folder_of(checkout);
         lines.push(match turned {
             Ok(place) => format!("on: {folder}, for everyone who can read {place}"),
             Err(why) => {
@@ -328,7 +328,7 @@ fn turn_on(cwd: &Path, args: &[&str]) -> Outcome {
 
 /// One that the person said no to before is not turned on along with others.
 fn turn_on_of_many(desk: &Desk, checkout: &Checkout) -> Result<String, Outcome> {
-    let alone = format!("pelta share on {}", checkout.folder.display());
+    let alone = format!("pelta share on {}", folder_of(checkout));
     if refusal(desk).exists() {
         return Err(cannot(
             "your person said no to this one before",
@@ -424,7 +424,7 @@ fn could_be_shared() -> Option<String> {
                 true => " (your person said no to this one before)",
                 false => "",
             };
-            let folder = checkout.folder.display();
+            let folder = folder_of(checkout);
             format!("> {folder}{note}: {}", names.join(", "))
         })
         .collect();

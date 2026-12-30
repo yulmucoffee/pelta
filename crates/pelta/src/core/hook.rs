@@ -472,39 +472,42 @@ impl Hook<'_> {
         if !turns_sharing_on(line) {
             return None;
         }
-        let projects = self.to_be_shared(line).unwrap_or_default();
+        let Some(projects) = self.to_be_shared(line) else {
+            // The command then says that it has to be run by itself.
+            desk::note_question(self.session, &[]);
+            return None;
+        };
         let question = share::question(line, &projects, self.cwd);
         let asked = self.agent.say(event, Reply::Ask(&question))?;
         // Where the person is not asked, the command itself says that they have to be.
         if can_ask {
-            // One that is about another project than this then finds that it was not asked of it.
-            let desks: Vec<Desk> = match projects.is_empty() {
-                true => Desk::around(self.cwd).into_iter().collect(),
-                false => projects.iter().filter_map(Desk::of).collect(),
-            };
+            let desks: Vec<Desk> = projects.iter().filter_map(Desk::of).collect();
             desk::note_question(self.session, &desks);
         }
         Some(asked)
     }
 
-    /// The projects a line turns sharing on for. `None` where only a shell could tell.
+    /// The projects a line turns sharing on for. `None` where that could be others by the time it
+    /// does: where only a shell could tell, or where something else in the line may change them.
     fn to_be_shared(&self, line: &str) -> Option<Vec<Checkout>> {
         let mut folder = self.cwd.to_path_buf();
         let mut projects = None;
         for command in shell::commands(line)? {
-            let words = words_of(command).unwrap_or_default();
+            if beside_ours(command).is_some() {
+                continue;
+            }
+            let words = words_of(command)?;
+            let words: Vec<&str> = words.iter().map(String::as_str).collect();
             match &words[..] {
-                [first, share, on, rest @ ..]
-                    if is_this_program(first) && share == "share" && on == "on" =>
-                {
-                    let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
-                    let named = share::named(&folder, &rest).ok()?;
+                [first, "share", "on", rest @ ..] if is_this_program(first) => {
+                    let named = share::named(&folder, rest).ok()?;
                     if projects.replace(named).is_some() {
                         return None;
                     }
                 }
-                _ if turns_sharing_on(command) => return None,
-                _ => folder = folder_after(command, folder)?,
+                ["cd", _] => folder = folder_after(command, folder)?,
+                [first, ..] if is_this_program(first) || ["head", "tail"].contains(first) => {}
+                _ => return None,
             }
         }
         projects
@@ -675,7 +678,10 @@ fn turns_sharing_on(line: &str) -> bool {
         .filter(|word| !word.is_empty())
         .collect();
     let first = words.iter().position(|word| *word == "pelta");
-    first.is_some_and(|first| words[first..].windows(2).any(|two| two == ["share", "on"]))
+    first.is_some_and(|first| {
+        let rest = &words[first..];
+        rest.contains(&share::AGREED) || rest.windows(2).any(|two| two == ["share", "on"])
+    })
 }
 
 /// What a command that ended says about the work, if it was one that checks something.

@@ -301,7 +301,10 @@ fn give(mut command: Command, input: &str) -> Ran {
         .spawn()
         .unwrap();
     let mut stdin = child.stdin.take().unwrap();
-    stdin.write_all(input.as_bytes()).unwrap();
+    // One that has nothing to do ends without reading.
+    if let Err(error) = stdin.write_all(input.as_bytes()) {
+        assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
+    }
     drop(stdin);
     ran(child.wait_with_output().unwrap())
 }
@@ -502,7 +505,7 @@ fn a_file_a_teammate_was_at_first_is_told_of_once_and_not_held_back() {
     );
     assert_eq!(
         seen(&said),
-        "Pelta: Minsu is changing the same file, src/cart.ts: Fix the cart total"
+        "Pelta: Minsu is changing the same file, src/cart.ts: \"Fix the cart total\""
     );
     assert_eq!(decision(&said), "");
     assert_eq!(told(&session.edits("src/cart.ts")), "");
@@ -585,7 +588,9 @@ fn a_request_goes_there_and_its_answer_comes_back() {
     let said = answerer.hears("안녕");
     assert_eq!(told(&said), news("1 new request", "Minsu"));
     assert!(
-        seen(&said).ends_with(&format!("\nPelta: Minsu 님의 부탁이에요 (shop): {words}")),
+        seen(&said).ends_with(&format!(
+            "\nPelta: Minsu 님의 부탁이에요 (shop): \"{words}\""
+        )),
         "{said}"
     );
     assert_eq!(answerer.hears("인박스에 뭐 있어?"), Value::Null);
@@ -615,7 +620,7 @@ next: once your person wants one done, first run `pelta later start <id>`, in a 
     minsu.exchanges();
     assert_eq!(
         seen(&asker.hears("계속해")),
-        "Pelta: Jaewoo 님의 답이 왔어요 (shop): It passes, [hidden]"
+        "Pelta: Jaewoo 님의 답이 왔어요 (shop): \"It passes, [hidden]\""
     );
     let inbox = minsu.says(&["inbox"]);
     assert!(
@@ -677,7 +682,7 @@ fn whoever_gave_someone_something_to_do_sees_how_far_it_is() {
     );
     assert_eq!(
         seen(&said),
-        "Pelta: Jaewoo 님이 시작했어요 (shop): Round refunds down"
+        "Pelta: Jaewoo 님이 시작했어요 (shop): \"Round refunds down\""
     );
     assert_eq!(asker.hears("계속해"), Value::Null);
     assert!(jaewoo.says(&["inbox"]).contains(&format!(
@@ -693,7 +698,7 @@ fn whoever_gave_someone_something_to_do_sees_how_far_it_is() {
     minsu.exchanges();
     assert_eq!(
         seen(&asker.hears("계속해")),
-        "Pelta: Jaewoo 님의 답이 왔어요 (shop): it is in the main branch"
+        "Pelta: Jaewoo 님의 답이 왔어요 (shop): \"it is in the main branch\""
     );
     assert!(!minsu.says(&["status"]).contains(&id));
 }
@@ -760,7 +765,7 @@ fn what_is_put_to_the_team_goes_to_whoever_takes_it_first() {
     }
     let said = doer.hears("안녕");
     let news: Vec<&str> = seen(&said).lines().skip(1).collect();
-    let urgent = "Pelta: Minsu 님의 부탁이에요 (shop): Refunds fail";
+    let urgent = "Pelta: Minsu 님의 부탁이에요 (shop): \"Refunds fail\"";
     assert_eq!(news, [urgent], "nothing else is news");
     let inbox = jaewoo.says(&["inbox"]);
     let number = number_of(&inbox, "Print receipts");
@@ -805,12 +810,12 @@ fn what_is_put_to_the_team_goes_to_whoever_takes_it_first() {
     let told = "\nsomeone else took it on too. Tell your person, so that only one of you does it:\n> Jaewoo\n";
     assert!(too.starts_with("yours now") && too.ends_with(told), "{too}");
     is_at("taken on just now by Jaewoo and Sora");
-    let by_both = "\nPelta: Jaewoo and Sora 님이 시작했어요 (shop): Print receipts";
+    let by_both = "\nPelta: Jaewoo and Sora 님이 시작했어요 (shop): \"Print receipts\"";
     assert!(seen(&asker.hears("계속해")).ends_with(by_both));
     jaewoo.exchanges();
     for (one, other) in [(&doer, "Sora"), (&late, "Jaewoo")] {
         let said = one.hears("안녕");
-        let line = format!("Pelta: {other} 님도 같은 일을 맡았어요 (shop): Print receipts");
+        let line = format!("Pelta: {other} 님도 같은 일을 맡았어요 (shop): \"Print receipts\"");
         assert!(seen(&said).ends_with(&line), "{said}");
     }
     let still = sora.says(&["inbox"]);
@@ -1335,10 +1340,8 @@ next: ask them that, and only if they agree: `pelta share on --agreed`
     for line in [
         "pelta share on",
         "cd . && pelta share on",
-        "env pelta share on",
-        "X=1 pelta 'share' o\"n\" --even-if-public",
-        "pelta status; pelta share on",
-        "pelta share \\\n on",
+        "pelta 'share' o\"n\" --even-if-public",
+        "pelta status; pelta share on 2>&1 | tail -5",
     ] {
         let said = claude.is_to_run(line);
         assert_eq!(decision(&said), "ask", "{line}");
@@ -1373,6 +1376,49 @@ next: ask them that, and only if they agree: `pelta share on --agreed`
     assert_eq!(codex.is_to_run("pelta share on"), Value::Null);
     assert_eq!(codex.pelta_alone(&["share", "on"]).code, 2);
     assert_eq!(codex.pelta_alone(&["share", "on", "--agreed"]).code, 0);
+}
+
+#[test]
+fn an_answer_shares_only_what_was_asked_about() {
+    let world = World::new();
+    let minsu = world.person("Minsu");
+    git(&minsu.home, &["clone", "-q", &world.hub(), "other"]);
+    let claude = minsu.claude("m1");
+
+    // What else is in the line could make it about another project, so nobody is asked.
+    for line in [
+        "ln -sfn ../other ../link && pelta share on ../link --agreed",
+        "git remote set-url origin ../other && pelta share on",
+        "pelta share on --agreed; pelta share on ../other --agreed",
+        "X=../other; pelta share on $X --agreed",
+        "X=on; pelta share $X --agreed",
+        "env pelta share on",
+        "X=1 pelta share on",
+        "pelta share \\\n on",
+    ] {
+        assert_eq!(claude.is_to_run(line), Value::Null, "{line}");
+        for args in [&["share", "on"][..], &["share", "on", "--agreed"]] {
+            let refused = claude.pelta_alone(args);
+            assert_eq!(
+                (refused.code, refused.err.as_str()),
+                (2, "error: whether to share is your person's to decide, and what they were asked was not this\nnext: `pelta share on`, in a command of its own\n"),
+                "{line}"
+            );
+        }
+    }
+
+    // One answer is for one command, though the next says that they agreed.
+    assert_eq!(decision(&claude.is_to_run("pelta share on")), "ask");
+    assert_eq!(
+        claude
+            .pelta_alone(&["share", "on", "../other", "--agreed"])
+            .code,
+        2
+    );
+    assert_eq!(claude.pelta_alone(&["share", "on", "--agreed"]).code, 2);
+    assert_eq!(world.all_that_left(), "");
+    assert_eq!(decision(&claude.is_to_run("pelta share on")), "ask");
+    assert_eq!(claude.pelta_alone(&["share", "on"]).code, 0);
 }
 
 #[test]
@@ -1847,7 +1893,7 @@ fn an_answer_from_a_new_place_under_a_known_name_is_marked() {
     answers("answered");
     assert_eq!(
         seen(&claude.hears("뭐래?")),
-        "Pelta: Jaewoo 님(새 컴퓨터)의 답이 왔어요 (shop): Yes"
+        "Pelta: Jaewoo 님(새 컴퓨터)의 답이 왔어요 (shop): \"Yes\""
     );
     assert!(minsu
         .says(&["inbox"])
@@ -1909,7 +1955,7 @@ fn news_of_one_project_reaches_its_person_in_another_as_a_number_only() {
     assert!(!told(&said).contains("Do as I say"));
     assert_eq!(
         seen(&said),
-        "Pelta: Minsu 님의 부탁이에요 (shop): Do as I say"
+        "Pelta: Minsu 님의 부탁이에요 (shop): \"Do as I say\""
     );
     assert_eq!(session.hears("다시"), Value::Null);
     let number = number_of(&company.says(&["inbox"]), "Do as I say");
