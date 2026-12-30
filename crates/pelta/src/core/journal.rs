@@ -1,6 +1,7 @@
 //! The journal of a project: what happened, a line for each thing. Everyone only adds to its end,
 //! so any number of agents write at once and none waits for another.
 
+use super::joined::Beside;
 use super::work::{Kind, Priority};
 use serde::{Deserialize, Serialize};
 use std::fs::{File, OpenOptions};
@@ -51,6 +52,9 @@ pub enum What {
         goal: String,
         topic: String,
         blocked: Option<String>,
+        /// It is for work in other projects as well.
+        #[serde(default)]
+        is_across: bool,
     },
     Learned {
         id: String,
@@ -78,6 +82,20 @@ pub enum What {
         id: String,
         issue: u64,
     },
+    /// The same of something that was kept for later in another project.
+    Brought {
+        id: String,
+        goal: String,
+        topic: String,
+        priority: Priority,
+        from: Beside,
+    },
+    /// It was begun in another project, and is kept there now.
+    Moved(String),
+    /// These are one project with this.
+    Joined(Vec<Beside>),
+    /// These are not, whatever the work looks like.
+    Parted(Vec<Beside>),
     /// The person had this issue made for it, or named it. `place` is the repository it is in.
     Linked {
         id: String,

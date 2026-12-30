@@ -19,6 +19,9 @@ pub struct Told {
     pub mine: Records,
     /// Whoever shares this project with the person at this computer.
     pub mates: Vec<Mate>,
+    pub desk: String,
+    /// The desks of the projects that are one with this.
+    pub beside: Vec<String>,
 }
 
 #[derive(Clone, Default, PartialEq, Debug)]
@@ -52,6 +55,7 @@ pub fn written(desk: &Desk) -> Written {
 impl Told {
     pub fn of(desk: &Desk) -> Told {
         let ledger = desk.ledger();
+        let beside = ledger.joined().into_iter().map(|one| one.desk).collect();
         let mut work = desk.past();
         work.extend(ledger.work);
         Told {
@@ -60,6 +64,8 @@ impl Told {
                 notes: ledger.notes,
             },
             mates: mates(desk),
+            desk: desk.name(),
+            beside,
         }
     }
 
@@ -72,6 +78,8 @@ impl Told {
         });
         let mut drawn = self.mine.drawn();
         drawn["mates"] = mates.collect();
+        drawn["desk"] = json!(self.desk);
+        drawn["beside"] = json!(self.beside);
         drawn
     }
 }
@@ -103,7 +111,7 @@ fn job(person: &str, shared: &Shared) -> Job {
         ]),
         agent: shared.agent.clone(),
         branch: shared.branch.clone(),
-        goal: shared.goal.clone(),
+        goal: shared.what().to_string(),
         topic: shared.topic.clone(),
         blocked: shared.blocked.clone(),
         state: match shared.stage {

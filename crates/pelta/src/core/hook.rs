@@ -8,6 +8,7 @@ use super::checkout::Checkout;
 use super::commands;
 use super::desk::{self, now, Desk};
 use super::issues::Issues;
+use super::joined;
 use super::journal::{Line, What};
 use super::ledger::{Ledger, TURN};
 use super::person::Tongue;
@@ -27,6 +28,8 @@ use std::time::Duration;
 /// Larger than any file an agent writes in one go. More than this is not read.
 const INPUT_LIMIT: u64 = 16 << 20;
 const MOST_NOTES: usize = 3;
+/// How many rules of other repositories one session is told.
+const MOST_FROM_BESIDE: usize = 6;
 /// How many words of a command are looked at. One may hold a whole program.
 const MOST_NAMED: usize = 400;
 /// Between the end of a command and what is run after it.
@@ -174,6 +177,7 @@ impl Hook<'_> {
             words.extend(self.notes(&ledger, |note| {
                 note.files.iter().any(|file| names.contains(file)) || has_a_name_in(note, text)
             }));
+            words.extend(self.rules_beside(&ledger, text));
             ledger.apply(&line);
             words.extend(nobody_is_at(&desk, &ledger, self.session));
             words.extend(ask_for_a_goal(&ledger, self.session));
@@ -241,6 +245,33 @@ impl Hook<'_> {
         found.sort_by_key(|note| (note.kind != Kind::Rule, std::cmp::Reverse(note.at)));
         found.truncate(MOST_NOTES);
         say::notes(&found, now())
+    }
+
+    /// The rules of the other repositories of this project, what the change names first. What is told
+    /// there is not told again.
+    fn rules_beside(&self, ledger: &Ledger, text: &str) -> Vec<Word> {
+        let beside = ledger.joined();
+        let mut known = 0;
+        let mut found = Vec::new();
+        for (one, there) in joined::ledgers(&beside) {
+            let mine = there.work_of(self.session).map(|work| &work.id);
+            for note in there.notes.iter().filter(|note| note.kind == Kind::Rule) {
+                let key = say::key_of(note);
+                let is_here = ledger.notes.iter().any(|here| here.id == note.id);
+                if self.is_told(ledger, &key) {
+                    known += 1;
+                } else if !is_here && Some(&note.work) != mine && !self.is_told(&there, &key) {
+                    found.push((one, note.clone()));
+                }
+            }
+        }
+        found.sort_by_key(|(_, note)| (!has_a_name_in(note, text), std::cmp::Reverse(note.at)));
+        found.truncate(MOST_NOTES.min(MOST_FROM_BESIDE.saturating_sub(known)));
+        let told = found.into_iter().map(|(one, note)| {
+            joined::was_used(one, say::key_of(&note));
+            say::rule_from(&one.name, &note, now())
+        });
+        told.collect()
     }
 
     fn reading(&self, file: &str) -> Option<Vec<Word>> {
@@ -454,6 +485,7 @@ impl Hook<'_> {
         if desks.is_empty() {
             return;
         }
+        joined::changed_together(self.session);
         let folder = Checkout::around(self.cwd).map(|checkout| checkout.folder);
         let words = What::Ended(one_line(words, 4 * LAST_WORDS));
         let words = scrub::clean(words, folder.as_deref().unwrap_or(self.cwd));
@@ -542,8 +574,9 @@ impl Hook<'_> {
             let Some(said) = said else {
                 continue;
             };
-            let checkout = folder.as_deref().and_then(Checkout::around);
-            let addressed = checkout.and_then(|checkout| {
+            let addressed = folder.as_deref().and_then(|folder| {
+                let sessions = [self.session.to_string()];
+                let (checkout, said) = joined::placed(folder, &sessions, said).ok()?;
                 let (desk, said) = commands::addressed(&checkout, said).ok()?;
                 Some((checkout, desk, said))
             });
@@ -562,9 +595,10 @@ impl Hook<'_> {
                 continue;
             }
             // What a teammate would get is not taken back by refusing the line afterwards.
-            if !leaves(&desk, &said) || (is_let && self.agent.shuts_its_commands_in()) {
+            let can_wait = self.leaves(&desk, &said) || matches!(said, What::Joined(_));
+            if !can_wait || (is_let && self.agent.shuts_its_commands_in()) {
                 let me = self.agent.name();
-                let _ = commands::note(&desk, &checkout, me, self.session, said);
+                let _ = joined::note(&desk, &checkout, me, self.session, said);
             }
         }
         is_let
@@ -583,17 +617,24 @@ impl Hook<'_> {
             What::Answered { id, .. } if is_number(id) => {
                 Desk::around(self.cwd).as_ref() == Some(desk) && is_told(say::saw(id.clone()))
             }
+            // Its rules would be told in the others as the person's own.
+            What::Joined(_) => false,
             // GitHub is told in the person's name.
             said if commands::begins_an_issue(said, desk) => Issues::of(desk).wanted == Some(true),
             _ => true,
         }
     }
-}
 
-/// Whether others get to read this, at once or with the next exchange.
-fn leaves(desk: &Desk, said: &What) -> bool {
-    let is_a_goal = matches!(said, What::Goal { .. });
-    commands::is_for_teammates(said, &desk.ledger()) || (is_a_goal && share::is_on(desk))
+    /// Whether others get to read this, at once or with the next exchange. What work is for is noted
+    /// in the other projects it went through as well.
+    fn leaves(&self, desk: &Desk, said: &What) -> bool {
+        let is_a_goal = matches!(said, What::Goal { .. } | What::Brought { .. });
+        let is_shared = || {
+            let others = Desk::of_session(self.session);
+            share::is_on(desk) || others.iter().any(share::is_on)
+        };
+        commands::is_for_teammates(said, &desk.ledger()) || (is_a_goal && is_shared())
+    }
 }
 
 /// Where a line goes on after this command. `None` where only a shell could tell.

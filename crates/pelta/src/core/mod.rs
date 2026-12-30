@@ -17,6 +17,7 @@ pub mod guide;
 pub mod hook;
 pub mod init;
 pub mod issues;
+pub mod joined;
 pub mod journal;
 pub mod ledger;
 pub mod nearby;

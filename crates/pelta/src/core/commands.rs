@@ -5,6 +5,7 @@ use super::agent::{self, title};
 use super::checkout::Checkout;
 use super::desk::{now, Desk};
 use super::issues::{self, Found, Issues};
+use super::joined::{self, Beside};
 use super::journal::{Line, What};
 use super::ledger::Ledger;
 use super::say;
@@ -71,6 +72,7 @@ fn goal(args: &[&str]) -> Result<What, Outcome> {
             goal: one_line(&goal, WHOLE),
             topic: one_line(topic.unwrap_or_default(), WHOLE),
             blocked: blocked.map(|why| one_line(why, WHOLE)),
+            is_across: false,
         }),
         _ => Err(cannot(
             "goal takes what the change is for",
@@ -82,6 +84,8 @@ fn goal(args: &[&str]) -> Result<What, Outcome> {
 fn learned(args: &[&str]) -> Result<What, Outcome> {
     let (kind, words) = match args {
         ["drop", id] if is_id(id) => return Ok(What::Unlearned(id.to_string())),
+        ["--together", names @ ..] => return named(names).map(What::Joined),
+        ["--apart", names @ ..] => return named(names).map(What::Parted),
         ["--rule", words @ ..] => (Kind::Rule, words),
         ["--dead-end", words @ ..] => (Kind::DeadEnd, words),
         words => (Kind::Fix, words),
@@ -98,6 +102,20 @@ fn learned(args: &[&str]) -> Result<What, Outcome> {
         kind,
         line,
     })
+}
+
+fn named(names: &[&str]) -> Result<Vec<Beside>, Outcome> {
+    if names.is_empty() || names.iter().any(|name| name.starts_with("--")) {
+        return Err(cannot(
+            "that takes the folders of repositories",
+            "pelta learned --together <folder>..., or --apart for one that is a project of its own",
+        ));
+    }
+    let one = |name: &&str| Beside {
+        name: name.to_string(),
+        ..Beside::default()
+    };
+    Ok(names.iter().map(one).collect())
 }
 
 /// Which issue the person wants for a task.
@@ -232,12 +250,7 @@ fn answer(args: &[&str]) -> Result<What, Outcome> {
 /// The project that something said is about, and what of it is written down: without secrets, and
 /// with the teammate behind the name in a request.
 pub fn addressed(checkout: &Checkout, said: What) -> Result<(Desk, What), Outcome> {
-    let desk = Desk::of(checkout).ok_or_else(|| {
-        cannot(
-            "this computer names no home folder to keep records in",
-            "set PELTA_HOME to a folder that can be written",
-        )
-    })?;
+    let desk = Desk::of(checkout).ok_or_else(no_home)?;
     let said = scrub::clean(said, &checkout.folder);
     match said {
         What::Kept {
@@ -318,6 +331,10 @@ pub fn addressed(checkout: &Checkout, said: What) -> Result<(Desk, What), Outcom
                 "cd into the project that `pelta inbox` names with it",
             )),
         },
+        What::Taken(ref id) if desk.ledger().find(id).is_none() => match joined::brought(id) {
+            Some(brought) => Ok((desk, brought?)),
+            None => Ok((desk, said)),
+        },
         What::Answered { ref id, .. } => {
             let ledger = desk.ledger();
             let is_theirs = ledger.find(id).is_some_and(Work::is_put_to_a_person);
@@ -388,11 +405,13 @@ pub fn say(cwd: &Path, args: &[&str]) -> Outcome {
         Some(Err(outcome)) => return outcome,
         None => return cannot("nothing was said", "pelta --help"),
     };
-    let Some(checkout) = Checkout::around(cwd) else {
-        return not_here();
-    };
-    let (desk, said) = match addressed(&checkout, said) {
-        Ok(addressed) => addressed,
+    let sessions: Vec<String> = agent::running_this().map(|(_, session)| session).collect();
+    let placed = joined::placed(cwd, &sessions, said).and_then(|(checkout, said)| {
+        let (desk, said) = addressed(&checkout, said)?;
+        Ok((checkout, desk, said))
+    });
+    let (checkout, desk, said) = match placed {
+        Ok(placed) => placed,
         Err(outcome) => return outcome,
     };
     let to_find = match (&said, wanted_in(args)) {
@@ -414,7 +433,7 @@ pub fn say(cwd: &Path, args: &[&str]) -> Outcome {
         // Any program can say what it works on. One without a session is known by its folder.
         None => ("", format!("in {}", checkout.folder.display())),
     };
-    let wrote = note(&desk, &checkout, agent, &session, said.clone());
+    let wrote = joined::note(&desk, &checkout, agent, &session, said.clone());
     let mut now_known = desk.ledger();
     if let Err(error) = wrote {
         // An agent's sandbox may keep its commands from writing here. Its hook wrote it already.
@@ -438,7 +457,8 @@ pub fn say(cwd: &Path, args: &[&str]) -> Outcome {
         now_known = desk.ledger();
     }
     if !is_for_teammates(&said, &before) {
-        let mut outcome = report(&said, &now_known, share::is_on(&desk));
+        let work = now_known.work_of(&session).filter(|_| share::is_on(&desk));
+        let mut outcome = report(&said, &now_known, whom(&now_known, work));
         outcome.text.push_str(&more);
         return outcome;
     }
@@ -453,7 +473,7 @@ pub fn say(cwd: &Path, args: &[&str]) -> Outcome {
             ));
         }
     }
-    let mut outcome = report(&said, &now_known, true);
+    let mut outcome = report(&said, &now_known, "");
     outcome.text.push_str(&more);
     if let What::Kept { person, .. } = &said {
         if Others::of(&desk).is_some_and(|others| others.is_any_new(person)) {
@@ -546,10 +566,7 @@ pub fn issues(cwd: &Path, is_on: bool) -> Outcome {
         return not_here();
     };
     let Some(desk) = Desk::of(&checkout) else {
-        return cannot(
-            "this computer names no home folder to keep records in",
-            "set PELTA_HOME to a folder that can be written",
-        );
+        return no_home();
     };
     match (issues::turn(&desk, is_on), is_on) {
         (Err(why), _) => cannot(
@@ -574,7 +591,9 @@ fn is_in(ledger: &Ledger, session: &str, said: &What) -> bool {
         What::Unlearned(id) => ledger.notes.iter().all(|note| note.id != *id),
         What::Kept { id, .. } => ledger.find(id).is_some(),
         What::Taken(id) if team::is_number(id) => ledger.replies.contains_key(id),
-        What::Taken(id) | What::Picked { id, .. } => {
+        What::Joined(all) => all.iter().skip(1).all(|other| ledger.is_one_with(other)),
+        What::Parted(named) => !named.iter().any(|other| ledger.is_one_with(other)),
+        What::Taken(id) | What::Picked { id, .. } | What::Brought { id, .. } => {
             ledger.find(id).is_some_and(|work| work.is_on(session))
         }
         What::Answered { id, .. } if team::is_number(id) => ledger.replies.contains_key(id),
@@ -589,17 +608,26 @@ fn no_such(id: &str) -> Outcome {
     cannot(&format!("nothing here goes by {id}"), "pelta status")
 }
 
-fn report(said: &What, after: &Ledger, is_shared: bool) -> Outcome {
+/// How much of a goal teammates see. No work is given where they see nothing.
+fn whom(ledger: &Ledger, work: Option<&Work>) -> &'static str {
+    match work.map(|work| share::keeps_the_goal_back(ledger, work)) {
+        None => "",
+        Some(false) => ", for your teammates too",
+        Some(true) => ", and your teammates see its topic and files alone",
+    }
+}
+
+fn report(said: &What, after: &Ledger, whom: &str) -> Outcome {
     match said {
         What::Goal {
             goal,
             topic,
             blocked,
+            ..
         } => {
             let mut words = vec![goal.as_str()];
             words.extend(blocked.as_deref());
             words.retain(|words| !words.is_empty());
-            let whom = if is_shared { ", for your teammates too" } else { "" };
             let mut said = format!("noted{whom}: {}", words.join(" / blocked: "));
             let mut others = after.topics();
             others.retain(|other| other != topic);
@@ -613,7 +641,21 @@ fn report(said: &What, after: &Ledger, is_shared: bool) -> Outcome {
         What::Learned { id, .. } => done(format!(
             "kept as {id}. Your person's agents are told when it bears on what they do. `pelta learned drop {id}` takes it out"
         )),
-        What::Unlearned(id) => done(format!("{id} is not told to anyone any more")),
+        What::Joined(all) => done(format!(
+            "one project now: {}. A rule for one of them is told in the others too. It stays on this computer",
+            names_of(all)
+        )),
+        What::Parted(named) => done(format!(
+            "on its own from now on: {}",
+            names_of(named)
+        )),
+        What::Unlearned(id) => match joined::still_told(after, id) {
+            Some(place) => cannot(
+                &format!("{id} was given in {place}, and is still told there"),
+                &format!("cd into {place}, then the same command"),
+            ),
+            None => done(format!("{id} is not told to anyone any more")),
+        },
         What::Kept { id, to, after, .. } if to.is_empty() => done(match after.as_str() {
             "" => format!("kept for later as {id}"),
             other => format!("kept for later as {id}, after {other}"),
@@ -650,6 +692,7 @@ fn report(said: &What, after: &Ledger, is_shared: bool) -> Outcome {
         What::Taken(id) if team::is_number(id) => done(format!(
             "yours now, and whoever asked sees that. Once it is done or turned down: `pelta answer {id} \"<what came of it>\"`"
         )),
+        What::Brought { goal, .. } => done(format!("yours now: {goal}")),
         What::Taken(id) | What::Crossed(id) | What::Answered { id, .. } => {
             let Some(work) = after.find(id) else {
                 return no_such(id);
@@ -662,6 +705,11 @@ fn report(said: &What, after: &Ledger, is_shared: bool) -> Outcome {
         }
         _ => done(""),
     }
+}
+
+pub fn names_of(some: &[Beside]) -> String {
+    let names: Vec<&str> = some.iter().map(|one| one.name.as_str()).collect();
+    names.join(", ")
 }
 
 /// What keeps a teammate from taking on this work, if anything does.
@@ -677,7 +725,14 @@ fn cannot_be_reached(work: &Work) -> Option<String> {
     ))
 }
 
-fn not_here() -> Outcome {
+pub fn no_home() -> Outcome {
+    cannot(
+        "this computer names no home folder to keep records in",
+        "set PELTA_HOME to a folder that can be written",
+    )
+}
+
+pub fn not_here() -> Outcome {
     cannot(
         "this folder is not in a git repository",
         "cd into the project it is about",
@@ -744,7 +799,14 @@ pub fn status(cwd: &Path) -> Outcome {
     }
     let mut lines = under_way(&ledger);
     // An agent without hooks is told of these nowhere else.
-    group(&mut lines, "learned here:", learned_here(&ledger));
+    let beside = ledger.joined();
+    let mut learned = learned_here(&ledger);
+    for (one, there) in joined::ledgers(&beside) {
+        let rules = there.notes.iter().filter(|note| note.kind == Kind::Rule);
+        let new = rules.filter(|note| ledger.notes.iter().all(|here| here.id != note.id));
+        learned.extend(new.map(|note| format!("{}, for {}", noted(note, now()), one.name)));
+    }
+    group(&mut lines, "learned here:", learned);
     issues::refresh(std::slice::from_ref(&desk));
     let mut theirs = together::status(&desk, &ledger);
     theirs.extend(together::issues(&desk, &Issues::of(&desk), &ledger));
@@ -753,6 +815,9 @@ pub fn status(cwd: &Path) -> Outcome {
         if theirs.is_empty() {
             lines.push("next: pelta status all".to_string());
         }
+    }
+    if !beside.is_empty() {
+        lines.push(format!("one project with: {}", names_of(&beside)));
     }
     lines.extend(theirs);
     done(lines.join("\n"))

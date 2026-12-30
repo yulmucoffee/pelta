@@ -72,7 +72,15 @@ impl Desk {
         desks
     }
 
-    fn name(&self) -> String {
+    /// `None` for what is no name of one.
+    pub fn named(name: &str) -> Option<Desk> {
+        let is_one = !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric());
+        Some(Desk {
+            at: home()?.join("projects").join(is_one.then_some(name)?),
+        })
+    }
+
+    pub fn name(&self) -> String {
         let name = self.at.file_name().unwrap_or_default();
         name.to_string_lossy().into_owned()
     }

@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+#[derive(Clone)]
 pub struct Checkout {
     pub folder: PathBuf,
     /// The git data of this checkout alone.

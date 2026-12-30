@@ -51,6 +51,16 @@ pub struct Shared {
     pub more: usize,
 }
 
+impl Shared {
+    /// What it is for, as far as that is told.
+    pub fn what(&self) -> &str {
+        match self.goal.as_str() {
+            "" => &self.topic,
+            goal => goal,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Default, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "lowercase")]
 pub enum Stage {

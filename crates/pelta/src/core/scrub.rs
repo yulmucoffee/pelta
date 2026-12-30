@@ -314,10 +314,12 @@ pub fn clean(what: What, folder: &Path) -> What {
             goal,
             topic,
             blocked,
+            is_across,
         } => What::Goal {
             goal: brief(goal, GOAL),
             topic: brief(topic, TOPIC),
             blocked: blocked.map(|why| brief(why, GOAL)),
+            is_across,
         },
         What::Learned { id, kind, line } => What::Learned {
             id,
@@ -352,6 +354,10 @@ pub fn clean(what: What, folder: &Path) -> What {
         | What::Unlearned(_)
         | What::Taken(_)
         | What::Picked { .. }
+        | What::Brought { .. }
+        | What::Moved(_)
+        | What::Joined(_)
+        | What::Parted(_)
         | What::Linked { .. }
         | What::Crossed(_) => what,
     }
