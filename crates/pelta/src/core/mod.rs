@@ -20,6 +20,7 @@ pub mod issues;
 pub mod journal;
 pub mod ledger;
 pub mod notes;
+pub mod pulls;
 pub mod say;
 pub mod scrub;
 pub mod settle;

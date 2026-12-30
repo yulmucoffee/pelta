@@ -3,7 +3,8 @@
 #![cfg(all(feature = "test-clock", unix))]
 
 use serde_json::{json, Value};
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -23,7 +24,9 @@ case "$5 $6" in
   "GET user") echo '{"login":"kim"}' ;;
   "GET repos/laf/shop/issues?state=open&assignee=kim&per_page=100") cat mine ;;
   "GET repos/laf/shop/issues?state=open&assignee=none&per_page=100") cat free ;;
+  "GET repos/laf/shop/issues/"*/timeline*) n=${6%/timeline*}; cat "timeline-${n##*/}" ;;
   "GET repos/laf/shop/issues/"*) cat "issue-${6##*/}" 2>/dev/null || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; } ;;
+  "GET repos/laf/shop/pulls?state=all&head=laf:"*) n=${6#*laf:}; cat "pulls-$(echo "${n%%&*}" | tr / -)" || exit 1 ;;
   "GET orgs/laf/issue-fields") cat fields 2>/dev/null || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; } ;;
   "POST repos/laf/shop/issues") echo '{"number":12}' ;;
   POST*|PATCH*) echo '{}' ;;
@@ -707,5 +710,81 @@ fn naming_an_issue_is_not_naming_a_teammate_and_few_are_told_of_at_once() {
     assert!(
         kept.contains("\"issue named 1\"") && !kept.contains("\"named "),
         "{kept}"
+    );
+}
+
+#[test]
+fn a_pull_request_that_is_over_does_not_wait_on_the_page() {
+    let world = World::new();
+    let commit = |branch: &str, title: &str| {
+        world.git(&["checkout", "-q", "-B", branch, "main"]);
+        std::fs::write(world.shop.join(title), "x\n").unwrap();
+        world.git(&["add", "."]);
+        world.commits(&["-m", title]);
+        world.git(&[
+            "update-ref",
+            &format!("refs/remotes/origin/{branch}"),
+            "HEAD",
+        ]);
+        let head = Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(&world.shop)
+            .output();
+        String::from_utf8(head.unwrap().stdout)
+            .unwrap()
+            .trim()
+            .to_string()
+    };
+    let over = |number: u64, sha: &str, merged: Value| {
+        json!([{"number": number, "state": "closed", "head": {"sha": sha},
+            "closed_at": "2026-01-02T03:04:05Z", "merged_at": merged}])
+    };
+    let closed = commit("try/logo", "Change the logo");
+    world.on_github("pulls-try-logo", over(1, &closed, Value::Null));
+    let mention = |place: &str| {
+        json!([{"event": "cross-referenced", "source": {"issue": {"number": 9,
+            "repository": {"full_name": place},
+            "pull_request": {"merged_at": "2026-01-02T03:04:04Z"}}}}])
+    };
+    world.on_github("timeline-1", mention("eve/shop"));
+    let replaced = commit("receipt", "Send receipts");
+    world.on_github("pulls-receipt", over(2, &replaced, Value::Null));
+    world.on_github("timeline-2", mention("laf/shop"));
+    commit("moved", "Count the stock");
+    world.on_github("pulls-moved", over(3, "0000", Value::Null));
+    commit("open", "Print a label");
+    world.on_github("pulls-open", json!([{"number": 4, "state": "open"}]));
+    world.git(&["checkout", "-q", "main"]);
+
+    let address = world.says(&["show", "--print"]);
+    let (host, path) = address.trim()["http://".len()..].split_once('/').unwrap();
+    let mut events = TcpStream::connect(host).unwrap();
+    write!(events, "GET /{path}events HTTP/1.1\r\nHost: {host}\r\n\r\n").unwrap();
+    let mut shown = BufReader::new(events)
+        .lines()
+        .map_while(Result::ok)
+        .filter_map(|line| serde_json::from_str::<Value>(line.strip_prefix("data: ")?).ok())
+        .map(|page| {
+            let tasks = page["projects"][0]["work"]["tasks"]
+                .as_array()
+                .unwrap()
+                .clone();
+            let state = |title: &str| {
+                let task = tasks.iter().find(|task| task["title"] == title);
+                task.map(|task| task["state"].as_str().unwrap().to_string())
+            };
+            [
+                "Change the logo",
+                "Send receipts",
+                "Count the stock",
+                "Print a label",
+            ]
+            .map(state)
+        });
+    let states = |of: [&str; 4]| of.map(|state| Some(state.to_string()));
+    assert_eq!(shown.next(), Some(states(["open"; 4])));
+    assert_eq!(
+        shown.next(),
+        Some(states(["dropped", "merged", "open", "open"]))
     );
 }

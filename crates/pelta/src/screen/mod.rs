@@ -12,6 +12,7 @@ mod topics;
 mod work;
 
 use crate::core::desk::{self, now};
+use crate::core::pulls::Pulls;
 use crate::core::{agent, apart, init};
 use repositories::Repositories;
 use serde_json::{json, Value};
@@ -21,6 +22,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 const PAGE: &str = include_str!("view.html");
@@ -46,6 +48,8 @@ const LOGOS: [(&str, &str); 4] = [
 const LOOK: Duration = Duration::from_millis(500);
 /// Commits are not in the records, so the repositories are looked at this often too.
 const REPOSITORIES_FOR: Duration = Duration::from_secs(15);
+/// How long GitHub is left alone where it gave no answer, or there is no `gh`.
+const WITHOUT_AN_ANSWER: Duration = Duration::from_secs(10 * 60);
 /// How long the server outlives its last page. Long enough for a reload, and for the browser to start.
 const AFTER_LAST_PAGE: Duration = Duration::from_secs(6);
 const BEFORE_FIRST_PAGE: Duration = Duration::from_secs(60);
@@ -149,6 +153,8 @@ pub fn serve() {
 
 fn watch(server: &Server) {
     let mut repositories = Repositories::default();
+    repositories.learn(Pulls::known());
+    let mut asking = Asking::default();
     let mut looked: Option<Instant> = None;
     let mut alone_since = Instant::now();
     let mut had_a_page = false;
@@ -171,7 +177,7 @@ fn watch(server: &Server) {
             repositories.look(&desk::folders(), now());
             looked = Some(Instant::now());
         }
-        let is_more = repositories.hear();
+        let is_more = repositories.hear() | (had_a_page && asking.goes_on(&mut repositories));
         let acted = server.acted.swap(false, Ordering::SeqCst);
         if is_old || is_more || acted {
             let text = data(&repositories).to_string();
@@ -183,6 +189,41 @@ fn watch(server: &Server) {
             }
         }
         std::thread::sleep(LOOK);
+    }
+}
+
+/// GitHub answers beside the watch, which the page never waits for.
+#[derive(Default)]
+struct Asking {
+    under_way: Option<JoinHandle<(Pulls, bool)>>,
+    not_before: Option<Instant>,
+}
+
+impl Asking {
+    /// Says whether something new came of it.
+    fn goes_on(&mut self, repositories: &mut Repositories) -> bool {
+        if let Some(asked) = self.under_way.take_if(|asked| asked.is_finished()) {
+            let Ok((pulls, was_answered)) = asked.join() else {
+                return false;
+            };
+            if !was_answered {
+                self.not_before = Some(Instant::now() + WITHOUT_AN_ANSWER);
+            }
+            repositories.learn(pulls);
+            return true;
+        }
+        let is_time = self.not_before.is_none_or(|at| Instant::now() >= at);
+        if is_time && self.under_way.is_none() {
+            self.not_before = Some(Instant::now() + REPOSITORIES_FOR);
+            let (mut pulls, waiting) = repositories.to_ask(now());
+            if !waiting.is_empty() {
+                self.under_way = Some(std::thread::spawn(move || {
+                    let was_answered = pulls.ask(&waiting).is_ok();
+                    (pulls, was_answered)
+                }));
+            }
+        }
+        false
     }
 }
 

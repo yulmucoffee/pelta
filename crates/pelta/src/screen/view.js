@@ -113,9 +113,12 @@ async function post(action, body) {
 
 const isKept = (job) => job.state === 'later' || job.state === 'waiting';
 const isBlocked = (job) => Boolean(job.blocked) && (job.state === 'working' || job.state === 'yours');
+/** Its pull request was closed or went in, which the agent's own records do not say. */
+const isOver = (project, job) => Boolean(project.work?.tasks.some((task) => task.of === job.id && task.state !== 'open'));
+
 /** What waits for the person comes first: what an agent is stuck on, then what is theirs to look at. */
 function headline() {
-  const recent = weekFrom(Date.now() / 1000), mine = D.projects.flatMap((project) => project.told.work.map((job) => ({ project, job }))).filter(({ job }) => job.at >= recent).sort((a, b) => b.job.at - a.job.at);
+  const recent = weekFrom(Date.now() / 1000), mine = D.projects.flatMap((project) => project.told.work.map((job) => ({ project, job }))).filter(({ project, job }) => job.at >= recent && !isOver(project, job)).sort((a, b) => b.job.at - a.job.at);
   const first = mine.find(({ job }) => isBlocked(job)) || mine.find(({ job }) => job.state === 'yours' && job.files.length > 0);
   if (first) return { of: first.project.name, say: isBlocked(first.job) ? T.stuck : T.turn, sub: first.job.blocked || first.job.goal };
   if (D.projects.length) return { say: T.clear };

@@ -3,7 +3,10 @@
 use super::told::{self, Told, Written};
 use super::work::{History, Work};
 use crate::core::checkout::Checkout;
+use crate::core::courier::on_github;
 use crate::core::desk::Desk;
+use crate::core::issues::Issues;
+use crate::core::pulls::{Pulls, Waiting};
 use crate::core::{git, tend};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -41,6 +44,8 @@ struct Read {
     name: String,
     /// The same for every clone of one repository.
     origin: Option<String>,
+    /// The same as `owner/name`, where that is on GitHub.
+    on_github: Option<String>,
     history: Option<History>,
     desk: Option<Desk>,
     written: Written,
@@ -55,9 +60,37 @@ pub struct Repositories {
     /// Each project, and the checkout of it that was found first.
     found: Vec<(PathBuf, PathBuf)>,
     read: HashMap<PathBuf, Read>,
+    pulls: Pulls,
 }
 
 impl Repositories {
+    /// Takes in what became of pull requests.
+    pub fn learn(&mut self, pulls: Pulls) {
+        self.pulls = pulls;
+        for read in self.read.values_mut() {
+            read.tell(&self.pulls);
+        }
+    }
+
+    /// The branches that GitHub is to be asked about now, but for projects whose person said not to.
+    pub fn to_ask(&self, now: i64) -> (Pulls, Vec<Waiting>) {
+        let of_each = self.read.values().filter_map(|read| {
+            let place = read.on_github.as_ref()?;
+            let desk = read.desk.as_ref();
+            let is_unwanted = desk.is_some_and(|desk| Issues::of(desk).wanted == Some(false));
+            let waiting = read.history.as_ref().filter(|_| !is_unwanted)?.waiting(now);
+            Some(waiting.into_iter().map(move |(branch, tip)| Waiting {
+                place: place.clone(),
+                branch: branch.to_string(),
+                tip: tip.to_string(),
+            }))
+        });
+        let mut waiting: Vec<Waiting> = of_each.flatten().collect();
+        waiting.sort();
+        waiting.dedup();
+        (self.pulls.clone(), self.pulls.due(waiting))
+    }
+
     pub fn look(&mut self, folders: &[PathBuf], now: i64) {
         self.found.clear();
         let mut seen = HashSet::new();
@@ -74,7 +107,7 @@ impl Repositories {
         self.read.retain(|project, _| seen.contains(project));
 
         for some in self.found.chunks(AT_ONCE) {
-            let read = &self.read;
+            let (read, pulls) = (&self.read, &self.pulls);
             let fresh: Vec<(PathBuf, Read)> = std::thread::scope(|scope| {
                 let looking: Vec<_> = some
                     .iter()
@@ -84,7 +117,7 @@ impl Repositories {
                             if read.get(project).is_some_and(|before| before.refs == refs) {
                                 return None;
                             }
-                            Some((project.clone(), read_one(folder, refs, now)))
+                            Some((project.clone(), read_one(folder, refs, pulls, now)))
                         })
                     })
                     .collect();
@@ -101,7 +134,7 @@ impl Repositories {
     pub fn hear(&mut self) -> bool {
         self.found.iter().fold(false, |is_more, (project, folder)| {
             let read = self.read.get_mut(project);
-            read.is_some_and(|read| read.hear(folder)) || is_more
+            read.is_some_and(|read| read.hear(folder, &self.pulls)) || is_more
         })
     }
 
@@ -137,7 +170,7 @@ impl Repositories {
 }
 
 impl Read {
-    fn hear(&mut self, folder: &Path) -> bool {
+    fn hear(&mut self, folder: &Path, pulls: &Pulls) -> bool {
         if self.desk.is_none() {
             self.desk = told::desk(folder);
         }
@@ -158,19 +191,27 @@ impl Read {
             self.refs.clear();
         }
         self.told = told;
-        self.tell();
+        self.tell(pulls);
         true
     }
 
-    fn tell(&mut self) {
+    fn tell(&mut self, pulls: &Pulls) {
         if let Some(history) = &self.history {
-            self.work = history.with(&self.told);
+            self.work = history.with(&self.told, |branch, tip| {
+                let place = self.on_github.clone().unwrap_or_default();
+                pulls.fate(&Waiting {
+                    place,
+                    branch: branch.to_string(),
+                    tip: tip.to_string(),
+                })
+            });
         }
     }
 }
 
-fn read_one(folder: &Path, refs: String, now: i64) -> Read {
-    let origin = git::origin(folder).as_deref().and_then(place);
+fn read_one(folder: &Path, refs: String, pulls: &Pulls, now: i64) -> Read {
+    let address = git::origin(folder);
+    let origin = address.as_deref().and_then(place);
     let name = origin
         .as_deref()
         .and_then(|origin| origin.rsplit('/').next())
@@ -189,6 +230,7 @@ fn read_one(folder: &Path, refs: String, now: i64) -> Read {
     let told = desk.as_ref().map(Told::of).unwrap_or_default();
     let mut read = Read {
         history: History::read(folder, &refs, !told.mates.is_empty(), now),
+        on_github: address.as_deref().and_then(on_github),
         origin: origin.map(|origin| origin.to_lowercase()),
         written: desk.as_ref().map(told::written).unwrap_or_default(),
         told,
@@ -197,7 +239,7 @@ fn read_one(folder: &Path, refs: String, now: i64) -> Read {
         name,
         refs,
     };
-    read.tell();
+    read.tell(pulls);
     read
 }
 

@@ -92,6 +92,9 @@ only when you agree. Codex runs a hook only after you allowed it: type
 Everything is in `~/.pelta`, readable by your account only. None of it leaves this computer unless you share a
 project, or have a task put on GitHub, which goes there through the `gh` you are signed in with.
 
+While the page is open, that `gh` is also asked whether the pull requests of branches GitHub already has are
+over, so that one closed without being merged does not seem to wait. `pelta issues off` stops that too.
+
 | | |
 | --- | --- |
 | A piece of work | Which agent, folder and branch, which files, when, and the goal in the agent's words |
