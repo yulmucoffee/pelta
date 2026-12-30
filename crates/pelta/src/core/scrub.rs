@@ -1,6 +1,7 @@
-//! Takes out of a line what should not leave this computer with it. This catches the usual forms
+//! Takes out of a line what should not be kept or passed on with it. This catches the usual forms
 //! and the project's own `.env` files, not every secret a sentence can hold.
 
+use super::journal::What;
 use std::path::Path;
 
 const HIDDEN: &str = "[hidden]";
@@ -265,6 +266,59 @@ fn without_folders<'a>(word: &'a str, bare: &'a str) -> &'a str {
         .rsplit(['/', '\\'])
         .next()
         .unwrap_or(bare)
+}
+
+/// What is about to be written down, without the secrets of the project it is about.
+pub fn clean(what: What, folder: &Path) -> What {
+    let secrets = Secrets::of(folder);
+    let hide = |text: String| secrets.hide(&text);
+    match what {
+        What::Ran {
+            command,
+            passed,
+            error,
+        } => What::Ran {
+            command: hide(command),
+            passed,
+            error: hide(error),
+        },
+        What::Ended(words) => What::Ended(hide(words)),
+        What::Goal {
+            goal,
+            topic,
+            blocked,
+        } => What::Goal {
+            goal: hide(goal),
+            topic: hide(topic),
+            blocked: blocked.map(hide),
+        },
+        What::Learned { id, kind, line } => What::Learned {
+            id,
+            kind,
+            line: hide(line),
+        },
+        What::Kept {
+            id,
+            goal,
+            after,
+            to,
+        } => What::Kept {
+            id,
+            goal: hide(goal),
+            after,
+            to,
+        },
+        What::Answered { id, answer } => What::Answered {
+            id,
+            answer: hide(answer),
+        },
+        What::Told
+        | What::Prompted
+        | What::Touching(_)
+        | What::Unlearned(_)
+        | What::Taken(_)
+        | What::Crossed(_) => what,
+    }
 }
 
 #[cfg(test)]

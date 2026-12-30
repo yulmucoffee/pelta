@@ -1,107 +1,85 @@
-//! What the records say of the work in a project, in the form the page reads.
+//! What the agents told of the work in a project, in the form the page reads.
 //!
 //! This is the only part of the screen that knows how the records are kept.
 
-use serde::{Deserialize, Serialize};
+use crate::core::checkout::Checkout;
+use crate::core::desk::Desk;
+use crate::core::work::{Kind, Note};
+use serde_json::{json, Value};
 use std::path::Path;
+use std::time::SystemTime;
 
-#[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
-#[serde(default)]
+pub use crate::core::work::{State as Stage, Work as Job};
+
+#[derive(Clone, Default, PartialEq, Debug)]
 pub struct Told {
-    pub shared: bool,
     pub work: Vec<Job>,
     pub notes: Vec<Note>,
-    pub asks: Vec<Ask>,
 }
 
-/// One piece of work, as whoever does it told of it.
-#[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
-#[serde(default)]
-pub struct Job {
-    pub id: String,
-    pub agent: String,
-    /// Nobody is named where it is the person at this computer.
-    pub person: Option<String>,
-    pub goal: String,
-    pub topic: String,
-    pub state: Stage,
-    pub blocked: String,
-    pub began: i64,
-    pub at: i64,
-    pub files: Vec<String>,
-    /// The last commit of its branch, and the one that brought it to the main branch.
-    pub tip: String,
-    pub landed: String,
-    /// Why it was dropped.
-    pub why: String,
-    pub handoff: Option<Handoff>,
+/// When the records of a project were last written to.
+pub type Written = [Option<SystemTime>; 2];
+
+/// `None` where no agent has told anything yet.
+pub fn desk(folder: &Path) -> Option<Desk> {
+    Desk::of(&Checkout::around(folder)?).filter(|desk| desk.at.is_dir())
 }
 
-#[derive(Serialize, Deserialize, Default, Clone, Copy, PartialEq, Eq, Debug)]
-#[serde(rename_all = "lowercase")]
-pub enum Stage {
-    Working,
-    #[default]
-    Yours,
-    Waiting,
-    Done,
-    Dropped,
-}
-
-#[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
-#[serde(default)]
-pub struct Handoff {
-    pub uncommitted: usize,
-    pub test: Option<Test>,
-    /// How the agent's last answer began.
-    pub said: String,
-}
-
-#[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
-#[serde(default)]
-pub struct Test {
-    pub command: String,
-    pub passed: bool,
-}
-
-#[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
-#[serde(default)]
-pub struct Note {
-    pub id: String,
-    pub kind: String,
-    pub text: String,
-    pub agent: String,
-    pub person: Option<String>,
-    pub at: i64,
-}
-
-#[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
-#[serde(default)]
-pub struct Ask {
-    pub id: String,
-    pub from: String,
-    pub what: String,
-    pub at: i64,
+pub fn written(desk: &Desk) -> Written {
+    [desk.journal(), desk.ledger_file()]
+        .map(|file| file.metadata().and_then(|meta| meta.modified()).ok())
 }
 
 impl Told {
-    pub fn of(folder: &Path) -> Told {
-        let name = folder.file_name().unwrap_or_default().to_string_lossy();
-        std::env::var("PELTA_EXAMPLE")
-            .ok()
-            .and_then(|at| std::fs::read(format!("{at}/{name}.json")).ok())
-            .and_then(|text| serde_json::from_slice(&text).ok())
-            .unwrap_or_default()
+    pub fn of(desk: &Desk) -> Told {
+        let ledger = desk.ledger();
+        let mut work = desk.past();
+        work.extend(ledger.work);
+        Told {
+            work,
+            notes: ledger.notes,
+        }
+    }
+
+    /// Why it was given up, where someone wrote that down.
+    pub fn why(&self, job: &Job) -> &str {
+        self.notes
+            .iter()
+            .rfind(|note| note.kind == Kind::DeadEnd && note.work == job.id)
+            .map_or("", |note| &note.line)
+    }
+
+    /// What is over is drawn from the tasks, so the page is told of the rest.
+    pub fn drawn(&self) -> Value {
+        let work = self.work.iter().filter(|job| !job.state.is_over());
+        json!({
+            "work": work.map(|job| json!({
+                "id": job.id, "goal": title(job), "blocked": job.blocked, "state": job.state,
+                "at": job.at, "after": job.after, "files": job.files.keys().collect::<Vec<_>>(),
+                "check": (!job.check.command.is_empty())
+                    .then(|| json!({"command": job.check.command, "passed": job.check.passed})),
+                "said": job.last_words,
+            })).collect::<Vec<_>>(),
+            "notes": self.notes.iter().map(|note| json!({
+                "id": note.id, "kind": note.kind, "line": note.line, "agent": note.agent, "at": note.at,
+            })).collect::<Vec<_>>(),
+        })
     }
 }
 
-impl Job {
-    pub fn is_mine(&self) -> bool {
-        self.person.is_none()
+/// The goal, or for want of one the files.
+pub fn title(job: &Job) -> String {
+    if !job.goal.is_empty() {
+        return job.goal.clone();
     }
+    let names = job.files.keys().chain(job.touched.keys());
+    let mut names: Vec<&str> = names.filter_map(|file| file.rsplit('/').next()).collect();
+    names.dedup();
+    names.truncate(2);
+    names.join(", ")
+}
 
-    /// Work that nobody has begun has no time of its own to be drawn at.
-    pub fn is_begun(&self) -> bool {
-        self.state != Stage::Waiting && self.began > 0
-    }
+/// Something put off, or put to someone, that nobody took on has no time to be drawn at.
+pub fn is_begun(job: &Job) -> bool {
+    !job.is_kept() && (job.was_seen || !job.touched.is_empty())
 }

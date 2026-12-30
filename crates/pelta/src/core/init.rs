@@ -1,7 +1,7 @@
 //! Connecting agents: puts Pelta's hooks where each agent keeps its own, and touches nothing else there.
 
 use super::agent::{self, Agent};
-use super::records;
+use super::desk;
 use std::path::PathBuf;
 
 #[derive(Default)]
@@ -61,11 +61,11 @@ pub fn init(choice: Choice) -> Result<String, String> {
         ));
     }
     if !choice.remove {
-        let home = records::home().ok_or("this computer names no home folder to keep Pelta's records in\nnext: set PELTA_HOME to a folder that can be written, then `pelta init`")?;
-        records::make_folder(&home)?;
+        let home = desk::home().ok_or("this computer names no home folder to keep Pelta's records in\nnext: set PELTA_HOME to a folder that can be written, then `pelta init`")?;
+        desk::make_folder(&home)?;
     }
     if is_any_connected {
-        lines.push("next: start a new session in a project and tell your agent: Share this project with Pelta. Everyone who works in that repository does the same once.".to_string());
+        lines.push("next: start a new session and work as you always do".to_string());
     }
     Ok(lines.join("\n"))
 }

@@ -96,16 +96,15 @@ async function post(action, body) {
   await fetch(action, { method: 'POST', body });
 }
 
+const isKept = (job) => job.state === 'later' || job.state === 'waiting';
 const isBlocked = (job) => Boolean(job.blocked) && (job.state === 'working' || job.state === 'yours');
-/** What waits for the person comes first: a teammate's request, then what an agent is stuck on, then what is theirs to look at. */
+/** What waits for the person comes first: what an agent is stuck on, then what is theirs to look at. */
 function headline() {
-  const asks = D.projects.flatMap((project) => project.told.asks.map((ask) => ({ project, ask }))).sort((a, b) => a.ask.at - b.ask.at);
-  if (asks.length) return { of: asks[0].project.name, say: T.asks(asks[0].ask.from), sub: asks[0].ask.what };
-  const recent = weekFrom(Date.now() / 1000), mine = D.projects.flatMap((project) => project.told.work.map((job) => ({ project, job }))).filter(({ job }) => !job.person && job.at >= recent).sort((a, b) => b.job.at - a.job.at);
-  const first = mine.find(({ job }) => isBlocked(job)) || mine.find(({ job }) => job.state === 'yours');
+  const recent = weekFrom(Date.now() / 1000), mine = D.projects.flatMap((project) => project.told.work.map((job) => ({ project, job }))).filter(({ job }) => job.at >= recent).sort((a, b) => b.job.at - a.job.at);
+  const first = mine.find(({ job }) => isBlocked(job)) || mine.find(({ job }) => job.state === 'yours' && job.files.length > 0);
   if (first) return { of: first.project.name, say: isBlocked(first.job) ? T.stuck : T.turn, sub: first.job.blocked || first.job.goal };
   if (D.projects.length) return { say: T.clear };
-  return { say: T.connected, sub: `${T.first}: ${T.sentence}`, act: [T.copy, (button) => navigator.clipboard.writeText(T.sentence).then(() => { button.textContent = T.copied; })] };
+  return { say: T.connected, sub: T.first };
 }
 
 const endNow = (now) => (state.span === YEAR ? now : state.end ?? now);
@@ -124,7 +123,7 @@ function place() {
   const at = new Map(), labels = [], boxes = [];
   const lineUp = narrow ? 24 : 0;
   const put = (group, row, y, two) => {
-    row.later = row.tasks[0].project.told.work.find((job) => job.state === 'waiting' && job.topic && job.topic === row.tasks[0].topic)?.goal;
+    row.later = row.tasks[0].project.told.work.find((job) => job.after && isKept(job) && row.tasks.some((task) => task.of === job.after))?.goal;
     at.set(row.key, { y: y + lineUp, o: 1 });
     labels.push({ key: row.key, row, group, two });
     at.set(`label ${row.key}`, { y, o: 1 });
@@ -462,8 +461,8 @@ function notes() {
     const sign = JSON.stringify([note, isToday(note.at)]);
     if (el.sign === sign) return;
     el.sign = sign;
-    el.replaceChildren(h('span', { class: 'when' }, when(note.at)), h('span', { class: 'who' }, logo(note.agent), h('span', { class: 'cut' }, note.person || nameOf(note.agent))),
-      h('span', { class: 'what' }, h('span', { class: 'kind' }, own(T.kinds, note.kind) || ''), h('span', { class: 'text whole' }, note.text)));
+    el.replaceChildren(h('span', { class: 'when' }, when(note.at)), h('span', { class: 'who' }, logo(note.agent), h('span', { class: 'cut' }, nameOf(note.agent))),
+      h('span', { class: 'what' }, h('span', { class: 'kind' }, own(T.kinds, note.kind) || ''), h('span', { class: 'text whole' }, note.line)));
   });
   $('notes-rest').hidden = some.length <= NOTES;
   $('notes-rest').textContent = state.learned ? T.less : T.more(some.length - NOTES);
@@ -477,9 +476,8 @@ function handoff() {
     const sign = JSON.stringify(job);
     if (el.sign === sign) return;
     el.sign = sign;
-    const test = job.handoff?.test;
     el.replaceChildren(h('h2', {}, job.goal), ...[job.blocked && h('p', { class: 'blocked' }, job.blocked), job.files.length > 0 && h('p', {}, job.files.join('\n')),
-      test && h('p', {}, h('code', {}, test.command), ` ${test.passed ? T.passed : T.failed}`), job.handoff?.said && h('p', {}, job.handoff.said)].filter(Boolean));
+      job.check && h('p', {}, h('code', {}, job.check.command), ` ${job.check.passed ? T.passed : T.failed}`), job.said && h('p', {}, job.said)].filter(Boolean));
   });
 }
 
@@ -488,8 +486,6 @@ function header() {
   $('say').replaceChildren(...[top.of && h('span', {}, top.of), top.say].filter(Boolean));
   $('sub').hidden = !top.sub;
   $('sub').textContent = $('sub').title = top.sub || '';
-  $('act').hidden = !top.act;
-  if (top.act) { $('act').textContent = top.act[0]; $('act').onclick = () => top.act[1]($('act')); }
   $('back').hidden = !state.settings && !scene.opened;
   $('gear').style.visibility = state.settings ? 'hidden' : '';
   $('bys').style.visibility = scene.opened ? 'hidden' : '';

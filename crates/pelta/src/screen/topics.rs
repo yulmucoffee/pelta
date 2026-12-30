@@ -3,7 +3,7 @@
 //! A project gets a handful of topics however many tasks it has. The folders are chosen by where the
 //! tasks went, going deeper only where most of them are, so that no topic swallows the others.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const MOST: usize = 7;
 /// A topic that holds more than this share of the tasks is looked into for smaller ones, if it has
@@ -112,21 +112,21 @@ fn names(folders: &[&str]) -> Vec<String> {
         kept.iter().map(|part| part.to_string()).collect()
     };
     let last = |parts: &[String], n: usize| parts[parts.len().saturating_sub(n)..].join("/");
-    folders
+    let different: BTreeSet<&str> = folders.iter().copied().collect();
+    let parts: Vec<(&str, Vec<String>)> = different
+        .into_iter()
+        .map(|folder| (folder, telling(folder)))
+        .collect();
+    let named: BTreeMap<&str, String> = parts
         .iter()
-        .map(|folder| {
-            let parts = telling(folder);
-            let short = last(&parts, 1);
-            let is_shared = folders
-                .iter()
-                .any(|other| other != folder && last(&telling(other), 1) == short);
-            if is_shared {
-                last(&parts, 2)
-            } else {
-                short
-            }
+        .map(|(folder, own)| {
+            let short = last(own, 1);
+            let mut others = parts.iter().filter(|(other, _)| other != folder);
+            let is_shared = others.any(|(_, other)| last(other, 1) == short);
+            (*folder, last(own, if is_shared { 2 } else { 1 }))
         })
-        .collect()
+        .collect();
+    folders.iter().map(|folder| named[folder].clone()).collect()
 }
 
 #[cfg(test)]

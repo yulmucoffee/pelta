@@ -1,5 +1,5 @@
 //! What Pelta reads from a repository on this computer: what was done, and what is not in the main
-//! branch yet. `courier` is the part that talks to other computers.
+//! branch yet. It writes nothing, and asks no other computer.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -125,19 +125,6 @@ pub fn remote(cwd: &Path) -> Option<String> {
         [only] => Some(only.to_string()),
         _ => names.contains(&"origin").then(|| "origin".to_string()),
     }
-}
-
-pub fn address(cwd: &Path, remote: &str) -> Option<String> {
-    text(cwd, &["remote", "get-url", remote])
-        .map(|out| out.trim().to_string())
-        .filter(|out| !out.is_empty())
-}
-
-/// Whether a push goes to another place than a fetch comes from.
-pub fn pushes_elsewhere(cwd: &Path, remote: &str) -> bool {
-    let push = text(cwd, &["remote", "get-url", "--push", "--all", remote]);
-    let fetch = address(cwd, remote);
-    push.map(|out| out.trim().to_string()) != fetch
 }
 
 /// What a branch holds that the main branch does not.
@@ -271,10 +258,24 @@ fn main_branch(cwd: &Path, branch: &str) -> Option<String> {
     }
 }
 
-/// Whether the work checked out here already builds on that commit.
-pub fn builds_on(cwd: &Path, commit: &str) -> bool {
-    let is_id = commit.len() >= 40 && commit.bytes().all(|b| b.is_ascii_hexdigit());
-    is_id && git(cwd, &["merge-base", "--is-ancestor", commit, "HEAD"]).is_some()
+/// The commit that last changed one of these files in the main branch since a time, and when. For
+/// work that is nowhere else any more, that is the one that brought it there.
+pub fn landed(cwd: &Path, branch: &str, since: i64, files: &[&str]) -> Option<(String, i64)> {
+    let main = main_branch(cwd, branch).unwrap_or_else(|| "HEAD".to_string());
+    let since = format!("--since={since}");
+    let mut args = vec![
+        "--literal-pathspecs",
+        "log",
+        "-1",
+        "--format=%H %ct",
+        &since,
+        &main,
+        "--",
+    ];
+    args.extend(files);
+    let found = text(cwd, &args)?;
+    let (commit, at) = found.trim().split_once(' ')?;
+    Some((commit.to_string(), at.parse().ok()?))
 }
 
 #[cfg(all(test, unix))]
