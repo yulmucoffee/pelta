@@ -53,11 +53,6 @@ pub enum Stake {
 }
 
 pub fn hook(id: &str, event: &str, fellows: &Fellows) {
-    // A run for another person's request is no session of this person's. It is told nothing and
-    // leaves no mark here, whatever its agent does with hooks.
-    if is_answering_for_another() {
-        return;
-    }
     let Some((agent, hooks)) = agent::hooked(id) else {
         return;
     };
@@ -65,6 +60,12 @@ pub fn hook(id: &str, event: &str, fellows: &Fellows) {
     let _ = std::io::stdin()
         .take(STDIN_LIMIT)
         .read_to_string(&mut input);
+    // A run for another person's request is no session of this person's. It is told nothing and
+    // leaves no mark here, whatever its agent does with hooks. What the agent wrote is still
+    // taken, so that its writing never fails.
+    if is_answering_for_another() {
+        return;
+    }
     // Most commands neither run Pelta nor start another agent. Decide that before reading the JSON or touching the store.
     let may_start_an_agent = names_a_program(&input);
     if hooks.is_before_a_command(event) && !may_start_an_agent && !input.contains("pelta") {
