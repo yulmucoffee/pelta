@@ -1,0 +1,204 @@
+//! The one kind of record Pelta keeps, a piece of work, and the notes that outlive one. A thing put
+//! off is work without a session, and a request is work with someone it is put to.
+
+use super::text::{one_line, short_name};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+pub const GOAL: usize = 200;
+pub const TOPIC: usize = 24;
+pub const LINE: usize = 300;
+/// How much of an agent's last answer goes to whoever carries the work on.
+pub const LAST_WORDS: usize = 300;
+const ID: usize = 6;
+
+#[derive(Serialize, Deserialize, Default, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum State {
+    #[default]
+    Working,
+    /// The agent's turn is over, and the change is not in the main branch.
+    Yours,
+    /// Kept for later, or put to someone. No session is on it.
+    Later,
+    /// The same, until other work is finished.
+    Waiting,
+    /// The change is in the main branch, or a request was answered.
+    Done,
+    /// The change is gone, and the main branch does not have it.
+    Dropped,
+}
+
+impl State {
+    pub fn is_over(self) -> bool {
+        matches!(self, State::Done | State::Dropped)
+    }
+}
+
+#[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct Work {
+    pub id: String,
+    pub agent: String,
+    pub session: String,
+    pub folder: PathBuf,
+    pub branch: String,
+    /// What the change is for, as the agent said it.
+    pub goal: String,
+    pub topic: String,
+    pub blocked: String,
+    pub state: State,
+    pub began: i64,
+    pub at: i64,
+    pub ended: i64,
+    /// The files that are changed and not in the main branch, each with when it was first touched.
+    pub files: BTreeMap<String, i64>,
+    /// The files the agent said it would change, or changed, whatever became of them.
+    pub touched: BTreeMap<String, i64>,
+    pub uncommitted: usize,
+    /// Git has seen changes of this work outside the main branch.
+    pub was_seen: bool,
+    pub is_committed: bool,
+    /// The last commit of its branch, and the commit that brought it to the main branch.
+    pub tip: String,
+    pub landed: String,
+    pub check: Check,
+    /// How the agent's last answer began. It never leaves this computer.
+    pub last_words: String,
+    /// The work this waits for.
+    pub after: String,
+    /// The agent this is put to, and the answer.
+    pub to: String,
+    pub answer: String,
+}
+
+/// The last command that shows whether the work holds, such as its tests.
+#[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct Check {
+    pub command: String,
+    pub passed: bool,
+    pub at: i64,
+}
+
+impl Work {
+    pub fn is_on(&self, session: &str) -> bool {
+        self.session == session && matches!(self.state, State::Working | State::Yours)
+    }
+
+    /// Whether an agent is or was at it, and the end is not reached.
+    pub fn is_under_way(&self) -> bool {
+        matches!(self.state, State::Working | State::Yours)
+    }
+
+    pub fn is_kept(&self) -> bool {
+        matches!(self.state, State::Later | State::Waiting)
+    }
+}
+
+#[derive(Serialize, Deserialize, Default, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "kebab-case")]
+pub enum Kind {
+    /// The person said that it holds beyond one change.
+    Rule,
+    /// Why something failed before it worked.
+    #[default]
+    Fix,
+    /// A way that was tried and does not work.
+    DeadEnd,
+}
+
+#[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct Note {
+    pub id: String,
+    pub kind: Kind,
+    pub line: String,
+    pub agent: String,
+    /// The work it came from.
+    pub work: String,
+    pub at: i64,
+    /// When it was last told to someone.
+    pub used: i64,
+    pub files: Vec<String>,
+    /// The code names in it, such as `render_many`.
+    pub names: Vec<String>,
+    /// The error it explains.
+    pub error: String,
+}
+
+/// A name for something said, the same each time the same is said.
+pub fn id_of(parts: &[&str]) -> String {
+    let mut id = short_name(&parts.join("\u{1}"));
+    id.truncate(ID);
+    id
+}
+
+pub fn is_id(id: &str) -> bool {
+    id.len() == ID && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Words that can only be the name of something in code: `render_many`, `payOut`, `Cart.total`.
+/// Letters of other scripts end a name, since a particle often follows one without a space.
+pub fn code_names(text: &str) -> Vec<String> {
+    let is_part = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '.';
+    let mut names: Vec<String> = text
+        .split(|c| !is_part(c))
+        .map(|name| name.trim_matches('.'))
+        .filter(|name| name.len() >= 4 && !name.starts_with(|c: char| c.is_ascii_digit()))
+        .flat_map(|name| name.split('.'))
+        .filter(|name| {
+            let has_a_hump = name
+                .as_bytes()
+                .windows(2)
+                .any(|two| two[0].is_ascii_lowercase() && two[1].is_ascii_uppercase());
+            name.trim_matches('_').contains('_') || has_a_hump
+        })
+        .map(str::to_string)
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// An error without what changes from one run to the next.
+pub fn error_in(output: &str) -> String {
+    let line = output.lines().map(str::trim).rfind(|line| {
+        let lower = line.to_ascii_lowercase();
+        ["error", "exception", "failed", "panicked"]
+            .iter()
+            .any(|word| lower.contains(word))
+            && line.contains(' ')
+    });
+    let mut plain = String::new();
+    for c in one_line(line.unwrap_or_default(), LINE).chars() {
+        match c {
+            '0'..='9' if plain.ends_with('#') => {}
+            '0'..='9' => plain.push('#'),
+            c => plain.push(c),
+        }
+    }
+    plain
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_code_name_is_told_from_a_word() {
+        assert_eq!(
+            code_names("render_many는 Cart.payOut 뒤에. Use it with README.md and v1.2.3, not _x"),
+            ["payOut", "render_many"]
+        );
+    }
+
+    #[test]
+    fn the_same_error_reads_the_same_in_another_run() {
+        let first = error_in("ran 3 tests\nValueError: line 12 at 0.31s\nmake: done");
+        assert_eq!(first, "ValueError: line # at #.#s");
+        assert_eq!(first, error_in("ValueError: line 7 at 12.4s\n"));
+        assert_eq!(error_in("all good"), "");
+    }
+}

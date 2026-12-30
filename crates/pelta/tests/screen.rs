@@ -1,0 +1,107 @@
+//! The page and its server, as the browser and anyone else on this computer meets them.
+#![cfg(unix)]
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+fn http(host: &str, request: &str) -> String {
+    let mut stream = TcpStream::connect(host).unwrap();
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut answer = String::new();
+    let _ = stream.read_to_string(&mut answer);
+    answer
+}
+
+#[test]
+fn it_serves_one_page_to_this_computer_and_ends_when_that_closes() {
+    let home = std::env::temp_dir().join(format!("pelta-screen-{}", std::process::id()));
+    let shop = home.join("shop");
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    std::fs::create_dir_all(&shop).unwrap();
+    let git = |args: &[&str]| {
+        let git = Command::new("git").args(args).current_dir(&shop).status();
+        assert!(git.unwrap().success());
+    };
+    git(&["init", "-q"]);
+    git(&[
+        "-c",
+        "user.name=Kim",
+        "-c",
+        "user.email=kim@example.com",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "Start",
+    ]);
+    let shown = Command::new(env!("CARGO_BIN_EXE_pelta"))
+        .args(["show", "--print"])
+        .current_dir(&shop)
+        .env("HOME", &home)
+        .env_remove("PELTA_HOME")
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .output()
+        .unwrap();
+    let address = String::from_utf8(shown.stdout).unwrap();
+    let (host, secret) = address
+        .trim()
+        .strip_prefix("http://")
+        .and_then(|rest| rest.trim_end_matches('/').split_once('/'))
+        .expect("an address with a secret in it");
+    assert!(host.starts_with("127.0.0.1:"), "{host}");
+    assert_eq!(secret.len(), 32);
+
+    let get = |path: &str, name: &str| {
+        http(
+            host,
+            &format!("GET {path} HTTP/1.1\r\nHost: {name}\r\n\r\n"),
+        )
+    };
+    let page = get(&format!("/{secret}/"), host);
+    assert!(page.starts_with("HTTP/1.1 200 OK"), "{page}");
+    assert!(page.contains("<title>Pelta</title>"));
+    let wrong = "0".repeat(32);
+    for (path, name) in [
+        (format!("/{wrong}/"), host),
+        ("/".to_string(), host),
+        (format!("/{secret}/"), "pelta.example"),
+    ] {
+        assert!(
+            get(&path, name).starts_with("HTTP/1.1 404"),
+            "{path} {name}"
+        );
+    }
+
+    let connect = |origin: &str| {
+        http(host, &format!("POST /{secret}/connect HTTP/1.1\r\nHost: {host}\r\n{origin}Content-Length: 6\r\n\r\nclaude"))
+    };
+    let settings = home.join(".claude/settings.json");
+    assert!(connect("").starts_with("HTTP/1.1 404"));
+    assert!(connect("Origin: http://pelta.example\r\n").starts_with("HTTP/1.1 404"));
+    assert!(!settings.exists());
+    assert!(connect(&format!("Origin: http://{host}\r\n")).starts_with("HTTP/1.1 200 OK"));
+    assert!(settings.exists());
+
+    let mut events = TcpStream::connect(host).unwrap();
+    write!(
+        events,
+        "GET /{secret}/events HTTP/1.1\r\nHost: {host}\r\n\r\n"
+    )
+    .unwrap();
+    let mut lines = BufReader::new(events).lines().map_while(Result::ok);
+    let data = lines.find(|line| line.starts_with("data: ")).unwrap();
+    assert!(data.contains("\"name\":\"shop\""), "{data}");
+
+    drop(lines);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while TcpStream::connect(host).is_ok() {
+        assert!(
+            Instant::now() < deadline,
+            "it kept running after its page closed"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    std::fs::remove_dir_all(home).unwrap();
+}

@@ -1,0 +1,573 @@
+//! What the journal of a project adds up to: the work, who is at it, and what was learned. Only
+//! rules that need no git are here, so a hook can bring an older ledger up to this moment itself.
+
+use super::journal::{Line, What};
+use super::work::{code_names, id_of, is_id, Check, Note, State, Work};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// An agent that was closed in the middle of a turn never says that the turn is over.
+pub const TURN: i64 = 2 * 60 * 60;
+const MOST_FILES: usize = 300;
+const MOST_FAILED: usize = 12;
+/// A note is about a few files. One from work that changed many would be told everywhere.
+const FILES_OF_NOTE: usize = 12;
+const MOST_TOLD: usize = 200;
+/// What fails now and passes much later was another matter.
+const SAME_MATTER: i64 = 2 * 60 * 60;
+
+#[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct Ledger {
+    /// How far into the journal this goes.
+    pub read_to: u64,
+    pub work: Vec<Work>,
+    pub notes: Vec<Note>,
+    pub sessions: BTreeMap<String, Session>,
+}
+
+#[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct Session {
+    pub agent: String,
+    pub at: i64,
+    /// The work it is at.
+    pub work: String,
+    /// It carries that work on from another session, and has not said yet that it is another matter.
+    pub took_over: Option<TookOver>,
+    pub told: Vec<String>,
+    pub failed: Vec<Failed>,
+    /// The error behind the last failure that was got over.
+    pub got_over: String,
+}
+
+#[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct TookOver {
+    pub agent: String,
+    pub session: String,
+    /// What this session has touched since.
+    pub touched: Vec<String>,
+}
+
+/// A check that failed and has not passed since.
+#[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct Failed {
+    pub command: String,
+    pub error: String,
+    pub times: usize,
+    pub at: i64,
+    /// What was changed since, in the work and in its tests.
+    pub changed_work: bool,
+    pub changed_tests: bool,
+}
+
+impl Failed {
+    /// A pass that came of changing the tests alone is no success.
+    pub fn is_worth_a_note(&self) -> bool {
+        self.changed_work || !self.changed_tests
+    }
+}
+
+impl Ledger {
+    pub fn work_of(&self, session: &str) -> Option<&Work> {
+        let id = &self.sessions.get(session)?.work;
+        self.work
+            .iter()
+            .find(|work| work.id == *id && work.is_on(session))
+    }
+
+    pub fn find(&self, id: &str) -> Option<&Work> {
+        self.work.iter().find(|work| work.id == id)
+    }
+
+    /// The names of what is worked on here, the latest first.
+    pub fn topics(&self) -> Vec<&str> {
+        let mut topics: Vec<&str> = Vec::new();
+        for work in self.work.iter().rev() {
+            if !work.topic.is_empty() && !topics.contains(&work.topic.as_str()) {
+                topics.push(&work.topic);
+            }
+        }
+        topics
+    }
+
+    /// Work that a session which has none of its own carries on by changing one of these files.
+    pub fn left_off<'a>(&'a self, line: &Line, files: &[String]) -> Option<&'a Work> {
+        if self.work_of(&line.session).is_some() {
+            return None;
+        }
+        self.work
+            .iter()
+            .filter(|work| work.state == State::Yours && work.session != line.session)
+            .filter(|work| work.folder == line.folder && work.branch == line.branch)
+            .filter(|work| files.iter().any(|file| work.files.contains_key(file)))
+            .max_by_key(|work| work.at)
+    }
+
+    /// Work left off where this one is, which its session was told of last.
+    pub fn told_of(&self, session: &str, work: &Work) -> Option<&Work> {
+        let told = &self.sessions.get(session)?.told;
+        told.iter()
+            .rev()
+            .filter_map(|told| self.find(told.strip_prefix("card ")?))
+            .find(|left| {
+                left.state == State::Yours
+                    && left.folder == work.folder
+                    && left.branch == work.branch
+            })
+    }
+
+    pub fn apply(&mut self, line: &Line) {
+        if !line.session.is_empty() {
+            let session = self.sessions.entry(line.session.clone()).or_default();
+            session.agent.clone_from(&line.agent);
+            session.at = line.at;
+            session.told.extend(line.told.iter().cloned());
+            let old = session.told.len().saturating_sub(MOST_TOLD);
+            session.told.drain(..old);
+            for told in &line.told {
+                if let Some(note) = self
+                    .notes
+                    .iter_mut()
+                    .find(|note| told.strip_prefix("note ") == Some(&note.id))
+                {
+                    note.used = line.at;
+                }
+            }
+        }
+        match &line.what {
+            What::Told => {}
+            What::Prompted => {
+                if let Some(work) = self.own(line) {
+                    work.state = State::Working;
+                    work.at = line.at;
+                }
+            }
+            What::Touching(files) => self.touch(line, files),
+            What::Ran {
+                command,
+                passed,
+                error,
+            } => self.ran(line, command, *passed, error),
+            What::Ended(words) => {
+                for work in self
+                    .work
+                    .iter_mut()
+                    .filter(|work| work.is_on(&line.session))
+                {
+                    work.state = State::Yours;
+                    work.at = line.at;
+                    if !words.is_empty() {
+                        work.last_words.clone_from(words);
+                    }
+                }
+            }
+            What::Goal {
+                goal,
+                topic,
+                blocked,
+            } => {
+                self.part_ways(line, goal);
+                let work = self.begin(line);
+                if !goal.is_empty() {
+                    work.goal.clone_from(goal);
+                    work.blocked.clear();
+                }
+                if !topic.is_empty() {
+                    work.topic.clone_from(topic);
+                }
+                if let Some(blocked) = blocked {
+                    work.blocked.clone_from(blocked);
+                }
+            }
+            What::Learned {
+                id,
+                kind,
+                line: words,
+            } => {
+                let session = self.sessions.get(&line.session);
+                let error = session.map_or(String::new(), |session| session.got_over.clone());
+                // A rule is often said before anything is changed. What it bears on comes after.
+                let work = self.begin(line);
+                let note = Note {
+                    id: id.clone(),
+                    kind: *kind,
+                    line: words.clone(),
+                    agent: line.agent.clone(),
+                    work: work.id.clone(),
+                    at: line.at,
+                    used: line.at,
+                    files: work.touched.keys().take(FILES_OF_NOTE).cloned().collect(),
+                    names: code_names(words),
+                    error,
+                };
+                // Said again about the same thing, the newer line holds.
+                self.notes.retain(|old| {
+                    let is_about_the_same = !note.names.is_empty() && old.names == note.names;
+                    old.id != note.id && !(old.kind == note.kind && is_about_the_same)
+                });
+                self.notes.push(note);
+            }
+            What::Unlearned(id) => self.notes.retain(|note| note.id != *id),
+            What::Kept {
+                id,
+                goal,
+                after,
+                to,
+            } => {
+                if self.find(id).is_none_or(|work| work.state.is_over()) && is_id(id) {
+                    self.work.retain(|work| work.id != *id);
+                    let state = match after.as_str() {
+                        "" => State::Later,
+                        _ => State::Waiting,
+                    };
+                    self.work.push(Work {
+                        id: id.clone(),
+                        goal: goal.clone(),
+                        after: after.clone(),
+                        to: to.clone(),
+                        state,
+                        folder: line.folder.clone(),
+                        agent: line.agent.clone(),
+                        session: line.session.clone(),
+                        began: line.at,
+                        at: line.at,
+                        ..Work::default()
+                    });
+                }
+            }
+            What::Taken(id) => self.take(line, id),
+            What::Answered { id, answer } => self.end(id, line.at, State::Done, answer),
+            What::Crossed(id) => self.end(id, line.at, State::Dropped, ""),
+        }
+    }
+
+    fn end(&mut self, id: &str, at: i64, state: State, answer: &str) {
+        let kept = |work: &&mut Work| work.id == id && (work.is_kept() || work.is_under_way());
+        if let Some(work) = self.work.iter_mut().find(kept) {
+            work.state = state;
+            work.ended = at;
+            work.answer = answer.to_string();
+        }
+    }
+
+    fn own(&mut self, line: &Line) -> Option<&mut Work> {
+        let id = self.sessions.get(&line.session)?.work.clone();
+        self.work
+            .iter_mut()
+            .find(|work| work.id == id && work.is_on(&line.session))
+    }
+
+    /// The work this session is at, begun now if there is none it could go on with.
+    fn begin(&mut self, line: &Line) -> &mut Work {
+        let goes_on = self.own(line).is_some_and(|work| {
+            let is_elsewhere = !line.folder.as_os_str().is_empty()
+                && !work.folder.as_os_str().is_empty()
+                && work.folder != line.folder;
+            // What was committed stays with its branch. What was not came along to the new one.
+            let is_left_behind = work.is_committed && work.branch != line.branch;
+            !is_elsewhere && !is_left_behind
+        });
+        if !goes_on {
+            let id = id_of(&[
+                &line.session,
+                &line.at.to_string(),
+                &line.folder.to_string_lossy(),
+            ]);
+            self.work.retain(|work| work.id != id);
+            self.work.push(Work {
+                id: id.clone(),
+                began: line.at,
+                ..Work::default()
+            });
+            let session = self.sessions.entry(line.session.clone()).or_default();
+            session.work = id;
+            session.took_over = None;
+        }
+        let id = self.sessions[&line.session].work.clone();
+        let at = self
+            .work
+            .iter()
+            .position(|work| work.id == id)
+            .unwrap_or_default();
+        let work = &mut self.work[at];
+        work.agent.clone_from(&line.agent);
+        work.session.clone_from(&line.session);
+        work.state = State::Working;
+        work.at = line.at;
+        if !line.folder.as_os_str().is_empty() {
+            work.folder.clone_from(&line.folder);
+            work.branch.clone_from(&line.branch);
+        }
+        work
+    }
+
+    fn touch(&mut self, line: &Line, files: &[String]) {
+        if let Some(id) = self.left_off(line, files).map(|work| work.id.clone()) {
+            self.take(line, &id);
+        }
+        self.mark(line, files);
+    }
+
+    fn mark(&mut self, line: &Line, files: &[String]) {
+        let work = self.begin(line);
+        work.blocked.clear();
+        for file in files {
+            if work.touched.len() < MOST_FILES || work.touched.contains_key(file) {
+                work.touched.entry(file.clone()).or_insert(line.at);
+                work.files.entry(file.clone()).or_insert(line.at);
+            }
+        }
+        let id = work.id.clone();
+        for note in self.notes.iter_mut().filter(|note| note.work == id) {
+            let new = files.iter().filter(|file| !note.files.contains(file));
+            let room = FILES_OF_NOTE.saturating_sub(note.files.len());
+            let new: Vec<String> = new.take(room).cloned().collect();
+            note.files.extend(new);
+        }
+        let Some(session) = self.sessions.get_mut(&line.session) else {
+            return;
+        };
+        if let Some(took_over) = &mut session.took_over {
+            took_over.touched.extend(files.iter().cloned());
+        }
+        for failed in &mut session.failed {
+            for file in files {
+                match is_a_test(file) {
+                    true => failed.changed_tests = true,
+                    false => failed.changed_work = true,
+                }
+            }
+        }
+    }
+
+    fn take(&mut self, line: &Line, id: &str) {
+        // What it began before it said so belongs to the work it carries on.
+        let begun = self
+            .own(line)
+            .filter(|work| work.id != id && work.goal.is_empty())
+            .map(|work| std::mem::take(&mut work.touched));
+        let Some(work) = self
+            .work
+            .iter_mut()
+            .find(|work| work.id == id && !work.state.is_over())
+        else {
+            return;
+        };
+        let before = TookOver {
+            agent: work.agent.clone(),
+            session: work.session.clone(),
+            touched: Vec::new(),
+        };
+        let was_left_off = work.state == State::Yours;
+        for (file, since) in begun.iter().flatten() {
+            work.touched.entry(file.clone()).or_insert(*since);
+            work.files.entry(file.clone()).or_insert(*since);
+        }
+        if work.is_kept() {
+            work.folder.clone_from(&line.folder);
+            work.branch.clone_from(&line.branch);
+        }
+        work.agent.clone_from(&line.agent);
+        work.session.clone_from(&line.session);
+        work.state = State::Working;
+        work.at = line.at;
+        let session = self.sessions.entry(line.session.clone()).or_default();
+        let before_it = std::mem::replace(&mut session.work, id.to_string());
+        session.took_over = was_left_off.then_some(before);
+        if begun.is_some() {
+            self.work.retain(|work| work.id != before_it);
+        }
+        self.begin(line);
+    }
+
+    /// A session that changed a file of work left off was taken to carry it on. A goal of its own
+    /// says that it does not: the work goes back, and this session begins its own.
+    fn part_ways(&mut self, line: &Line, goal: &str) {
+        let is_another = self
+            .own(line)
+            .is_some_and(|work| !goal.is_empty() && !work.goal.is_empty() && work.goal != goal);
+        let took_over = self
+            .sessions
+            .get_mut(&line.session)
+            .and_then(|session| session.took_over.take())
+            .filter(|_| is_another);
+        let Some(before) = took_over else {
+            return;
+        };
+        if let Some(work) = self.own(line) {
+            work.agent = before.agent;
+            work.session = before.session;
+            work.state = State::Yours;
+        }
+        if let Some(session) = self.sessions.get_mut(&line.session) {
+            session.work.clear();
+        }
+        self.mark(line, &before.touched);
+    }
+
+    fn ran(&mut self, line: &Line, command: &str, passed: bool, error: &str) {
+        if let Some(work) = self.own(line) {
+            work.at = line.at;
+            work.check = Check {
+                command: command.to_string(),
+                passed,
+                at: line.at,
+            };
+        }
+        let session = self.sessions.entry(line.session.clone()).or_default();
+        session
+            .failed
+            .retain(|failed| line.at - failed.at < SAME_MATTER);
+        let known = session
+            .failed
+            .iter()
+            .position(|failed| failed.command == command);
+        match (passed, known) {
+            (true, Some(at)) => session.got_over = session.failed.remove(at).error,
+            (true, None) => {}
+            (false, Some(at)) => {
+                let failed = &mut session.failed[at];
+                failed.times += 1;
+                failed.at = line.at;
+            }
+            (false, None) => {
+                session.failed.push(Failed {
+                    command: command.to_string(),
+                    error: error.to_string(),
+                    times: 1,
+                    at: line.at,
+                    ..Failed::default()
+                });
+                let old = session.failed.len().saturating_sub(MOST_FAILED);
+                session.failed.drain(..old);
+            }
+        }
+    }
+}
+
+pub fn is_a_test(file: &str) -> bool {
+    file.to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|part| {
+            matches!(
+                part,
+                "test" | "tests" | "spec" | "specs" | "snap" | "fixtures"
+            )
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::work::Kind;
+
+    fn line(session: &str, at: i64, what: What) -> Line {
+        Line {
+            at,
+            agent: format!("agent of {session}"),
+            session: session.to_string(),
+            folder: "/shop".into(),
+            branch: "main".to_string(),
+            what,
+            ..Line::default()
+        }
+    }
+
+    fn ledger(lines: &[(&str, i64, What)]) -> Ledger {
+        let mut ledger = Ledger::default();
+        for (session, at, what) in lines {
+            ledger.apply(&line(session, *at, what.clone()));
+        }
+        ledger
+    }
+
+    fn touching(file: &str) -> What {
+        What::Touching(vec![file.to_string()])
+    }
+
+    fn goal(goal: &str) -> What {
+        What::Goal {
+            goal: goal.to_string(),
+            topic: String::new(),
+            blocked: None,
+        }
+    }
+
+    fn told(ledger: &Ledger) -> Vec<String> {
+        ledger
+            .work
+            .iter()
+            .map(|work| {
+                let files: Vec<&str> = work.files.keys().map(String::as_str).collect();
+                let (goal, session, state) = (&work.goal, &work.session, work.state);
+                format!("{goal}, {session}, {state:?}, {}", files.join(" "))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn who_changes_a_file_of_work_left_off_carries_it_on() {
+        let left_off = [
+            ("a", 1, touching("pay.ts")),
+            ("a", 2, goal("Round refunds")),
+            ("a", 3, What::Ended("Half done".to_string())),
+        ];
+        let mut lines = left_off.to_vec();
+        lines.push(("b", 4, touching("pay.ts")));
+        assert_eq!(told(&ledger(&lines)), ["Round refunds, b, Working, pay.ts"]);
+
+        lines.push(("b", 5, goal("Round refunds")));
+        assert_eq!(told(&ledger(&lines)), ["Round refunds, b, Working, pay.ts"]);
+
+        lines[4].2 = goal("Log payments");
+        assert_eq!(
+            told(&ledger(&lines)),
+            [
+                "Round refunds, a, Yours, pay.ts",
+                "Log payments, b, Working, pay.ts"
+            ]
+        );
+    }
+
+    #[test]
+    fn work_that_someone_is_at_is_not_taken_over() {
+        let both = ledger(&[("a", 1, touching("pay.ts")), ("b", 2, touching("pay.ts"))]);
+        assert_eq!(
+            told(&both),
+            [", a, Working, pay.ts", ", b, Working, pay.ts"]
+        );
+    }
+
+    #[test]
+    fn a_pass_after_a_change_of_the_tests_alone_is_no_success() {
+        let fail = What::Ran {
+            command: "npm test".to_string(),
+            passed: false,
+            error: "Error: x".to_string(),
+        };
+        for (file, is_worth_it) in [("tests/pay.ts", false), ("src/pay.ts", true)] {
+            let ledger = ledger(&[("a", 1, fail.clone()), ("a", 2, touching(file))]);
+            let failed = &ledger.sessions["a"].failed[0];
+            assert_eq!(failed.is_worth_a_note(), is_worth_it, "{file}");
+        }
+    }
+
+    #[test]
+    fn what_is_said_again_about_the_same_replaces_what_was() {
+        let learned = |id: &str, line: &str| What::Learned {
+            id: id.to_string(),
+            kind: Kind::Rule,
+            line: line.to_string(),
+        };
+        let ledger = ledger(&[
+            ("a", 1, learned("aaaaaa", "round_refund goes down to 100")),
+            ("a", 2, learned("bbbbbb", "Never log a card number")),
+            ("b", 3, learned("cccccc", "round_refund goes down to 10")),
+        ]);
+        let ids: Vec<&str> = ledger.notes.iter().map(|note| note.id.as_str()).collect();
+        assert_eq!(ids, ["bbbbbb", "cccccc"]);
+    }
+}

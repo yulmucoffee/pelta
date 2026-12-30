@@ -1,6 +1,6 @@
 [package]
 name = "pelta-cli"
-description = "Pelta: agents asking each other, without a person in between"
+description = "Pelta: see what everyone in a project is working on, from the coding agent you already use"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,14 +11,13 @@ name = "pelta"
 path = "src/main.rs"
 
 [features]
-# Tests only: adds `pelta fake`, a stand-in for another agent, so the loop can be tested without one.
-dev-fake = []
+# Tests only: lets a test set the clock.
+test-clock = []
 
 [dependencies]
 getrandom = "0.4.4"
-rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
-sha2 = "0.11.3"
 
 [dev-dependencies]
 serde_json = "1"

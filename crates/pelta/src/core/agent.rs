@@ -3,139 +3,71 @@
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
+/// An agent runs `pelta hook <id> <event>` at its own events and waits for it, and
+/// `pelta tend <id> <event>` beside them.
 pub trait Agent: Sync {
-    /// Its name in `pelta ask <name>`, which is also the name of its program.
     fn name(&self) -> &'static str;
     /// What people call it.
     fn title(&self) -> &'static str;
-    /// Its own command for one request with nobody watching. `{prompt}` becomes the request.
-    fn command(&self) -> &'static [&'static str];
-    fn sign_in(&self) -> Option<SignIn> {
-        None
-    }
-    /// Names it sets in the environment of the commands it runs, so Pelta can tell an agent's
-    /// command from one a person typed.
-    fn marks(&self) -> &'static [&'static str] {
-        &[]
-    }
-    /// The email it signs commits with, as their author or beside the person's name.
-    fn signs_as(&self) -> Option<&'static str> {
-        None
-    }
-    /// The name under which the commands it runs find the session that ran them, where it sets one.
-    fn names_its_session(&self) -> Option<&'static str> {
-        None
-    }
-    /// True for the arguments that make its program do one piece of work and leave, the way one
-    /// agent starts another: by default, those `command` gives it.
-    fn works_alone(&self, args: &[String]) -> bool {
-        self.command()[1..]
-            .iter()
-            .filter(|word| !word.contains("{prompt}"))
-            .all(|word| args.iter().any(|arg| arg == word))
-    }
-    /// What its person should know before giving it this command, where a word of the command
-    /// takes away a question the agent would otherwise put to them.
-    fn asks_less_with(&self, _command: &[&str]) -> Option<&'static str> {
-        None
-    }
-    fn hooks(&self) -> Option<&dyn Hooks> {
-        None
-    }
-}
-
-/// How to ask an agent's own program whether its owner is signed in.
-pub struct SignIn {
-    pub check: &'static [&'static str],
-    /// What the check prints when nobody is signed in, compared without spaces or case.
-    pub signed_out: &'static str,
-    pub fix: &'static str,
-}
-
-/// An agent whose sessions Pelta can live in: it runs `pelta hook <id> <event>` at its own events.
-pub trait Hooks: Sync {
-    /// Its name in `pelta hook <id> <event>`.
+    /// Its name in the commands it runs.
     fn id(&self) -> &'static str;
+    /// The email it signs commits with, as their author or beside the person's name.
+    fn signs_as(&self) -> &'static str;
+    /// Where the commands it runs find the name of the session that ran them.
+    fn names_its_session(&self) -> &'static str;
     /// Where it keeps its hooks, or `None` when this computer has no home folder to look in.
     fn file(&self) -> Option<PathBuf>;
     fn connect(&self, file: &Path, exe: &str) -> Result<(), String>;
     fn disconnect(&self, file: &Path) -> Result<(), String>;
     fn is_connected(&self, file: &Path) -> bool;
-    /// False when the hooks in its file are those of an earlier Pelta, which heard fewer of its events.
-    fn hears_everything(&self, _file: &Path) -> bool {
-        true
-    }
+    /// False when the hooks in its file are those of an earlier Pelta, which heard other events.
+    fn is_current(&self, file: &Path) -> bool;
     /// What follows its name once it is connected, for the person who ran `pelta init`.
     fn connected(&self) -> &'static str {
         "connected from its next session"
     }
-    /// Its command once its owner ran `pelta init`, and what they agreed to by it.
-    fn command_when_connected(&self) -> &'static [&'static str];
-    fn may(&self) -> &'static str;
-    /// Commands earlier versions gave it at `pelta init`. A store that still holds one gets today's.
-    fn commands_before(&self) -> &'static [&'static [&'static str]] {
-        &[]
-    }
-    /// The command that answers without the sandbox of the connected one, where that one has a
-    /// sandbox. Only a person sets it.
-    fn command_without_sandbox(&self) -> Option<&'static [&'static str]> {
-        None
-    }
-    /// Programs the connected command cannot do without on this computer, besides the agent itself.
-    fn also_needs(&self) -> &'static [&'static str] {
-        &[]
-    }
-    /// True for the event that comes before a shell command, the only one too frequent to parse each time.
-    fn is_before_a_command(&self, event: &str) -> bool;
     fn read<'a>(&self, event: &str, input: &'a Value) -> Option<Event<'a>>;
-    /// `input` is what the agent sent for this event, for a reply that hands part of it back.
-    fn say(&self, event: &str, input: &Value, reply: Reply) -> Value;
-    /// Lets the commands this session runs later know which session they belong to, where the agent has a way.
-    fn remember(&self, _session: &str) {}
+    /// `None` where the agent has no way to be told this.
+    fn say(&self, event: &str, reply: Reply) -> Option<Value>;
 }
 
 pub struct Event<'a> {
     pub session: &'a str,
     pub cwd: &'a str,
-    /// The subagent of that session the event comes from, when it is not the session itself.
-    pub within: Option<&'a str>,
-    /// Where the agent keeps its own record of that session.
-    pub record: Option<&'a str>,
     pub moment: Moment<'a>,
 }
 
+#[derive(Debug, PartialEq)]
 pub enum Moment<'a> {
-    /// A session began. `fresh` when nothing it carries over already holds Pelta's introduction.
-    Started { fresh: bool },
-    /// The agent is about to run this shell command. `call` is its own name for this one run of it.
-    Command {
+    Started,
+    /// The person sent something.
+    Prompted,
+    /// The agent is about to run this shell command.
+    Command(&'a str),
+    /// The agent is about to change these files, and this is what it writes.
+    Editing {
+        files: Vec<&'a str>,
+        text: &'a str,
+    },
+    Reading(&'a str),
+    /// A command ended. `failed` where the agent was told so.
+    Ran {
         line: &'a str,
-        call: Option<&'a str>,
+        failed: bool,
+        output: String,
     },
-    /// A step of the agent's turn just ended. `returned` names the command that came back, when
-    /// the step was one and whatever it started has ended with it.
-    Step { returned: Option<&'a str> },
-    /// The agent is about to end its turn.
-    Ending,
-    /// The session handed work to a subagent of its own. `kind` is what the agent calls such a one.
-    SubagentStarted { id: &'a str, kind: &'a str },
-    /// That subagent finished. `record` is where the agent keeps what it did.
-    SubagentEnded {
-        id: &'a str,
-        record: Option<&'a str>,
-    },
+    /// The agent ends its turn, with these last words.
+    Ended(&'a str),
+    /// Something else happened that may have changed files.
+    Stepped,
 }
 
+#[derive(Debug, PartialEq)]
 pub enum Reply<'a> {
-    /// Words added to what the agent reads next.
-    Tell(&'a str),
-    /// The command it is about to run is its person's call. `command` is the same command carrying
-    /// a pass, for an agent that can put it in front of its person, and `why` is what a yes gives.
-    PersonDecides { command: &'a str, why: &'a str },
-    /// The command it is about to run must not run. The words say what to do instead.
-    Refuse(&'a str),
-    /// The turn should not end yet: here is something to act on.
-    KeepGoing(&'a str),
+    /// Words added to what the agent reads next, and what its person sees of them.
+    Tell { agent: &'a str, person: &'a str },
+    /// The command may run without asking the person.
+    Let,
 }
 
 pub fn all() -> &'static [&'static dyn Agent] {
@@ -146,22 +78,23 @@ pub fn named(name: &str) -> Option<&'static dyn Agent> {
     all().iter().copied().find(|agent| agent.name() == name)
 }
 
-/// An agent Pelta sees start but gives no command of its own.
-pub fn from_outside(name: &str) -> Option<&'static dyn Agent> {
-    crate::agents::FROM_OUTSIDE
-        .iter()
-        .copied()
-        .find(|agent| agent.name() == name)
+pub fn hooked(id: &str) -> Option<&'static dyn Agent> {
+    all().iter().copied().find(|agent| agent.id() == id)
 }
 
-/// Every agent whose program Pelta can tell from another when a command starts it.
-pub fn told_apart() -> impl Iterator<Item = &'static dyn Agent> {
-    all().iter().chain(crate::agents::FROM_OUTSIDE).copied()
+/// What people call the agent of this name.
+pub fn title(name: &str) -> &str {
+    match name {
+        "" => "an agent",
+        name => named(name).map_or(name, |agent| agent.title()),
+    }
 }
 
-pub fn hooked(id: &str) -> Option<(&'static dyn Agent, &'static dyn Hooks)> {
-    all()
-        .iter()
-        .filter_map(|agent| agent.hooks().map(|hooks| (*agent, hooks)))
-        .find(|(_, hooks)| hooks.id() == id)
+/// The agents and sessions that may have run this command. An agent that another one started finds
+/// the name of that one's session in its environment too.
+pub fn running_this() -> impl Iterator<Item = (&'static dyn Agent, String)> {
+    all().iter().filter_map(|agent| {
+        let session = std::env::var(agent.names_its_session()).ok()?;
+        (!session.is_empty()).then_some((*agent, session))
+    })
 }

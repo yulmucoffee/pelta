@@ -1,0 +1,836 @@
+//! One person and their agents on one computer, each scene as it happens to them.
+#![cfg(all(feature = "test-clock", unix))]
+
+use serde_json::{json, Value};
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+
+const PELTA: &str = env!("CARGO_BIN_EXE_pelta");
+static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+struct World {
+    home: PathBuf,
+    shop: PathBuf,
+    now: AtomicI64,
+}
+
+/// A session of an agent, in the folder it works in.
+struct Session<'a> {
+    world: &'a World,
+    agent: &'static str,
+    id: &'static str,
+    folder: PathBuf,
+}
+
+struct Ran {
+    code: i32,
+    out: String,
+    err: String,
+}
+
+impl World {
+    fn new() -> World {
+        let home = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "pelta-scenes-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = std::fs::remove_dir_all(&home);
+        let shop = home.join("shop");
+        std::fs::create_dir_all(shop.join("src")).unwrap();
+        for file in ["src/cart.ts", "src/pay.ts", "src/log.ts"] {
+            std::fs::write(shop.join(file), "one\n").unwrap();
+        }
+        let world = World {
+            home,
+            shop,
+            // Ahead of every file's own time, so that only what a scene changes later is newer.
+            now: AtomicI64::new(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_secs() as i64,
+            ),
+        };
+        world.git(&["init", "-q", "-b", "main"]);
+        world.git(&["config", "user.name", "Kim"]);
+        world.git(&["config", "user.email", "kim@example.com"]);
+        world.git(&["add", "."]);
+        world.git(&["commit", "-qm", "Start", "--date=@1000000000 +0000"]);
+        world
+    }
+
+    fn git(&self, args: &[&str]) {
+        git(&self.shop, args);
+    }
+
+    fn claude(&self, id: &'static str) -> Session<'_> {
+        Session {
+            world: self,
+            agent: "claude-code",
+            id,
+            folder: self.shop.clone(),
+        }
+    }
+
+    fn codex(&self, id: &'static str) -> Session<'_> {
+        Session {
+            agent: "codex",
+            ..self.claude(id)
+        }
+    }
+
+    fn passes(&self, seconds: i64) {
+        self.now.fetch_add(seconds, Ordering::SeqCst);
+    }
+
+    fn command(&self, folder: &Path, args: &[&str]) -> Command {
+        let mut command = Command::new(PELTA);
+        command
+            .args(args)
+            .current_dir(folder)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", &self.home)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env(
+                "PELTA_TEST_NOW",
+                self.now.load(Ordering::SeqCst).to_string(),
+            );
+        command
+    }
+
+    fn person(&self, args: &[&str]) -> Ran {
+        ran(self.command(&self.shop, args).output().unwrap())
+    }
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.home);
+    }
+}
+
+fn git(folder: &Path, args: &[&str]) {
+    let ran = Command::new("git")
+        .args(args)
+        .current_dir(folder)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .envs(
+            args.contains(&"Start")
+                .then_some(("GIT_COMMITTER_DATE", "@1000000000 +0000")),
+        )
+        .output()
+        .unwrap();
+    assert!(ran.status.success(), "git {args:?}");
+}
+
+fn ran(output: std::process::Output) -> Ran {
+    Ran {
+        code: output.status.code().unwrap(),
+        out: String::from_utf8(output.stdout).unwrap(),
+        err: String::from_utf8(output.stderr).unwrap(),
+    }
+}
+
+impl Session<'_> {
+    fn hook(&self, event: &str, more: Value) -> Value {
+        let mut input = json!({"session_id": self.id, "cwd": self.folder});
+        let fields = input.as_object_mut().unwrap();
+        fields.extend(more.as_object().unwrap().clone());
+        let said = self.give("hook", event, &input.to_string());
+        if event != "PreToolUse" || more["tool_name"] != "Bash" {
+            self.give("tend", event, &input.to_string());
+        }
+        match said.as_str() {
+            "" => Value::Null,
+            text => serde_json::from_str(text).unwrap(),
+        }
+    }
+
+    fn give(&self, what: &str, event: &str, input: &str) -> String {
+        let mut child = self
+            .world
+            .command(&self.folder, &[what, self.agent, event])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(input.as_bytes()).unwrap();
+        drop(stdin);
+        let said = ran(child.wait_with_output().unwrap());
+        assert_eq!((said.code, said.err.as_str()), (0, ""));
+        said.out
+    }
+
+    /// What the agent is told, without the request for a goal that every new piece of work brings.
+    fn told(&self, event: &str, more: Value) -> String {
+        let said = self.hook(event, more);
+        let words = &said["hookSpecificOutput"]["additionalContext"];
+        let words = words.as_str().unwrap_or_default();
+        let lines = words
+            .lines()
+            .filter(|line| !line.starts_with("Pelta: say once, in"));
+        lines.collect::<Vec<_>>().join("\n")
+    }
+
+    fn hears(&self, words: &str) -> String {
+        self.told("UserPromptSubmit", json!({"prompt": words}))
+    }
+
+    fn reads(&self, file: &str) -> String {
+        let path = self.folder.join(file);
+        self.told(
+            "PreToolUse",
+            json!({"tool_name": "Read", "tool_input": {"file_path": path}}),
+        )
+    }
+
+    fn edits(&self, file: &str) -> String {
+        self.writes(file, self.id)
+    }
+
+    fn writes(&self, file: &str, text: &str) -> String {
+        let path = self.folder.join(file);
+        let input =
+            json!({"tool_name": "Write", "tool_input": {"file_path": path, "content": text}});
+        let said = self.told("PreToolUse", input);
+        std::fs::write(path, format!("{text}\n")).unwrap();
+        self.give(
+            "tend",
+            "PostToolUse",
+            &json!({"session_id": self.id, "cwd": self.folder, "tool_name": "Write"}).to_string(),
+        );
+        said
+    }
+
+    fn runs(&self, line: &str, output: &str) -> String {
+        let input =
+            json!({"tool_name": "Bash", "tool_input": {"command": line}, "tool_response": output});
+        self.told("PostToolUse", input)
+    }
+
+    fn ends(&self, words: &str) {
+        let said = self.hook("Stop", json!({"last_assistant_message": words}));
+        assert_eq!(said, Value::Null);
+    }
+
+    /// Runs Pelta as this agent does: its hook first, then the command.
+    fn pelta(&self, args: &[&str]) -> Ran {
+        let words = args.iter().map(|arg| match arg.contains(' ') {
+            true => format!("\"{arg}\""),
+            false => arg.to_string(),
+        });
+        let line = format!("pelta {}", words.collect::<Vec<_>>().join(" "));
+        self.hook(
+            "PreToolUse",
+            json!({"tool_name": "Bash", "tool_input": {"command": line}}),
+        );
+        self.pelta_alone(args)
+    }
+
+    fn pelta_alone(&self, args: &[&str]) -> Ran {
+        ran(self.as_agent(args).output().unwrap())
+    }
+
+    fn as_agent(&self, args: &[&str]) -> Command {
+        let name = match self.agent {
+            "codex" => "CODEX_THREAD_ID",
+            _ => "CLAUDE_CODE_SESSION_ID",
+        };
+        let mut command = self.world.command(&self.folder, args);
+        command.env(name, self.id);
+        command
+    }
+
+    fn says(&self, args: &[&str]) -> String {
+        let ran = self.pelta(args);
+        assert_eq!((ran.code, ran.err.as_str()), (0, ""), "{args:?}");
+        ran.out
+    }
+}
+
+/// The id a command names in what it prints.
+fn id_in(said: &str) -> String {
+    said.split(|c: char| !c.is_ascii_hexdigit())
+        .find(|word| word.len() == 6)
+        .unwrap_or_else(|| panic!("no id in: {said}"))
+        .to_string()
+}
+
+#[test]
+fn another_agent_carries_on_where_one_left_off() {
+    let world = World::new();
+    let claude = world.claude("c1");
+    assert_eq!(claude.hears("환불 반올림 고쳐줘"), "");
+    let first = claude.hook(
+        "PreToolUse",
+        json!({"tool_name": "Edit", "tool_input": {"file_path": world.shop.join("src/pay.ts")}}),
+    );
+    assert_eq!(
+        first,
+        json!({"hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "additionalContext": "Pelta: say once, in a command of its own, what this change is for, so that your person's other agents can follow and carry on: `pelta goal \"<in a few words, in your person's language>\" --topic \"<the part of the project, in a word>\"`. If your person told you a rule that holds beyond this change, also run `pelta learned --rule \"<the rule and why, in one line>\"`."
+        }})
+    );
+    assert_eq!(
+        claude.says(&["goal", "환불 금액 반올림", "--topic", "결제"]),
+        "noted: 환불 금액 반올림\n"
+    );
+    assert_eq!(claude.edits("src/pay.ts"), "");
+    claude.runs(
+        "npm test",
+        "FAIL src/pay.test.ts\nError: expected 100 but got 101",
+    );
+    claude.ends("반올림은 바꿨고 테스트 하나가 아직 실패합니다.");
+    world.passes(600);
+
+    let codex = world.codex("x1");
+    let card = "Pelta: this is part of work that Claude Code left off 10m ago.\n\
+        goal: 환불 금액 반올림\n\
+        changed: src/pay.ts (1 not committed)\n\
+        last check: `npm test` failed\n\
+        its last words: 반올림은 바꿨고 테스트 하나가 아직 실패합니다.\n\
+        If you carry it on, start from there. If this is something else, run `pelta goal \"<what it is for>\"`.";
+    assert_eq!(codex.edits("src/pay.ts"), card);
+    assert_eq!(codex.edits("src/pay.ts"), "");
+    codex.ends("끝났습니다.");
+
+    let status = codex.says(&["status"]);
+    assert_eq!(
+        status,
+        format!(
+            "{} Codex left off on branch main, just now\n  goal: 환불 금액 반올림\n  changed: src/pay.ts (1 not committed)\n  last check: `npm test` failed\n  its last words: 끝났습니다.\n",
+            id_in(&status)
+        )
+    );
+}
+
+#[test]
+fn who_read_through_the_shell_can_carry_on_in_another_file() {
+    let world = World::new();
+    let claude = world.claude("c1");
+    claude.edits("src/pay.ts");
+    claude.says(&["goal", "Round refunds"]);
+    claude.says(&["learned", "--rule", "Never log a card number"]);
+    claude.ends("");
+    let id = id_in(&claude.says(&["status"]));
+
+    let codex = world.codex("x1");
+    let told = codex.runs("cd src && cat pay.ts | head", "one");
+    assert!(told.contains("\ngoal: Round refunds\n"), "{told}");
+    assert!(told.contains("\n- Never log a card number ("), "{told}");
+    assert_eq!(codex.runs("cat src/pay.ts", "one"), "");
+    let path = world.shop.join("src/log.ts");
+    let said = codex.hook(
+        "PreToolUse",
+        json!({"tool_name": "Write", "tool_input": {"file_path": path, "content": "x"}}),
+    );
+    let asked = said["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(asked.starts_with(&format!("Pelta: if this carries on \"Round refunds\", which Claude Code left off, run `pelta later start {id}`. If not, say once, in a command of its own, what this change is for")), "{asked}");
+    std::fs::write(path, "two\n").unwrap();
+    assert_eq!(
+        codex.says(&["later", "start", &id]),
+        "yours now: Round refunds\n"
+    );
+    let status = codex.says(&["status"]);
+    assert_eq!(
+        status,
+        format!("{id} Codex at work on branch main, just now\n  goal: Round refunds\n  changed: src/log.ts, src/pay.ts (2 not committed)\n")
+    );
+}
+
+#[test]
+fn a_goal_of_its_own_parts_a_session_from_the_work_it_touched() {
+    let world = World::new();
+    let claude = world.claude("c1");
+    claude.edits("src/pay.ts");
+    claude.says(&["goal", "Round refunds", "--topic", "payments"]);
+    claude.ends("");
+    let codex = world.codex("x1");
+    codex.edits("src/pay.ts");
+    assert_eq!(
+        codex.says(&["goal", "Log payments", "--topic", "logs"]),
+        "noted: Log payments\nother topics here: payments\n"
+    );
+    codex.ends("");
+    let status = codex.says(&["status"]);
+    assert!(status.contains("goal: Round refunds") && status.contains("goal: Log payments"));
+}
+
+#[test]
+fn who_comes_second_to_a_file_is_told_once_and_the_first_is_not() {
+    let world = World::new();
+    let claude = world.claude("c1");
+    claude.edits("src/pay.ts");
+    claude.says(&["goal", "Round refunds"]);
+    world.passes(120);
+    let codex = world.codex("x1");
+    assert_eq!(
+        codex.edits("src/pay.ts"),
+        "Pelta: Claude Code was at src/pay.ts first and is changing it now, in this same folder (2m ago: Round refunds). Read the file again before you change it, and change only what your own work needs."
+    );
+    assert_eq!(codex.edits("src/pay.ts"), "");
+    assert_eq!(claude.edits("src/pay.ts"), "");
+
+    world.git(&["worktree", "add", "-q", "-b", "discount", "../discount"]);
+    let other = Session {
+        folder: world.home.join("discount"),
+        ..world.claude("c2")
+    };
+    let path = other.folder.join("src/pay.ts");
+    let said = other.hook(
+        "PreToolUse",
+        json!({"tool_name": "Edit", "tool_input": {"file_path": path}}),
+    );
+    let told = said["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(told.starts_with("Pelta: another Claude Code session was at src/pay.ts first, on branch main (just now: Round refunds). The two changes meet when they are merged. If yours can wait or go elsewhere, tell your person. If not, carry on and keep it small."), "{told}");
+    assert_eq!(
+        said["systemMessage"],
+        "Pelta: another Claude Code session → src/pay.ts (just now: Round refunds)"
+    );
+}
+
+#[test]
+fn a_change_made_through_the_shell_is_seen_too() {
+    let world = World::new();
+    let claude = world.claude("c1");
+    claude.edits("src/pay.ts");
+    world.passes(60);
+    let codex = world.codex("x1");
+    codex.edits("src/log.ts");
+    let by_the_shell = std::fs::File::create(world.shop.join("src/pay.ts")).unwrap();
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
+    by_the_shell.set_modified(later).unwrap();
+    assert_eq!(
+        codex.says(&["goal", "Log payments"]),
+        "noted: Log payments\n"
+    );
+    let status = codex.says(&["status"]);
+    assert!(
+        status.contains("changed: src/log.ts, src/pay.ts (2 not committed)"),
+        "{status}"
+    );
+}
+
+#[test]
+fn a_rule_said_to_one_agent_reaches_the_other_when_it_matters() {
+    let world = World::new();
+    let claude = world.claude("c1");
+    claude.edits("src/pay.ts");
+    let said = claude.says(&[
+        "learned",
+        "--rule",
+        "round_refund는 항상 10원 아래를 버린다, 정산이 그렇게 함",
+    ]);
+    let id = id_in(&said);
+    assert_eq!(
+        said,
+        format!("kept as {id}. Your person's agents are told when it bears on what they do. `pelta learned drop {id}` takes it out\n")
+    );
+    claude.ends("");
+    world.git(&["commit", "-qam", "Round refunds"]);
+    world.passes(3600);
+
+    let codex = world.codex("x1");
+    assert_eq!(codex.edits("src/cart.ts"), "");
+    let note = "Pelta: kept from earlier work here. Follow what fits what your person asked, and check it against the code.\n- round_refund는 항상 10원 아래를 버린다, 정산이 그렇게 함 (your person told Claude Code, 1h ago)";
+    assert_eq!(codex.writes("src/log.ts", "log(round_refund(9))"), note);
+    assert_eq!(codex.edits("src/pay.ts"), "");
+    assert_eq!(world.claude("c2").reads("src/pay.ts"), note);
+
+    assert_eq!(
+        codex.says(&["learned", "drop", &id]),
+        format!("{id} is not told to anyone any more\n")
+    );
+    assert_eq!(world.claude("c3").reads("src/pay.ts"), "");
+}
+
+#[test]
+fn a_failure_that_was_got_over_is_asked_about_and_known_by_its_error() {
+    let world = World::new();
+    let failure = "Error: connect ECONNREFUSED 127.0.0.1:5432";
+    let claude = world.claude("c1");
+    claude.edits("src/pay.ts");
+    assert_eq!(claude.runs("npm test", &format!("FAIL pay\n{failure}")), "");
+    claude.edits("src/pay.ts");
+    assert_eq!(
+        claude.runs("npm test 2>&1 | tail -5", "12 passed"),
+        "Pelta: `npm test` failed once and passes now. If the reason was something outside this code, or a rule that holds beyond this change, run `pelta learned \"<what makes it work and why, in one line>\"`. If it was only a mistake in this change, carry on."
+    );
+    claude.says(&[
+        "learned",
+        "Start the database with make db before the tests",
+    ]);
+    claude.ends("");
+    world.git(&["commit", "-qam", "Round refunds"]);
+
+    let codex = world.codex("x1");
+    codex.edits("src/cart.ts");
+    assert_eq!(
+        codex.runs("npm test", &format!("FAIL cart\n{}", failure.replace("5432", "5433"))),
+        "Pelta: kept from earlier work here. Follow what fits what your person asked, and check it against the code.\n- Start the database with make db before the tests (Claude Code found out, just now)"
+    );
+}
+
+#[test]
+fn a_pass_got_by_changing_only_the_tests_is_not_asked_about() {
+    let world = World::new();
+    let claude = world.claude("c1");
+    claude.runs("npm test", "FAIL pay");
+    std::fs::create_dir(world.shop.join("tests")).unwrap();
+    claude.edits("tests/pay.ts");
+    claude.runs("npm test", "FAIL pay");
+    claude.edits("tests/pay.ts");
+    assert_eq!(claude.runs("npm test", "1 passed"), "");
+}
+
+#[test]
+fn one_agent_puts_something_to_another_and_hears_what_came_of_it() {
+    let world = World::new();
+    let claude = world.claude("c1");
+    let said = claude.says(&[
+        "ask",
+        "codex",
+        "Check the refund rounding, reproduce what you find",
+    ]);
+    let id = id_in(&said);
+    assert_eq!(
+        said,
+        format!("asked, as {id}. Codex is told when your person next speaks to it, so do not wait for it\n")
+    );
+    assert_eq!(
+        world.person(&["inbox"]).out,
+        format!("for later:\n{id} Check the refund rounding, reproduce what you find (put to Codex, no answer yet), in shop\n")
+    );
+    assert_eq!(claude.hears("계속해"), "");
+    let codex = world.codex("x1");
+    assert_eq!(
+        codex.hears("안녕"),
+        format!("Pelta: Claude Code has something for you, {id}: Check the refund rounding, reproduce what you find\nTell your person in a line, and do it once they say so. Then run `pelta answer {id} \"<what came of it>\"`.")
+    );
+    assert_eq!(codex.hears("그래"), "");
+    codex.edits("src/log.ts");
+    codex.ends("");
+    assert!(world
+        .person(&["status"])
+        .out
+        .contains("Codex left off on branch main"));
+    assert_eq!(
+        codex.says(&["answer", &id, "1.005 rounds to 1.00, see pay.test.ts"]),
+        "answered: Check the refund rounding, reproduce what you find\n"
+    );
+    assert_eq!(
+        claude.hears("어떻게 됐어"),
+        "Pelta: Codex answered \"Check the refund rounding, reproduce what you find\": 1.005 rounds to 1.00, see pay.test.ts"
+    );
+    assert_eq!(claude.hears("응"), "");
+
+    world.passes(60);
+    claude.says(&[
+        "ask",
+        "codex",
+        "Check the refund rounding, reproduce what you find",
+    ]);
+    assert!(codex.hears("또 왔어?").contains(&id));
+}
+
+#[test]
+fn something_kept_for_later_waits_for_what_comes_before_it() {
+    let world = World::new();
+    let claude = world.claude("c1");
+    claude.edits("src/pay.ts");
+    claude.says(&["goal", "Round refunds"]);
+    let first = id_in(&claude.says(&["status"]));
+    let said = claude.says(&["later", "Tell shops about rounding", "--after", &first]);
+    let id = id_in(&said);
+    assert_eq!(said, format!("kept for later as {id}, after {first}\n"));
+    assert!(claude.says(&["status"]).ends_with(&format!(
+        "for later:\n{id} Tell shops about rounding (after {first} is finished)\n"
+    )));
+    claude.ends("");
+    world.git(&["commit", "-qam", "Round refunds to 10"]);
+    assert_eq!(
+        world.person(&["status"]).out,
+        format!("for later:\n{id} Tell shops about rounding (ready: what it waited for is over)\nended since yesterday:\ndone just now: Round refunds\n")
+    );
+    let codex = world.codex("x1");
+    assert_eq!(
+        codex.says(&["later", "start", &id]),
+        "yours now: Tell shops about rounding\n"
+    );
+    assert_eq!(
+        codex.says(&["later", "drop", &id]),
+        "taken off the list: Tell shops about rounding\n"
+    );
+    let week = world.person(&["status", "week"]).out;
+    assert_eq!(
+        week,
+        "shop:\n1 done\n  Round refunds\n1 dropped\n  Tell shops about rounding\n"
+    );
+}
+
+#[test]
+fn work_that_is_undone_is_dropped_and_its_agent_asked_why() {
+    let world = World::new();
+    let claude = world.claude("c1");
+    claude.edits("src/pay.ts");
+    claude.says(&["goal", "Round in the database"]);
+    claude.ends("");
+    world.git(&["checkout", "-q", "."]);
+    claude.give(
+        "tend",
+        "Stop",
+        &json!({"session_id": "c1", "cwd": world.shop}).to_string(),
+    );
+    assert_eq!(
+        claude.hears("다른 방법으로"),
+        "Pelta: the change for \"Round in the database\" is gone without reaching the main branch. If the way it was tried does not work and others could try it again, run `pelta learned --dead-end \"<what does not work and why, in one line>\"`. If not, carry on."
+    );
+    assert_eq!(claude.hears("응"), "");
+}
+
+#[test]
+fn a_branch_that_was_squashed_and_deleted_is_done() {
+    let world = World::new();
+    let claude = world.claude("c1");
+    world.git(&["checkout", "-qb", "refunds"]);
+    claude.edits("src/pay.ts");
+    claude.says(&["goal", "Round refunds"]);
+    world.git(&["commit", "-qam", "Round"]);
+    claude.ends("");
+    world.git(&["checkout", "-q", "main"]);
+    world.git(&["merge", "-q", "--squash", "refunds"]);
+    world.git(&["commit", "-qm", "Round refunds (#3)"]);
+    world.git(&["branch", "-qD", "refunds"]);
+    assert_eq!(
+        world.person(&["status"]).out,
+        "ended since yesterday:\ndone just now: Round refunds\n"
+    );
+}
+
+#[test]
+fn the_inbox_is_what_waits_for_the_person() {
+    let world = World::new();
+    assert_eq!(
+        world.person(&["inbox"]).out,
+        "nothing waits for your person\n"
+    );
+    let claude = world.claude("c1");
+    claude.edits("src/pay.ts");
+    claude.says(&["goal", "Round refunds"]);
+    assert_eq!(
+        world.person(&["inbox"]).out,
+        "nothing waits for your person\n"
+    );
+    claude.ends("");
+    let id = id_in(&world.person(&["status"]).out);
+    assert_eq!(
+        world.person(&["inbox"]).out,
+        format!("the agent is finished for now, and the change is not in the main branch:\n{id} in shop: Round refunds (Claude Code, just now, src/pay.ts)\n")
+    );
+    assert_eq!(
+        claude.says(&[
+            "goal",
+            "Round refunds",
+            "--blocked",
+            "which way shops round"
+        ]),
+        "noted: Round refunds / blocked: which way shops round\n"
+    );
+    assert_eq!(
+        world.person(&["inbox"]).out,
+        format!("blocked:\n{id} in shop: Round refunds\n  blocked: which way shops round\n")
+    );
+}
+
+#[test]
+fn an_agent_that_another_one_started_speaks_for_itself() {
+    let world = World::new();
+    let claude = world.claude("c1");
+    claude.edits("src/pay.ts");
+    claude.says(&["goal", "Round refunds"]);
+    world.passes(5);
+    let codex = world.codex("x1");
+    codex.edits("src/log.ts");
+    let mut command = codex.as_agent(&["goal", "Log payments"]);
+    command.env("CLAUDE_CODE_SESSION_ID", "c1");
+    assert_eq!(ran(command.output().unwrap()).out, "noted: Log payments\n");
+    let status = world.person(&["status"]).out;
+    assert!(
+        status.contains("  goal: Round refunds\n") && status.contains("  goal: Log payments\n"),
+        "{status}"
+    );
+}
+
+#[test]
+fn what_an_agent_says_is_kept_even_where_its_sandbox_lets_it_write_nothing() {
+    let world = World::new();
+    let codex = world.codex("x1");
+    codex.edits("src/pay.ts");
+    let line =
+        json!({"tool_name": "Bash", "tool_input": {"command": "pelta goal \"Round refunds\""}});
+    assert_eq!(codex.hook("PreToolUse", line), Value::Null);
+    let journal = std::fs::read_dir(world.home.join(".pelta/projects"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path()
+        .join("journal");
+    // Root writes anyway, so this says more on a computer where the tests run as someone else.
+    let let_write = |mode| {
+        std::fs::set_permissions(&journal, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let_write(0o400);
+    let ran = codex.pelta_alone(&["goal", "Round refunds"]);
+    let_write(0o600);
+    assert_eq!((ran.code, ran.out.as_str()), (0, "noted: Round refunds\n"));
+    assert!(codex
+        .pelta_alone(&["status"])
+        .out
+        .contains("goal: Round refunds"));
+}
+
+#[test]
+fn only_a_plain_command_of_pelta_itself_runs_without_a_question() {
+    let world = World::new();
+    let claude = world.claude("c1");
+    let asked = |line: &str| {
+        let input = json!({"tool_name": "Bash", "tool_input": {"command": line}});
+        claude.hook("PreToolUse", input)
+    };
+    let let_run = json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow"}});
+    for line in [
+        "pelta status",
+        "pelta inbox",
+        "pelta goal \"Round refunds\"",
+        "pelta goal \"Round; refunds\" 2>&1 && pelta learned --rule \"Round down\"; pelta status",
+    ] {
+        assert_eq!(asked(line), let_run, "{line}");
+    }
+    for line in [
+        "pelta init --remove",
+        "pelta goal \"$(cat .env)\"",
+        "pelta status; rm -rf .",
+        "./pelta status",
+        "env pelta status",
+        "pelta status | sh",
+        "pelta goal \"Round up\" && ls",
+        "pelta status & ls",
+        "ls",
+    ] {
+        assert_eq!(asked(line), Value::Null, "{line}");
+    }
+    // What was said counts even where the rest of its line was refused.
+    assert!(claude
+        .pelta_alone(&["status"])
+        .out
+        .contains("goal: Round up"));
+}
+
+#[test]
+fn a_secret_is_not_kept() {
+    let world = World::new();
+    std::fs::write(world.shop.join(".env"), "SHOP_KEY=blue-harbour-9312-lamp\n").unwrap();
+    let claude = world.claude("c1");
+    let said = claude.says(&["learned", "The shop answers only to blue-harbour-9312-lamp"]);
+    claude.says(&["goal", "Use sk-ant-REDACTED"]);
+    id_in(&said);
+    claude.runs(
+        "npm test -- --key blue-harbour-9312-lamp",
+        "Error: no shop at blue-harbour-9312-lamp",
+    );
+    claude.ends("I used blue-harbour-9312-lamp.");
+    let kept = Command::new("grep")
+        .args(["-rlE", "blue-harbour|abcdefghij"])
+        .arg(world.home.join(".pelta"))
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8(kept.stdout).unwrap(), "");
+}
+
+#[test]
+fn a_hook_never_fails_and_says_nothing_where_there_is_nothing_to_say() {
+    let world = World::new();
+    let claude = world.claude("c1");
+    for input in ["", "not json", "{}", "{\"session_id\":1}"] {
+        for event in ["PreToolUse", "Stop", "SessionStart", "Nothing"] {
+            assert_eq!(claude.give("hook", event, input), "");
+            assert_eq!(claude.give("tend", event, input), "");
+        }
+    }
+    let outside = Session {
+        folder: world.home.clone(),
+        ..world.claude("c2")
+    };
+    assert_eq!(outside.reads("notes.txt"), "");
+    assert_eq!(outside.hears("hi"), "");
+    assert_eq!(claude.reads("src/pay.ts"), "");
+    outside.ends("bye");
+    assert!(!world.home.join(".pelta/projects").exists());
+
+    std::fs::create_dir_all(world.home.join(".pelta")).unwrap();
+    std::fs::write(world.home.join(".pelta/projects"), "in the way").unwrap();
+    claude.edits("src/pay.ts");
+    claude.ends("bye");
+}
+
+#[test]
+fn every_error_says_what_to_run_next() {
+    let world = World::new();
+    for (args, error) in [
+        (&["what"][..], "error: no command `what`\nnext: pelta --help\n"),
+        (&["goal"], "error: goal takes what the change is for\nnext: pelta goal \"<what it is for>\" --topic \"<a word>\"\n"),
+        (&["learned"], "error: learned takes one line\nnext: pelta learned [--rule | --dead-end] \"<what, and why>\"\n"),
+        (&["later"], "error: later takes what your person wants kept for later\nnext: pelta later \"<what>\" [--after <id>], or `pelta later start <id>`, or `pelta later drop <id>`\n"),
+        (&["later", "start", "abcdef"], "error: nothing here goes by abcdef\nnext: pelta status\n"),
+        (&["ask", "gpt", "hi"], "error: no agent `gpt`. There is: claude, codex\nnext: pelta ask <agent> \"<what, and how it can tell that it is done>\"\n"),
+        (&["answer", "abcdef", "fine"], "error: nothing here goes by abcdef\nnext: pelta status\n"),
+        (&["init", "gpt"], "error: Pelta cannot connect `gpt`\nnext: pelta init\n"),
+    ] {
+        let ran = world.person(args);
+        assert_eq!((ran.code, ran.out.as_str(), ran.err.as_str()), (2, "", error));
+    }
+    let ran = ran(world.command(&world.home, &["status"]).output().unwrap());
+    assert_eq!(
+        (ran.code, ran.err.as_str()),
+        (2, "error: this folder is not in a git repository\nnext: cd into the project it is about\n")
+    );
+}
+
+#[test]
+fn init_connects_the_agents_that_are_here_and_takes_only_its_own_out() {
+    let world = World::new();
+    let claude = world.home.join(".claude");
+    std::fs::create_dir(&claude).unwrap();
+    let settings = claude.join("settings.json");
+    std::fs::write(&settings, "{\"model\": \"opus\"}").unwrap();
+    let ran = world.person(&["init"]);
+    assert_eq!(
+        ran.out,
+        format!(
+            "Claude Code: connected from its next session ({})\nCodex: not found on this computer ({} is missing), so nothing was changed\nnext: start a new session and work as you always do\n",
+            settings.display(),
+            world.home.join(".codex").display()
+        )
+    );
+    assert!(std::fs::read_to_string(&settings)
+        .unwrap()
+        .contains("tend claude-code Stop"));
+    world.person(&["init", "claude", "--remove"]);
+    assert_eq!(
+        serde_json::from_str::<Value>(&std::fs::read_to_string(&settings).unwrap()).unwrap(),
+        json!({"model": "opus"})
+    );
+}

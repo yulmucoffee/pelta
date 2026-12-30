@@ -28,8 +28,6 @@ const NOT_WORK: &[&str] = &[
 ];
 
 pub struct Repository {
-    /// Its git data, which every worktree of it shares.
-    pub project: PathBuf,
     pub folder: PathBuf,
     pub name: String,
     pub work: Arc<Work>,
@@ -109,7 +107,6 @@ impl Repositories {
                 Some(Repository {
                     name: read.name.clone(),
                     work: Arc::clone(work),
-                    project,
                     folder,
                 })
             })
