@@ -8,6 +8,11 @@ const nameOf = (agent) => (agent ? own(AGENTS, agent)?.[0] || agent : T.me);
 /** A line has the colour of its agent, or of its person where several share. I am the one in ink. */
 const PEOPLE = ['light-dark(#8347d8,#a97bf0)', 'light-dark(#0a86b8,#3fb2df)', 'light-dark(#c23f86,#e573ad)', 'light-dark(#8a6d00,#c9a62b)'];
 const mates = () => [...new Set(D.projects.flatMap((project) => project.told.mates.map((mate) => mate.name)))].sort();
+/** A name that came from another computer than before may be someone else, so it says so. */
+const called = (person) => {
+  const mate = D.projects.flatMap((project) => project.told.mates).find((one) => one.name === person);
+  return mate && mate.known !== person ? T.elsewhere(mate.known) : person;
+};
 const isTogether = () => state.together && mates().length > 0;
 const ownerOf = (task) => (isTogether() ? task.tone : task.agent);
 const colorOf = (tone) => {
@@ -372,7 +377,7 @@ const isThere = (project) => !isPointing() || !project || project.work.hours.som
 const isSeen = (x) => x >= -1 && x <= widthOf() + 1;
 /** Which task a row is called by: mine that is under way, or else the newest. */
 const chief = (row) => row.tasks.find((task) => !task.person && (task.live || task.state === 'open')) || row.tasks[0];
-const titleOf = (group) => group.project?.name || (isTogether() ? group.owner.slice(7) || T.me : nameOf(group.owner));
+const titleOf = (group) => group.project?.name || (isTogether() ? called(group.owner.slice(7)) || T.me : nameOf(group.owner));
 function labelOf({ row, group, two }) {
   const task = chief(row);
   if (row.year) {
@@ -460,7 +465,7 @@ function logOf(group) {
 }
 
 /** Who did it: a teammate by name, and my agents by theirs. */
-const byline = ({ agent, person }) => (person ? [face(person), h('span', { class: 'cut' }, person)] : [logo(agent), h('span', { class: 'cut' }, nameOf(agent))]);
+const byline = ({ agent, person }) => (person ? [face(person), h('span', { class: 'cut' }, called(person))] : [logo(agent), h('span', { class: 'cut' }, nameOf(agent))]);
 const unfolded = new Set();
 function log() {
   const group = scene.opened, entries = group && !state.settings ? logOf(group) : [];
@@ -521,7 +526,7 @@ function header() {
   $('team').hidden = !some.length;
   $('together').setAttribute('aria-checked', String(state.together));
   $('together').textContent = T.together;
-  keep($('mates'), state.together ? some.map((name) => ({ key: name })) : [], ({ key }) => h('button', { 'data-key': key, title: key, 'aria-label': key }, face(key)), (el, { key }) => el.setAttribute('aria-pressed', String(key === state.who)));
+  keep($('mates'), state.together ? some.map((name) => ({ key: name })) : [], ({ key }) => h('button', { 'data-key': key, title: called(key), 'aria-label': called(key) }, face(key)), (el, { key }) => el.setAttribute('aria-pressed', String(key === state.who)));
   $('mates').classList.toggle('one', Boolean(state.who));
   keep($('bys'), ['project', 'agent'].map((key) => ({ key, name: T.by[key === 'agent' && isTogether() ? 'person' : key] })), ({ key, name }) => h('button', { 'data-key': key, 'data-name': name }, name), (el, { key, name }) => { el.textContent = el.dataset.name = name; el.setAttribute('aria-pressed', String(key === state.by)); });
   $('span').value = state.span;
@@ -601,7 +606,7 @@ function hover(found) {
   state.hover = found;
   $('tip').hidden = !found?.text;
   if (found?.text) {
-    const { task } = found, name = state.by === 'agent' || found.year ? task.project?.name || nameOf(task.agent) : task.person || nameOf(task.agent);
+    const { task } = found, name = state.by === 'agent' || found.year ? task.project?.name || nameOf(task.agent) : called(task.person) || nameOf(task.agent);
     $('tip').replaceChildren(h('span', { class: 'who' }, task.person && face(task.person), logo(task.agent), name), h('span', { class: 'text' }, found.text), ...(found.time ? [h('small', {}, found.time)] : []));
     const left = $('lines').offsetLeft, wide = $('area').clientWidth;
     $('tip').style.left = `${clamp(left + found.x + 12, 0, wide - $('tip').offsetWidth - 8)}px`;

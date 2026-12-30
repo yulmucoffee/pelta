@@ -153,6 +153,10 @@ impl Read {
         if told == self.told {
             return false;
         }
+        if told.mates.is_empty() != self.told.mates.is_empty() {
+            // The commits of others were left out until now, so the next look reads them again.
+            self.refs.clear();
+        }
         self.told = told;
         self.tell();
         true

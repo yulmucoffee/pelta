@@ -3,7 +3,7 @@
 //! A task ends when it reaches the main branch, or when it was given up. The page draws the tasks of
 //! one topic on one line.
 
-use super::told::{self, Job, Records, Stage, Told};
+use super::told::{self, Job, Mate, Records, Stage, Told};
 use super::topics;
 use crate::core::agent;
 use crate::core::git;
@@ -193,9 +193,15 @@ impl History {
     /// The work as git and the agents together tell of it.
     pub fn with(&self, told: &Told) -> Work {
         let mut tasks = self.tasks.clone();
-        name(&mut tasks, told);
+        let mut mates = told.mates.clone();
+        for job in mates.iter_mut().flat_map(|mate| &mut mate.records.work) {
+            if let Some(tip) = self.branches.shared.get(&job.branch) {
+                job.tip.clone_from(tip);
+            }
+        }
+        name(&mut tasks, &mates);
         tell(&mut tasks, &told.mine, None, self.since);
-        for mate in &told.mates {
+        for mate in &mates {
             tell(&mut tasks, &mate.records, Some(&mate.name), self.since);
         }
         let mut work = done(tasks, &self.commits, self.since);
@@ -258,6 +264,8 @@ struct Branches {
     /// The main branch, here and where it was cloned from. Either may be ahead.
     main: Vec<String>,
     others: Vec<String>,
+    /// The last commit of each branch where the project was cloned from.
+    shared: HashMap<String, String>,
     /// Commit, name and time.
     tags: Vec<(String, String, i64)>,
 }
@@ -296,9 +304,15 @@ impl Branches {
                     .and_then(|(name, _)| name.strip_prefix("refs/heads/"))
             })
             .unwrap_or_default();
-        let (main, others): (Vec<_>, Vec<_>) = heads.iter().partition(|(name, _)| is(name, main));
+        type Heads<'a> = Vec<&'a (&'a str, &'a str)>;
+        let (main, others): (Heads, Heads) = heads.iter().partition(|(name, _)| is(name, main));
         let ids = |list: Vec<&(&str, &str)>| list.iter().map(|(_, id)| id.to_string()).collect();
+        let shared = others.iter().filter_map(|(name, id)| {
+            let name = name.strip_prefix("refs/remotes/origin/")?;
+            Some((name.to_string(), id.to_string()))
+        });
         Branches {
+            shared: shared.collect(),
             main: ids(main),
             others: ids(others),
             tags,
@@ -663,21 +677,27 @@ fn take_back(tasks: &mut Vec<Task>) {
 
 /// Finds out whose the work of others is, and lets go of what nobody here shares. Someone who signs
 /// with another name is known by the commits their own records name.
-fn name(tasks: &mut Vec<Task>, told: &Told) {
+/// Says whose the work of others is, by the name on it or else by the branch they say they are on.
+/// Both are guesses, so a name that is someone's is not given to another by a branch.
+fn name(tasks: &mut Vec<Task>, mates: &[Mate]) {
     let mut names: HashMap<String, &str> = HashMap::new();
-    for mate in &told.mates {
-        names.insert(mate.name.clone(), &mate.name);
+    for mate in mates {
+        // Of two with one name, the one known longer comes first.
+        let name = names.entry(mate.signs_as.clone()).or_insert(&mate.name);
+        if mate.name == mate.signs_as {
+            *name = &mate.name;
+        }
+    }
+    for mate in mates {
         for job in &mate.records.work {
-            let is_theirs = |task: &&Task| {
-                task.commits.contains(&job.landed)
-                    || (task.state == State::Open && task.commits.contains(&job.tip))
-            };
+            let is_theirs =
+                |task: &&Task| task.state == State::Open && task.commits.contains(&job.tip);
             if let Some(author) = tasks
                 .iter()
                 .find(is_theirs)
                 .and_then(|task| task.author.clone())
             {
-                names.insert(author, &mate.name);
+                names.entry(author).or_insert(&mate.name);
             }
         }
     }
@@ -831,7 +851,6 @@ fn over_the_year(commits: &Commits) -> Work {
 mod tests {
     use super::*;
     use crate::core::work::{Kind, Note};
-    use crate::screen::told::Mate;
     use std::path::PathBuf;
     use std::process::Command;
 
@@ -1112,6 +1131,7 @@ mod tests {
         }
         let mate = Mate {
             name: "Minseo".to_string(),
+            signs_as: "Minseo".to_string(),
             records: Records {
                 work: vec![Job {
                     agent: "codex".to_string(),
@@ -1142,6 +1162,52 @@ mod tests {
                 ("Colour the calendar", Some("Minseo"))
             ]
         );
+    }
+
+    #[test]
+    fn a_teammate_who_signs_with_another_name_is_known_by_their_branch() {
+        let repo = Repo::new("branches");
+        for (who, branch) in [("minseo-k", "receipt"), ("Jihun", "logo")] {
+            repo.git(0, &["checkout", "-qb", branch, "main"]);
+            repo.commit_as(who, 90, "pay/Change it");
+            let its = format!("refs/remotes/origin/{branch}");
+            repo.git(0, &["update-ref", &its, "HEAD"]);
+            repo.git(0, &["checkout", "-q", "main"]);
+        }
+        let on = |branch: &str, goal: &str| Job {
+            goal: goal.to_string(),
+            branch: branch.to_string(),
+            began: NOW - 95 * MINUTE,
+            at: NOW - 80 * MINUTE,
+            files: [("pay".to_string(), NOW)].into(),
+            was_seen: true,
+            ..Job::default()
+        };
+        let mate = |name: &str, work: Vec<Job>| Mate {
+            name: name.to_string(),
+            signs_as: name.to_string(),
+            records: Records {
+                work,
+                ..Records::default()
+            },
+        };
+        let work = repo.read_with(Told {
+            mates: vec![
+                mate("Jihun", vec![]),
+                // What is on Jihun's branch stays Jihun's, whoever else says to be on it.
+                mate(
+                    "Minseo",
+                    vec![on("receipt", "Send receipts"), on("logo", "Mine")],
+                ),
+            ],
+            ..Told::default()
+        });
+        let whose = |title: &str| {
+            let task = work.tasks.iter().find(|task| task.title == title);
+            task.and_then(|task| task.person.clone())
+        };
+        assert_eq!(whose("Send receipts").as_deref(), Some("Minseo"));
+        assert_eq!(whose("Change it").as_deref(), Some("Jihun"));
     }
 
     #[test]

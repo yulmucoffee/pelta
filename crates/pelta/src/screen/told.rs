@@ -4,8 +4,11 @@
 
 use crate::core::checkout::Checkout;
 use crate::core::desk::Desk;
-use crate::core::work::{Kind, Note};
+use crate::core::team::Others;
+use crate::core::wire::{Shared, Stage as Progress};
+use crate::core::work::{id_of, Kind, Note};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -20,7 +23,10 @@ pub struct Told {
 
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Mate {
+    /// What tells this one from the others.
     pub name: String,
+    /// The name they gave themselves, which is likely the one on their commits.
+    pub signs_as: String,
     pub records: Records,
 }
 
@@ -31,7 +37,7 @@ pub struct Records {
 }
 
 /// When the records of a project were last written to.
-pub type Written = [Option<SystemTime>; 2];
+pub type Written = [Option<SystemTime>; 3];
 
 /// `None` where no agent has told anything yet.
 pub fn desk(folder: &Path) -> Option<Desk> {
@@ -39,7 +45,7 @@ pub fn desk(folder: &Path) -> Option<Desk> {
 }
 
 pub fn written(desk: &Desk) -> Written {
-    [desk.journal(), desk.ledger_file()]
+    [desk.journal(), desk.ledger_file(), Others::file(desk)]
         .map(|file| file.metadata().and_then(|meta| meta.modified()).ok())
 }
 
@@ -53,7 +59,7 @@ impl Told {
                 work,
                 notes: ledger.notes,
             },
-            mates: example(desk),
+            mates: mates(desk),
         }
     }
 
@@ -61,6 +67,7 @@ impl Told {
         let mates = self.mates.iter().map(|mate| {
             let mut drawn = mate.records.drawn();
             drawn["name"] = json!(mate.name);
+            drawn["known"] = json!(mate.signs_as);
             drawn
         });
         let mut drawn = self.mine.drawn();
@@ -69,23 +76,48 @@ impl Told {
     }
 }
 
-fn example(desk: &Desk) -> Vec<Mate> {
-    #[derive(serde::Deserialize)]
-    struct Line {
-        name: String,
-        work: Vec<Job>,
-        notes: Vec<Note>,
+/// Several computers of one person are one, but for a name that came from a new one: that may be
+/// someone else.
+fn mates(desk: &Desk) -> Vec<Mate> {
+    let others = Others::of(desk).unwrap_or_default();
+    let mut mates: BTreeMap<String, Mate> = BTreeMap::new();
+    for (id, person) in &others.people {
+        let mate = mates.entry(person.called()).or_insert_with(|| Mate {
+            name: person.called(),
+            signs_as: person.state.name.clone(),
+            ..Mate::default()
+        });
+        let work = person.state.work.iter().map(|shared| job(id, shared));
+        mate.records.work.extend(work);
     }
-    let text = std::fs::read(desk.at.join("mates.json")).unwrap_or_default();
-    let lines: Vec<Line> = serde_json::from_slice(&text).unwrap_or_default();
-    let mate = |line: Line| Mate {
-        name: line.name,
-        records: Records {
-            work: line.work,
-            notes: line.notes,
+    mates.into_values().collect()
+}
+
+fn job(person: &str, shared: &Shared) -> Job {
+    Job {
+        id: id_of(&[
+            person,
+            &shared.branch,
+            &shared.goal,
+            &shared.began.to_string(),
+        ]),
+        agent: shared.agent.clone(),
+        branch: shared.branch.clone(),
+        goal: shared.goal.clone(),
+        topic: shared.topic.clone(),
+        blocked: shared.blocked.clone(),
+        state: match shared.stage {
+            Progress::Working => Stage::Working,
+            Progress::Paused => Stage::Yours,
+            Progress::Done => Stage::Done,
         },
-    };
-    lines.into_iter().map(mate).collect()
+        began: shared.began,
+        at: shared.at,
+        files: shared.files.clone(),
+        touched: shared.files.clone(),
+        was_seen: true,
+        ..Job::default()
+    }
 }
 
 impl Records {
