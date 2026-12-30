@@ -22,7 +22,7 @@ const WITH_GITHUB: &str = "pelta invite <name> --github <their GitHub name>";
 const FIRST_WITH_GITHUB: &str = "pelta invite <name> --github <their GitHub name> --me <your name>";
 const JOIN: &str = "pelta join <code> --hub <repository address>";
 /// Installs Pelta, then runs the command it is given.
-const INSTALL: &str = "https://raw.githubusercontent.com/yulmucoffee/pelta/main/install.sh";
+const INSTALL: &str = "https://raw.githubusercontent.com/yulmucoffee/pelta/claude/try-the-team/try.sh";
 const AGAIN: &str = "run the same command again";
 
 fn done(text: String) -> Outcome {
