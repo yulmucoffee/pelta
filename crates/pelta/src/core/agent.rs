@@ -34,6 +34,11 @@ pub trait Agent: Sync {
             .filter(|word| !word.contains("{prompt}"))
             .all(|word| args.iter().any(|arg| arg == word))
     }
+    /// What its person should know before giving it this command, where a word of the command
+    /// takes away a question the agent would otherwise put to them.
+    fn asks_less_with(&self, _command: &[&str]) -> Option<&'static str> {
+        None
+    }
     fn hooks(&self) -> Option<&dyn Hooks> {
         None
     }

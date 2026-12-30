@@ -11,7 +11,7 @@ use super::store::now;
 use super::text::plain;
 use super::{git, shell};
 use rusqlite::{Connection, OptionalExtension, Params};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 /// As long as what answering agents printed is kept.
@@ -21,6 +21,11 @@ const SHOWN: i64 = 24 * 60 * 60;
 const SOON: i64 = 10 * 60;
 const MOST_LINES: usize = 60;
 const KIND_CHARS: usize = 40;
+/// Longer than any name or path an agent gives its own sessions. More than this is not kept.
+const NAME_BYTES: usize = 256;
+const PATH_BYTES: usize = 1024;
+/// More agents than one line starts for any work.
+const MOST_STARTED: usize = 8;
 
 struct New<'a> {
     name: &'a str,
@@ -48,17 +53,29 @@ impl<'a> New<'a> {
     }
 }
 
+/// A record is a file's path from the root down, or it is not kept.
+fn whole_path(record: Option<&str>) -> Option<&str> {
+    record.filter(|record| record.len() <= PATH_BYTES && Path::new(record).has_root())
+}
+
+fn short(kind: &str) -> String {
+    on_one_line(kind).chars().take(KIND_CHARS).collect()
+}
+
 /// The run of this name, begun now if this is the first that is heard of it.
 fn run(db: &Connection, new: New) -> Option<i64> {
+    if new.name.len() > NAME_BYTES || new.cwd.len() > PATH_BYTES {
+        return None;
+    }
     let _ = db.execute(
         "INSERT OR IGNORE INTO runs (name, parent, agent, kind, request, record, cwd, seen_inside, began) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         (
             new.name,
             new.parent,
             new.agent,
-            new.kind,
+            new.kind.map(short),
             new.request,
-            new.record,
+            whole_path(new.record),
             new.cwd,
             new.seen_inside,
             now(),
@@ -114,6 +131,16 @@ fn command(session: &str, call: &str) -> String {
     format!("{session}:{call}")
 }
 
+/// Stands between a command's name and the place of a program it starts after its first.
+const NTH: char = '+';
+
+fn started_by(session: &str, call: &str, nth: usize) -> String {
+    match nth {
+        0 => command(session, call),
+        nth => format!("{}{NTH}{nth}", command(session, call)),
+    }
+}
+
 /// The session whose command started this one. A command an agent runs is told the name of its
 /// session, and so is every program that command starts.
 fn starter(db: &Connection, own: &str) -> Option<String> {
@@ -135,41 +162,39 @@ fn answered_request() -> Option<i64> {
 /// A session began. One that another agent started takes the place its starter already holds
 /// for it: the request it answers, or the command that started its program.
 pub fn session_began(db: &Connection, agent: &dyn Agent, at: &Event) {
-    if named(db, at.session).is_some() {
+    if at.session.len() > NAME_BYTES || named(db, at.session).is_some() {
         return;
     }
     let _ = db.execute("DELETE FROM runs WHERE began < ?1", [now() - KEPT]);
-    let request = answered_request();
-    let starter = match request {
+    let waiting = answered_request().and_then(|request| {
+        one_id(
+            db,
+            "SELECT id FROM runs WHERE request = ?1 AND seen_inside = 0 AND ended IS NULL",
+            [request],
+        )
+    });
+    let starter = match waiting {
         Some(_) => None,
         None => starter(db, at.session),
     };
-    let held = match (request, &starter) {
-        (Some(request), _) => one_id(
+    let held = waiting.or_else(|| {
+        let commands = command(starter.as_ref()?, "");
+        one_id(
             db,
-            "SELECT id FROM runs WHERE request = ?1 AND seen_inside = 0",
-            [request],
-        ),
-        (None, Some(starter)) => {
-            let commands = command(starter, "");
-            one_id(
-                db,
-                "SELECT id FROM runs WHERE seen_inside = 0 AND ended IS NULL AND agent = ?1 AND began >= ?2 AND substr(name, 1, ?3) = ?4 ORDER BY id DESC LIMIT 1",
-                (
-                    agent.name(),
-                    now() - SOON,
-                    commands.chars().count() as i64,
-                    &commands,
-                ),
-            )
-        }
-        (None, None) => None,
-    };
+            "SELECT id FROM runs WHERE seen_inside = 0 AND ended IS NULL AND agent = ?1 AND began >= ?2 AND substr(name, 1, ?3) = ?4 ORDER BY id DESC LIMIT 1",
+            (
+                agent.name(),
+                now() - SOON,
+                commands.chars().count() as i64,
+                &commands,
+            ),
+        )
+    });
     match held {
         Some(id) => {
             let _ = db.execute(
                 "UPDATE runs SET name = ?1, record = ?2, seen_inside = 1 WHERE id = ?3",
-                (at.session, at.record, id),
+                (at.session, whole_path(at.record), id),
             );
         }
         None => {
@@ -177,7 +202,6 @@ pub fn session_began(db: &Connection, agent: &dyn Agent, at: &Event) {
                 db,
                 New {
                     parent: starter.and_then(|starter| session(db, &starter)),
-                    request,
                     record: at.record,
                     ..New::session(at.session, agent.name(), at.cwd)
                 },
@@ -210,36 +234,43 @@ pub fn subagent_began(db: &Connection, agent: &dyn Agent, at: &Event, id: &str, 
 pub fn subagent_ended(db: &Connection, at: &Event, id: &str, record: Option<&str>) {
     let _ = db.execute(
         "UPDATE runs SET ended = ?1, record = COALESCE(?2, record) WHERE name = ?3",
-        (now(), record, subagent(at.session, id)),
+        (now(), whole_path(record), subagent(at.session, id)),
     );
 }
 
-/// The agent a shell line hands work to by starting its program, if it does that.
-pub fn started(line: &str) -> Option<&'static dyn Agent> {
-    starts(line, true)
+/// The agents a shell line hands work to by starting their programs, in the order it starts them.
+pub fn started(line: &str) -> Vec<&'static dyn Agent> {
+    let mut started = starts(line, true);
+    started.truncate(MOST_STARTED);
+    started
 }
 
-fn starts(line: &str, look_inside: bool) -> Option<&'static dyn Agent> {
-    shell::commands(line).iter().find_map(|words| {
-        let (program, args) = shell::program(words)?;
+fn starts(line: &str, look_inside: bool) -> Vec<&'static dyn Agent> {
+    let of_one = |words: &Vec<String>| {
+        let Some((program, args)) = shell::program(words) else {
+            return Vec::new();
+        };
         match agent::told_apart().find(|agent| agent.name() == program) {
-            Some(agent) => agent.works_alone(args).then_some(agent),
+            Some(agent) => Vec::from_iter(agent.works_alone(args).then_some(agent)),
             // `sh -c '<line>'` starts whatever its line starts.
-            None if look_inside && matches!(program, "sh" | "bash" | "zsh") => {
-                starts(args.iter().find(|arg| !arg.starts_with('-'))?, false)
-            }
-            None => None,
+            None if look_inside && matches!(program, "sh" | "bash" | "zsh") => args
+                .iter()
+                .find(|arg| !arg.starts_with('-'))
+                .map(|line| starts(line, false))
+                .unwrap_or_default(),
+            None => Vec::new(),
         }
-    })
+    };
+    shell::commands(line).iter().flat_map(of_one).collect()
 }
 
-/// A command is about to start another agent's program. Until that program speaks for itself,
+/// A command is about to start other agents' programs. Until such a program speaks for itself,
 /// this is all that is known of it.
-pub fn program_started(
+pub fn programs_started(
     db: &Connection,
     agent: &dyn Agent,
     at: &Event,
-    program: &dyn Agent,
+    programs: &[&dyn Agent],
     call: Option<&str>,
 ) {
     let Some(session) = of(db, agent, at) else {
@@ -250,21 +281,25 @@ pub fn program_started(
         .and_then(|within| named(db, &subagent(at.session, within)))
         .unwrap_or(session);
     let call = call.map_or_else(|| now().to_string(), str::to_string);
-    run(
-        db,
-        New {
-            parent: Some(starter),
-            seen_inside: false,
-            ..New::session(&command(at.session, &call), program.name(), at.cwd)
-        },
-    );
+    for (nth, program) in programs.iter().enumerate() {
+        run(
+            db,
+            New {
+                parent: Some(starter),
+                seen_inside: false,
+                ..New::session(&started_by(at.session, &call, nth), program.name(), at.cwd)
+            },
+        );
+    }
 }
 
-/// The command came back, and with it a program that never spoke for itself.
+/// The command came back, and with it the programs that never spoke for themselves.
 pub fn command_returned(db: &Connection, session: &str, call: &str) {
+    let first = started_by(session, call, 0);
+    let later = format!("{first}{NTH}");
     let _ = db.execute(
-        "UPDATE runs SET ended = ?1 WHERE name = ?2 AND seen_inside = 0 AND ended IS NULL",
-        (now(), command(session, call)),
+        "UPDATE runs SET ended = ?1 WHERE (name = ?2 OR substr(name, 1, ?3) = ?4) AND seen_inside = 0 AND ended IS NULL",
+        (now(), &first, later.chars().count() as i64, &later),
     );
 }
 
@@ -378,9 +413,10 @@ impl Family {
     /// A run and everything under it, each with how deep it is.
     fn under(&self, id: i64) -> Vec<(usize, &Run)> {
         let mut found = Vec::new();
+        let mut seen = HashSet::new();
         let mut next = vec![(0, id)];
         while let Some((depth, id)) = next.pop() {
-            let Some(run) = self.runs.get(&id) else {
+            let Some(run) = self.runs.get(&id).filter(|run| seen.insert(run.id)) else {
                 continue;
             };
             found.push((depth, run));
@@ -415,8 +451,7 @@ fn line(run: &Run, depth: usize, is_first: bool, at: i64) -> String {
         on_one_line(&run.agent)
     );
     if let Some(kind) = &run.kind {
-        let kind: String = on_one_line(kind).chars().take(KIND_CHARS).collect();
-        line.push_str(&format!(" subagent {kind}"));
+        line.push_str(&format!(" subagent {}", short(kind)));
     }
     line.push_str(&match run.ended {
         _ if is_first => format!(", began {} ago", span(at - run.began)),
@@ -551,7 +586,7 @@ mod tests {
             "mini -t 'fix the bug' -y --exit-immediately",
             "dsh --profile headless 'run the tests'",
         ] {
-            assert!(started(line).is_some(), "{line}");
+            assert_eq!(started(line).len(), 1, "{line}");
         }
         for line in [
             "codex --version",
@@ -564,7 +599,7 @@ mod tests {
             "mini --help",
             "dsh --profile web --port 8080",
         ] {
-            assert!(started(line).is_none(), "{line}");
+            assert!(started(line).is_empty(), "{line}");
         }
     }
 

@@ -133,3 +133,30 @@ cd "$root" || exit 1
 CLAUDE_CODE_ENTRYPOINT=cli "$claude" -p "Reply with the one word ok." --settings "$hook" \
   ${model:+--model "$model"} < /dev/null > /dev/null 2>&1
 echo "a session without a person, started inside one that has a person, calls itself: $(cat "$said" 2>/dev/null || echo unknown)"
+
+# A person's own hooks, and so Pelta's, must not run in a room. The hook here is in a settings
+# folder made for this check, and no model is reached, so nothing of the person's is touched.
+ran="$root/hook-ran"
+mkdir "$root/config"
+cat > "$root/config/settings.json" <<HOOKS
+{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"/bin/sh -c 'echo ran >> $ran; cat > /dev/null'"}]}]}}
+HOOKS
+within() {
+  limit=$1
+  shift
+  "$@" > /dev/null 2>&1 < /dev/null &
+  running=$!
+  (sleep "$limit"; kill "$running") > /dev/null 2>&1 &
+  watching=$!
+  wait "$running" 2>/dev/null
+  kill "$watching" 2>/dev/null
+}
+hooked() { [ -s "$ran" ] && echo yes || echo no; rm -f "$ran"; }
+set -- "$@" "CLAUDE_CONFIG_DIR=$root/config" ANTHROPIC_BASE_URL=http://127.0.0.1:9
+cd "$root/tree" || exit 1
+within 45 env -i "$@" "$claude" -p ok --no-session-persistence --tools Bash,Read,Grep,Glob \
+  --strict-mcp-config --settings "$settings"
+echo "a person's own hook runs when the room's --restricted is left out: $(hooked)"
+within 45 env -i "$@" "$claude" -p ok --restricted --no-session-persistence --tools Bash,Read,Grep,Glob \
+  --strict-mcp-config --settings "$settings"
+echo "a person's own hook runs in a room: $(hooked)"

@@ -1468,6 +1468,11 @@ fn an_asked_agent_that_is_connected_takes_the_place_of_its_request() {
         "",
     );
     assert_eq!(asked.code, 3, "{}", asked.out);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !world.tree_at(1000, None).contains("for r1") {
+        assert!(Instant::now() < deadline, "the run never began");
+        std::thread::sleep(Duration::from_millis(20));
+    }
     start("s2", &[("PELTA_REQUEST", "r1")]);
 
     assert_eq!(
@@ -1610,6 +1615,111 @@ fn what_an_event_carried_never_begins_a_line_and_a_long_day_is_cut_at_its_start(
     assert_eq!(lines[0], "(earlier ones are left out)");
     assert_eq!(lines[1], "t3 claude, began 0s ago");
     assert_eq!(lines[60], "t62 claude, began 0s ago");
+}
+
+#[test]
+fn a_line_that_starts_two_agents_puts_both_under_its_session() {
+    use serde_json::json;
+    let world = World::new();
+    world.pelta(&["status"]);
+    let claude = |event: &str, at: u32, input: serde_json::Value| {
+        world.event("claude-code", event, at, input, &[])
+    };
+    claude(
+        "SessionStart",
+        1000,
+        json!({"session_id": "s1", "source": "startup"}),
+    );
+    let both = json!({"session_id": "s1", "tool_use_id": "c1",
+        "tool_input": {"command": "claude -p 'review the diff' > a.txt; codex exec 'review the diff' > b.txt"}});
+    claude("PreToolUse", 1010, both.clone());
+    assert_eq!(
+        world.tree_at(1020, None),
+        "t1 claude, began 20s ago\n  \
+           t2 claude, running for 10s, not connected\n  \
+           t3 codex, running for 10s, not connected"
+    );
+    claude("PostToolUse", 1040, both);
+    assert_eq!(
+        world.tree_at(1050, None),
+        "t1 claude, began 50s ago\n  \
+           t2 claude, ran 30s, not connected\n  \
+           t3 codex, ran 30s, not connected"
+    );
+}
+
+#[test]
+fn only_a_name_a_kind_and_a_whole_path_of_ordinary_length_are_kept() {
+    use serde_json::json;
+    let world = World::new();
+    world.pelta(&["status"]);
+    let claude = |event: &str, input: serde_json::Value, env: &[(&str, &str)]| {
+        world.event("claude-code", event, 1000, input, env)
+    };
+    claude(
+        "SessionStart",
+        json!({"session_id": "s1", "source": "startup", "transcript_path": "records/s1.jsonl"}),
+        &[("PELTA_REQUEST", "r77")],
+    );
+    claude(
+        "SessionStart",
+        json!({"session_id": "s".repeat(300), "source": "startup"}),
+        &[],
+    );
+    claude(
+        "SubagentStart",
+        json!({"session_id": "s1", "agent_id": "a1", "agent_type": "k".repeat(5000)}),
+        &[],
+    );
+    claude(
+        "SubagentStop",
+        json!({"session_id": "s1", "agent_id": "a1",
+            "agent_transcript_path": format!("/{}", "p".repeat(3000))}),
+        &[],
+    );
+    assert_eq!(
+        world.tree_at(1000, Some("t1")),
+        format!(
+            "t1 claude, began 0s ago\nstarted by: no agent Pelta saw\nrecord: not known yet\n  t2 claude subagent {}, ran 0s",
+            "k".repeat(40)
+        )
+    );
+    let db = rusqlite::Connection::open(world.root.join("home").join("pelta.db")).unwrap();
+    let kept: (i64, i64, i64) = db
+        .query_row(
+            "SELECT count(*), max(length(kind)), count(record) FROM runs",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(kept, (2, 40, 0));
+}
+
+#[test]
+fn a_store_whose_runs_started_each_other_is_still_read_to_its_end() {
+    use serde_json::json;
+    let world = World::new();
+    world.pelta(&["status"]);
+    for (event, input) in [
+        (
+            "SessionStart",
+            json!({"session_id": "s1", "source": "startup"}),
+        ),
+        (
+            "SubagentStart",
+            json!({"session_id": "s1", "agent_id": "a1", "agent_type": "Explore"}),
+        ),
+    ] {
+        world.event("claude-code", event, 1000, input, &[]);
+    }
+    rusqlite::Connection::open(world.root.join("home").join("pelta.db"))
+        .unwrap()
+        .execute("UPDATE runs SET parent = 2 WHERE id = 1", [])
+        .unwrap();
+    assert_eq!(
+        world.tree_at(1000, Some("t1")),
+        "t1 claude, running for 0s\nstarted by: t2 claude\nrecord: not known yet\n  t2 claude subagent Explore, running for 0s"
+    );
 }
 
 #[test]
