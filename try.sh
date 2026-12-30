@@ -12,15 +12,11 @@ main() {
     Darwin-x86_64) target=x86_64-apple-darwin ;;
     *) echo "this build is for a Mac" >&2; exit 1 ;;
   esac
-  # The newest finished build, though not of a commit the branch no longer holds.
-  built=$(gh run list -R "$repo" -b "$branch" -w try -e push -s success -L 1 \
-    --json databaseId,headSha -q '.[0] | "\(.databaseId) \(.headSha)"')
-  run=${built% *}
-  head=${built#* }
-  case "$(gh api "repos/$repo/compare/$head...$branch" -q .status)" in
-    ahead | identical) ;;
-    *) echo "there is no finished build of this branch yet; try again in a few minutes" >&2; exit 1 ;;
-  esac
+  # Both people get the same build, whatever is worked on here meanwhile.
+  head=dd30dd0d9cb2f0b9f0323c79447cbf208c19ea3e
+  run=$(gh run list -R "$repo" -c "$head" -b "$branch" -w try -e push -s success -L 1 \
+    --json databaseId -q '.[0].databaseId // empty')
+  [ -n "$run" ] || { echo "the build to try is no longer there" >&2; exit 1; }
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
   gh run download "$run" -R "$repo" -n pelta-for-mac -D "$work"
