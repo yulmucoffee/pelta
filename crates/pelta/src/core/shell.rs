@@ -2,8 +2,8 @@
 
 /// Words that run the program named after them instead of being it.
 const RUNS_ANOTHER: &[&str] = &[
-    "env", "exec", "command", "nohup", "time", "timeout", "npx", "bunx", "then", "do", "else", "{",
-    "!",
+    "sudo", "env", "exec", "command", "nohup", "time", "timeout", "nice", "npx", "bunx", "if",
+    "elif", "while", "until", "then", "do", "else", "{", "!",
 ];
 
 /// The commands a line starts, each as its words with the quotes taken off: split wherever a
@@ -110,6 +110,8 @@ mod tests {
             "env -i HOME=/tmp nohup codex exec hi",
             "npx -y @openai/codex@latest exec hi",
             "if true; then codex exec hi; fi",
+            "until codex exec hi; do sleep 1; done",
+            "sudo -n nice -n 5 codex exec hi",
             "echo $(codex exec hi)",
         ] {
             assert!(
