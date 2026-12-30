@@ -1,6 +1,6 @@
 //! Codex.
 
-use super::json_hooks::{self, Person};
+use super::json_hooks::{self, Hears, Person};
 use crate::core::agent::{Agent, Event, Hooks, Reply, SignIn};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -36,6 +36,9 @@ impl Agent for Codex {
     fn signs_as(&self) -> Option<&'static str> {
         Some("noreply@openai.com")
     }
+    fn names_its_session(&self) -> Option<&'static str> {
+        Some("CODEX_THREAD_ID")
+    }
     fn hooks(&self) -> Option<&dyn Hooks> {
         Some(self)
     }
@@ -48,8 +51,9 @@ impl Hooks for Codex {
     fn file(&self) -> Option<PathBuf> {
         super::folder("CODEX_HOME", ".codex").map(|dir| dir.join("hooks.json"))
     }
+    /// Only the events it has had from the start, until a signed-in Codex has run these hooks.
     fn connect(&self, file: &Path, exe: &str) -> Result<(), String> {
-        json_hooks::connect(file, ID, exe)
+        json_hooks::connect(file, ID, exe, Hears::Sessions)
     }
     fn disconnect(&self, file: &Path) -> Result<(), String> {
         json_hooks::disconnect(file, ID)

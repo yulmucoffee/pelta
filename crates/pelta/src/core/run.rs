@@ -5,6 +5,7 @@ use super::agent::{self, SignIn};
 use super::ask::{settle, MAX_ROUNDS};
 use super::store::{self, now};
 use super::text::{clip, quoted};
+use super::tree;
 use rusqlite::{Connection, OptionalExtension};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -494,15 +495,15 @@ fn forget_old(db: &Connection, runs: &std::path::Path) {
 /// The detached half of `pelta ask`: runs the agent and reads the answer off the end of its reply.
 pub fn run(id: i64) {
     let Ok(mut db) = store::open() else { return };
-    let row: Option<(i64, String, String, String)> = db
+    let row: Option<(i64, String, String, String, String)> = db
         .query_row(
-            "SELECT r.round, r.cwd, r.body, c.agent FROM requests r JOIN chains c ON c.id = r.chain WHERE r.id = ?1 AND r.state = 'running'",
+            "SELECT r.round, r.cwd, r.body, c.agent, c.asker FROM requests r JOIN chains c ON c.id = r.chain WHERE r.id = ?1 AND r.state = 'running'",
             [id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
         )
         .optional()
         .unwrap_or(None);
-    let Some((round, cwd, body, agent)) = row else {
+    let Some((round, cwd, body, agent, asker)) = row else {
         return;
     };
     let Some(argv) = argv(&db, &agent) else {
@@ -527,6 +528,7 @@ pub fn run(id: i64) {
     // answer, so a line a test printed along the way is never taken for one.
     let reply_path = runs.join(format!("r{id}.reply"));
     let noise_path = runs.join(format!("r{id}.log"));
+    tree::asked(&db, id, &agent, &cwd, &asker, &reply_path);
     let mut command = Command::new(&argv[0]);
     command
         .args(&argv[1..])
