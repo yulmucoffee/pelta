@@ -38,6 +38,29 @@ That no hook waits for the repository is tested, not measured:
 1.28 MB: `pelta` with the screen's page built in, Linux x86_64, glibc. Release profile: `opt-level = 3`,
 fat LTO, one codegen unit, `panic = "abort"`, stripped. 0.2.2 was 3.17 MB, most of it SQLite.
 
+## With a real agent
+
+Claude Code 2.1.358 on Linux with model `claude-haiku-5-5`, in its default permission mode, one run, as two people with a home
+folder and a clone each. The shared repository was a folder on the same computer. Everything was said
+in Korean, and no command was typed.
+
+| Said | What happened |
+| --- | --- |
+| "Share this" | It ran `pelta sync on`. Claude Code asked first, with what others would see. |
+| "The total is wrong for decimals, fix it" | It changed the file, then said what the change was for. |
+| "Ask Jaewoo to run the payment test" | It ran `pelta ask` and found Jaewoo by a name written in another alphabet. |
+| Anything, by the one who was asked | The request stood under their words, and the agent said in one line that there was one. |
+| "What is in my inbox?" | It read the request out and asked whether to do it. |
+| "Do what was asked" | It ran the test and answered. |
+| "What do I have to do?" | It told the answer and what was left. |
+| "Add a coupon to the total" | Before its first change it heard that the other was changing that file, went on, and said so at the end. |
+
+- News came at the second thing they typed after it was sent: the first one starts the look for it.
+- "Let's look at this project together with Pelta" was taken for a wish to see how things stand. A
+  session now hears how to share while a project is not shared: tried again, it still did not run
+  `pelta sync on`, but offered it.
+- Not tried: two computers, a repository on GitHub, macOS, Windows, a signed-in Codex.
+
 ## The screen
 
 - Asking for it: "Show me the Pelta screen" (in Korean), typed to Claude Code 2.1.358 with model

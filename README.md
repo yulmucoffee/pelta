@@ -133,8 +133,8 @@ to run. Exit codes: 0 done, 1 done here but not in the repository yet, 2 a mista
 
 | Agent | Connected through | Tried |
 | --- | --- | --- |
-| Claude Code | Its hooks | With made-up events in Pelta's own tests. A signed-in session is next. |
-| Codex | Its hooks. Type `/hooks` in Codex once to allow them. | The same. Codex cannot put a command to you from a hook, so it asks by its own rules. |
+| Claude Code | Its hooks | Two people on one Linux computer, each with a signed-in session: sharing, asking, the inbox, answering, one file changed by both. Two computers are next. |
+| Codex | Its hooks. Type `/hooks` in Codex once to allow them. | With made-up events in Pelta's own tests. Codex cannot put a command to you from a hook, so it asks by its own rules. |
 | Any other that can run a command | `pelta sync "<goal>"` as it begins a change | Not yet |
 
 People who use different agents see each other all the same.

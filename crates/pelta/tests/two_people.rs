@@ -1132,3 +1132,13 @@ fn someone_who_takes_a_known_name_later_is_marked_too() {
         "{seen}"
     );
 }
+
+#[test]
+fn a_new_session_hears_how_to_share_only_where_nothing_is_shared() {
+    let world = World::new();
+    let minsu = world.person("Minsu");
+    let how = "\nThis project is not shared yet. When your person wants to share it, or to work on it together with others through Pelta, run `pelta sync on`: they are asked before anything leaves this computer.";
+    assert!(told(&minsu.starts("m1")).ends_with(how));
+    minsu.shares();
+    assert!(!told(&minsu.starts("m2")).contains(how));
+}

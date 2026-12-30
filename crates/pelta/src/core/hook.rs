@@ -15,7 +15,8 @@ use super::{inbox, notes};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-const INTRODUCTION: &str = "Pelta is installed on this computer. It shows what each person and their agents are working on in a project. When your person asks what is in their inbox, what they have to do, or to handle a request, run `pelta inbox`. When they ask what someone is doing, want something from a teammate, want to share this project, or mention Pelta, run `pelta --help`.";
+const INTRODUCTION: &str = "Pelta is installed on this computer. It shows what each person and their agents are working on in a project. When your person asks what is in their inbox, what they have to do, or to handle a request, run `pelta inbox`. When they ask what someone is doing, want something from a teammate, or mention Pelta, run `pelta --help`.";
+const NOT_SHARED: &str = "This project is not shared yet. When your person wants to share it, or to work on it together with others through Pelta, run `pelta sync on`: they are asked before anything leaves this computer.";
 const SHARED: &str = "What is being worked on in this project is shared with the others who work in it. When you begin a change, run `pelta sync \"<what the change is for, in a few words>\"`, in your person's language and without secrets or anything private.";
 const NOTES: &str =
     "What was decided and learned here is in PELTA.md. Look there when it may bear on your work.";
@@ -138,6 +139,8 @@ fn started(at: &Event, cwd: &Path, fresh: bool) -> Option<Told> {
                     }
                 });
             }
+        } else {
+            words.push(NOT_SHARED);
         }
     }
     fresh.then(|| Told::Words {
