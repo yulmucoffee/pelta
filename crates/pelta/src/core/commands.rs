@@ -149,6 +149,13 @@ fn later(args: &[&str]) -> Result<What, Outcome> {
             return Ok(What::Taken(id.to_string()))
         }
         ["drop", id] if is_id(id) => return Ok(What::Crossed(id.to_string())),
+        // Kept as something to do, it would look as if it had been done.
+        ["start" | "drop", id] if !id.contains(char::is_whitespace) => {
+            return Err(cannot(
+                &format!("nothing here goes by {}", one_line(id, NAME)),
+                "pelta status",
+            ))
+        }
         _ => {}
     }
     let wrong = || {
