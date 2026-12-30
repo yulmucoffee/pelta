@@ -86,6 +86,13 @@ pub fn parse_id(text: &str) -> Option<i64> {
     text.trim_start_matches('r').parse().ok()
 }
 
+/// True inside a run that answers a request this store did not make: another person's.
+pub fn is_answering_for_another() -> bool {
+    std::env::var_os("PELTA_REQUEST").is_some_and(|request| {
+        !request.is_empty() && parse_id(&request.to_string_lossy()).is_none()
+    })
+}
+
 /// The request as it is kept, or why it cannot be asked at all.
 pub fn words<'a>(body: &'a str, agent: &str) -> Result<&'a str, Outcome> {
     let body = body.trim();

@@ -2,7 +2,7 @@
 //! on any problem it prints nothing and the agent carries on.
 
 use super::agent::{self, Hooks, Moment, Reply};
-use super::ask::{is_answering, report, same_folder_name};
+use super::ask::{is_answering, is_answering_for_another, report, same_folder_name};
 use super::person;
 use super::run;
 use super::shell;
@@ -53,6 +53,11 @@ pub enum Stake {
 }
 
 pub fn hook(id: &str, event: &str, fellows: &Fellows) {
+    // A run for another person's request is no session of this person's. It is told nothing and
+    // leaves no mark here, whatever its agent does with hooks.
+    if is_answering_for_another() {
+        return;
+    }
     let Some((agent, hooks)) = agent::hooked(id) else {
         return;
     };
