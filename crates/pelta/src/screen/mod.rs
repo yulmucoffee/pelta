@@ -403,6 +403,7 @@ fn going_on(records: &Records) -> serde_json::Map<String, Value> {
     let team: Vec<Value> = others
         .people
         .iter()
+        .filter(|(_, person)| !person.state.name.is_empty())
         .map(|(id, person)| json!({"id": id, "name": person.state.name, "work": person.state.work}))
         .collect();
     serde_json::Map::from_iter([

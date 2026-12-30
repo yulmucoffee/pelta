@@ -4,8 +4,8 @@
 
 use super::git::{self, Pending};
 use super::records::{Project, Session};
+use super::secrets::Secrets;
 use super::state::{Stage, Work};
-use super::text::without_secrets;
 use std::collections::HashMap;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
@@ -112,11 +112,12 @@ fn one(
         Reader::Others => [session.goal.as_str(), &left.subject, ""],
     };
     let goal = goal.into_iter().find(|goal| !goal.is_empty());
+    let secrets = Secrets::of(&session.folder);
     Some(Work {
         agent: session.agent.clone(),
         branch: session.branch.clone(),
-        goal: goal.map(without_secrets).unwrap_or_default(),
-        blocked: without_secrets(&session.blocked),
+        goal: goal.map(|goal| secrets.hide(goal)).unwrap_or_default(),
+        blocked: secrets.hide(&session.blocked),
         stage: match (is_working, is_over) {
             (true, _) => Stage::Working,
             (false, true) => Stage::Finished,

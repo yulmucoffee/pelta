@@ -7,7 +7,7 @@ file when the merge fails, and what the other is on by asking in a chat. With Pe
 it tells you before the two of you clash, answers "how far is Jaewoo?", and passes a request along
 when you say so.
 
-Pelta is one 1.2 MB program. No account, no server, no invitation. It goes through the Git repository
+Pelta is one 1.3 MB program. No account, no server, no invitation. It goes through the Git repository
 you already share, and you keep using Claude Code or Codex as they are.
 
 ## Try it
@@ -52,8 +52,8 @@ repository can see:
 - when, and what you ask of each other
 
 They never see what you type, what the agent answers or what is in the files. Before a line leaves,
-Pelta takes out what looks like a key, a password, an email address or a folder on your computer.
-That catches the usual forms, not every secret there can be.
+Pelta takes out what looks like a key, a password, an email address or a folder on your computer, and
+every value in the project's own `.env` files. That catches the usual forms, not every secret there can be.
 
 In a public repository that would be everyone, so Pelta refuses there until you say you want it.
 `pelta sync off` stops it and takes down what was shared.
@@ -84,8 +84,13 @@ Which files count as changed is Git's word: what is not committed, and what is c
 different from the main branch. A change made from a shell counts, and work that was merged is over
 without anyone saying so.
 
-Whoever can write to the repository can also write to these refs, under any name. Pelta trusts them
-as far as you already trust them with the code.
+Whoever can write to the repository can also write to these refs, without the review your code goes
+through. So a name is what someone calls themselves, not proof. Pelta puts your own state back if
+someone changes it, and marks a known name that comes from a new computer.
+
+A request reaches your agent only when you ask to see it. Until then it is told that there is one, and
+you see the words. Once you say to do it, your agent works under the permissions of that session. If
+you have turned every question off there, only Pelta's words tell it not to follow a request too far.
 
 ## See it
 
@@ -117,7 +122,8 @@ You do not have to learn these. Your agent does, from `pelta --help`.
 | `pelta init` | Connects your agents. The installer runs it once. `pelta init --remove` undoes it. |
 
 In Claude Code these run without a question, except for `pelta sync on` and what changes your files or
-settings. Those are yours to decide, and Claude Code asks you.
+settings. Those are yours to decide, and Claude Code asks you. However sharing was turned on, the next
+time you type something you see a line that it is on, and how to turn it off.
 
 Output is a few plain lines, the same shape every time. What others wrote starts with `> `, on one
 line, so none of it can pass for a word of Pelta's. Every error ends with a `next:` line that names the command
@@ -139,7 +145,7 @@ People who use different agents see each other all the same.
 | --- | --- |
 | Added to each change an agent makes | 0.8 ms of Pelta's own work on top of starting a process (2.1 ms in all on Linux). |
 | Added to what the agent reads | Three lines at the start of a session, and what is new from others, once. |
-| Size | 1.2 MB, one file |
+| Size | 1.3 MB, one file |
 | Running in the background | A process for a second or two, at most once a minute while your agent works in a shared project. |
 
 How these were measured, and on what: [docs/measurements.md](docs/measurements.md).

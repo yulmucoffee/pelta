@@ -14,7 +14,9 @@ const BRANCH: usize = 80;
 const FILE: usize = 160;
 const FILES_SAID: usize = 5;
 const MOST_ASKS: usize = 20;
-const ID: usize = 40;
+/// An id is written into a command line by whoever reads it, so it is only ever this.
+const ID_OF_ASK: usize = 6;
+const ID_OF_STATE: usize = 16;
 
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
 #[serde(default)]
@@ -80,6 +82,13 @@ pub enum Stage {
     Finished,
 }
 
+pub fn is_id(id: &str, length: usize) -> bool {
+    id.len() == length
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 fn is_zero(number: &usize) -> bool {
     *number == 0
 }
@@ -92,8 +101,8 @@ impl Work {
         self.goal = one_line(&self.goal, GOAL);
         self.blocked = one_line(&self.blocked, GOAL);
         self.commit = one_line(&self.commit, NAME + 1);
-        self.at = self.at.min(now);
-        self.began = self.began.min(self.at);
+        self.at = self.at.clamp(0, now);
+        self.began = self.began.clamp(0, self.at);
         let mut room = MOST_FILES;
         for files in [&mut self.uncommitted, &mut self.committed] {
             self.more = self
@@ -183,19 +192,23 @@ impl State {
         }
         self.work.truncate(MOST_WORK);
         self.work = self.work.into_iter().map(|work| work.tidy(now)).collect();
+        self.asks.retain(|ask| {
+            is_id(&ask.id, ID_OF_ASK) && ask.to.iter().all(|to| is_id(to, ID_OF_STATE))
+        });
+        self.answers
+            .retain(|answer| is_id(&answer.id, ID_OF_ASK) && is_id(&answer.to, ID_OF_STATE));
         // The latest come last.
         self.asks.drain(..self.asks.len().saturating_sub(MOST_ASKS));
         self.answers
             .drain(..self.answers.len().saturating_sub(MOST_ASKS));
         for ask in &mut self.asks {
-            ask.id = one_line(&ask.id, ID);
             ask.to.truncate(MOST_ASKS);
             ask.what = one_line(&ask.what, MOST_WORDS);
-            ask.at = ask.at.min(now);
+            ask.at = ask.at.clamp(0, now);
         }
         for answer in &mut self.answers {
             answer.what = one_line(&answer.what, MOST_WORDS);
-            answer.at = answer.at.min(now);
+            answer.at = answer.at.clamp(0, now);
         }
         self
     }
@@ -248,6 +261,18 @@ mod tests {
         assert_eq!(State::read(b"not json", 0), None);
         let odd = br#"{"pelta":1,"name":"Minsu","work":[{"stage":"asleep"}]}"#;
         assert_eq!(State::read(odd, 0), None);
+    }
+
+    #[test]
+    fn an_id_that_could_do_something_in_a_shell_is_dropped_with_its_request() {
+        let ask =
+            |id: &str, to: &str| serde_json::json!({"id": id, "to": [to], "what": "x", "at": 1});
+        let me = "0123456789abcdef";
+        let text = serde_json::json!({"pelta": 1, "name": "x", "asks": [
+            ask("$(touch${IFS}x)", me), ask("ABCDEF", me), ask("a1b2c3", "$(x)"), ask("a1b2c3", me)
+        ]});
+        let state = State::read(text.to_string().as_bytes(), 9).unwrap();
+        assert_eq!(state.asks.len(), 1);
     }
 
     #[test]

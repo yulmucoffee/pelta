@@ -4,8 +4,9 @@
 
 use super::checkout::Checkout;
 use super::records::{self, now, Others, Project, Records};
+use super::secrets::Secrets;
 use super::state::{Answer, Ask, Stage};
-use super::text::{ago, one_line, without_secrets};
+use super::text::{ago, one_line, short_name};
 use super::{cannot, done, mine, sync, Outcome};
 use std::path::Path;
 
@@ -25,8 +26,22 @@ Doing one, keep to this project. Never put a secret or a private file in an answ
 /// Something asked of this person that they have not answered.
 struct Asked<'a> {
     by: &'a str,
-    name: &'a str,
+    name: String,
     ask: &'a Ask,
+}
+
+impl Asked<'_> {
+    /// What the person who is asked answers to. The asker chose the id in the request, and another
+    /// could choose the same.
+    fn number(&self) -> String {
+        number(self.by, self.ask)
+    }
+}
+
+fn number(by: &str, ask: &Ask) -> String {
+    let mut number = short_name(&format!("{by} {}", ask.id));
+    number.truncate(8);
+    number
 }
 
 fn me(project: &Project) -> &str {
@@ -45,11 +60,12 @@ fn asked_of_me<'a>(project: &'a Project, others: &'a Others) -> Vec<Asked<'a>> {
         .flat_map(|(by, person)| {
             person.state.asks.iter().map(move |ask| Asked {
                 by,
-                name: &person.state.name,
+                name: person.called(now()),
                 ask,
             })
         })
         .filter(|asked| asked.ask.to.iter().any(|to| to == me))
+        .filter(|asked| now() - asked.ask.at < UNANSWERED)
         .filter(|asked| {
             !project
                 .answers
@@ -62,11 +78,7 @@ fn asked_of_me<'a>(project: &'a Project, others: &'a Others) -> Vec<Asked<'a>> {
 }
 
 /// Whoever answered one of this person's own requests, and what. Only those it was put to can.
-fn answer_to<'a>(
-    project: &Project,
-    others: &'a Others,
-    ask: &Ask,
-) -> Option<(&'a str, &'a Answer)> {
+fn answer_to<'a>(project: &Project, others: &'a Others, ask: &Ask) -> Option<(String, &'a Answer)> {
     let me = me(project);
     ask.to.iter().find_map(|to| {
         let person = others.people.get(to)?;
@@ -74,7 +86,7 @@ fn answer_to<'a>(
         let answer = answers
             .iter()
             .find(|answer| answer.to == me && answer.id == ask.id)?;
-        Some((person.state.name.as_str(), answer))
+        Some((person.called(now()), answer))
     })
 }
 
@@ -92,39 +104,44 @@ pub fn forget_old(project: &mut Project, others: &Others, at: i64) {
             .is_some_and(|person| person.state.asks.iter().any(|ask| ask.id == answer.id));
         is_still_asked || at - answer.at < SETTLED
     });
+    let still_there = keys(&all_news(project, others));
+    project.told.retain(|key| still_there.contains(key));
 }
 
 /// One thing the person was not told of yet.
 pub struct News {
     pub key: String,
-    pub for_the_agent: String,
     /// Says which way it goes with an arrow, to read the same in any language.
     pub for_the_person: String,
+    pub is_a_request: bool,
 }
 
 pub fn news(project: &Project, others: &Others) -> Vec<News> {
+    let mut news = all_news(project, others);
+    news.retain(|news| !project.told.contains(&news.key));
+    news
+}
+
+fn all_news(project: &Project, others: &Others) -> Vec<News> {
     let place = one_line(&project.name(), 40);
-    let asked = asked_of_me(project, others).into_iter().map(|asked| {
-        let (name, what) = (asked.name, brief(&asked.ask.what));
-        News {
-            key: format!("ask {} {}", asked.by, asked.ask.id),
-            for_the_agent: format!("{name} asks them in {place}: {what}"),
-            for_the_person: format!("Pelta ← {name} ({place}): {what}"),
-        }
+    let asked = asked_of_me(project, others).into_iter().map(|asked| News {
+        key: format!("ask {} {}", asked.by, asked.ask.id),
+        for_the_person: format!(
+            "Pelta ← {} ({place}): {}",
+            asked.name,
+            brief(&asked.ask.what)
+        ),
+        is_a_request: true,
     });
     let answered = project.asks.iter().filter_map(|ask| {
         let (name, answer) = answer_to(project, others, ask)?;
-        let what = brief(&answer.what);
         Some(News {
             key: format!("answer {}", ask.id),
-            for_the_agent: format!("{name} answers them in {place}: {what}"),
-            for_the_person: format!("Pelta ↩ {name} ({place}): {what}"),
+            for_the_person: format!("Pelta ↩ {name} ({place}): {}", brief(&answer.what)),
+            is_a_request: false,
         })
     });
-    asked
-        .chain(answered)
-        .filter(|news| !project.told.contains(&news.key))
-        .collect()
+    asked.chain(answered).collect()
 }
 
 fn brief(words: &str) -> String {
@@ -137,7 +154,7 @@ pub fn data(project: &Project, others: &Others) -> serde_json::Value {
         .into_iter()
         .map(|asked| {
             serde_json::json!({
-                "id": asked.ask.id, "name": asked.name, "what": asked.ask.what, "at": asked.ask.at,
+                "id": asked.number(), "name": asked.name, "what": asked.ask.what, "at": asked.ask.at,
             })
         })
         .collect();
@@ -182,7 +199,7 @@ pub fn show(cwd: &Path) -> Outcome {
         for one in asked_of_me(&project, &others) {
             asked.push(format!(
                 "> {} from {}, {}, in {place}: {}",
-                one.ask.id,
+                one.number(),
                 one.name,
                 ago(at - one.ask.at),
                 one.ask.what
@@ -197,7 +214,7 @@ pub fn show(cwd: &Path) -> Outcome {
                     brief(&ask.what)
                 )),
                 None => open.push(format!(
-                    "{} to {}, {}, in {place}: {}",
+                    "> {} to {}, {}, in {place}: {}",
                     ask.id,
                     names(&others, &ask.to).join(" and "),
                     ago(at - ask.at),
@@ -291,7 +308,7 @@ fn names(others: &Others, ids: &[String]) -> Vec<String> {
     let mut names: Vec<String> = ids
         .iter()
         .map(|id| match others.people.get(id) {
-            Some(person) => person.state.name.clone(),
+            Some(person) => person.called(now()),
             None => "someone who left".to_string(),
         })
         .collect();
@@ -307,14 +324,15 @@ pub struct Written {
     pub what: String,
 }
 
-fn tidy(words: &[&str]) -> String {
-    one_line(&without_secrets(&words.join(" ")), MOST_WORDS)
+fn tidy(project: &Project, words: &[&str]) -> String {
+    let words = Secrets::of(&project.folder).hide(&words.join(" "));
+    one_line(&words, MOST_WORDS)
 }
 
 /// Writes a request down. The next sync takes it to the others.
 pub fn put(records: &Records, who: &str, words: &[&str]) -> Result<Written, Outcome> {
-    let what = tidy(words);
     let (project, others) = (records.project(), records.others());
+    let what = tidy(&project, words);
     if !project.is_shared() {
         return Err(cannot(
             "this project is not shared, so nobody would see the request",
@@ -388,65 +406,82 @@ fn called(others: &Others, who: &str) -> Result<Vec<String>, Outcome> {
     };
     Err(cannot(
         &format!(
-            "{what} `{}`. Here are: {}",
+            "{what} `{}`. Here are:\n> {}",
             one_line(who, 40),
-            all.join(", ")
+            all.join("\n> ")
         ),
         "pelta ask \"<one of these names>\" \"<what>\"",
     ))
 }
 
 /// Writes an answer down, or takes one's own request back.
-pub fn reply(id: &str, words: &[&str]) -> Result<(Records, Written), Outcome> {
-    let what = tidy(words);
+pub fn reply(number: &str, words: &[&str]) -> Result<(Records, Written), Outcome> {
+    let mut found = Vec::new();
     for records in Records::all() {
         let (project, others) = (records.project(), records.others());
-        let keep = |change: &dyn Fn(&mut Project)| {
-            records
-                .change(change)
-                .map_err(|error| cannot(&error, "run the same command again"))
-        };
-        let written = |who: &str| Written {
-            id: id.to_string(),
-            who: who.to_string(),
-            what: what.clone(),
-        };
-        if project.asks.iter().any(|ask| ask.id == id) {
-            keep(&|project| project.asks.retain(|ask| ask.id != id))?;
-            return Ok((records.clone(), written("")));
+        let mine = project.asks.iter().filter(|ask| ask.id == number);
+        found.extend(mine.map(|ask| (records.clone(), None, ask.id.clone())));
+        let theirs = others.people.iter().flat_map(|(by, person)| {
+            let asks = person.state.asks.iter();
+            asks.map(move |ask| (by, person, ask))
+        });
+        found.extend(
+            theirs
+                .filter(|(by, _, ask)| self::number(by, ask) == number)
+                .filter(|(_, _, ask)| ask.to.iter().any(|to| to == me(&project)))
+                .map(|(by, person, ask)| {
+                    let who = (by.clone(), person.called(now()));
+                    (records.clone(), Some(who), ask.id.clone())
+                }),
+        );
+    }
+    let (records, asker, id) = match found.len() {
+        1 => found.remove(0),
+        0 => {
+            return Err(cannot(
+                &format!("no request `{}`", one_line(number, 20)),
+                "pelta inbox",
+            ))
         }
-        for (by, person) in &others.people {
-            if !person
-                .state
-                .asks
-                .iter()
-                .any(|ask| ask.id == id && ask.to.iter().any(|to| to == me(&project)))
-            {
-                continue;
-            }
-            let is_same = |answer: &Answer| answer.to == *by && answer.id == id;
-            let is_written = project
+        _ => {
+            return Err(cannot(
+                "two requests go by that id, so nothing was sent. One of them may be made to be taken for the other",
+                "tell your person",
+            ))
+        }
+    };
+    let what = tidy(&records.project(), words);
+    let written = Written {
+        id: id.clone(),
+        who: asker
+            .as_ref()
+            .map(|(_, name)| name.clone())
+            .unwrap_or_default(),
+        what: what.clone(),
+    };
+    let kept = records.change(|project| match asker {
+        None => project.asks.retain(|ask| ask.id != id),
+        Some((to, _)) => {
+            let is_same = |answer: &Answer| answer.to == to && answer.id == id;
+            // The hook of an agent writes the answer before the agent's own command does.
+            if project
                 .answers
                 .iter()
-                .any(|answer| is_same(answer) && answer.what == what);
-            if !is_written {
-                keep(&|project| {
-                    project.answers.retain(|answer| !is_same(answer));
-                    project.answers.push(Answer {
-                        to: by.clone(),
-                        id: id.to_string(),
-                        what: what.clone(),
-                        at: now(),
-                    });
-                })?;
+                .any(|one| is_same(one) && one.what == what)
+            {
+                return;
             }
-            return Ok((records.clone(), written(&person.state.name)));
+            project.answers.retain(|answer| !is_same(answer));
+            project.answers.push(Answer {
+                to,
+                id,
+                what,
+                at: now(),
+            });
         }
-    }
-    Err(cannot(
-        &format!("no request `{}`", one_line(id, 20)),
-        "pelta inbox",
-    ))
+    });
+    kept.map_err(|error| cannot(&error, "run the same command again"))?;
+    Ok((records, written))
 }
 
 pub fn ask(cwd: &Path, args: &[&str]) -> Outcome {
@@ -466,8 +501,8 @@ pub fn ask(cwd: &Path, args: &[&str]) -> Outcome {
         Ok(written) => sent(
             &records,
             format!(
-                "asked {} ({}): {}\nthe answer comes to your person by itself, so do not wait for it",
-                written.who, written.id, written.what
+                "asked, as {}\n> {}: {}\nthe answer comes to your person by itself, so do not wait for it",
+                written.id, written.who, written.what
             ),
         ),
         Err(outcome) => outcome,
@@ -489,7 +524,7 @@ pub fn answer(args: &[&str]) -> Outcome {
             }
             Ok((records, written)) => sent(
                 &records,
-                format!("answered {}: {}", written.who, written.what),
+                format!("answered\n> {}: {}", written.who, written.what),
             ),
             Err(outcome) => outcome,
         },
@@ -547,7 +582,7 @@ mod tests {
         assert_eq!(found("kimminsu"), Ok(vec!["3".into()]));
         assert_eq!(
             found("Kim"),
-            Err("error: more than one person here goes by `Kim`. Here are: Kim Jaewoo, Kim Minsu\nnext: pelta ask \"<one of these names>\" \"<what>\"".into())
+            Err("error: more than one person here goes by `Kim`. Here are:\n> Kim Jaewoo\n> Kim Minsu\nnext: pelta ask \"<one of these names>\" \"<what>\"".into())
         );
         assert!(found("").is_err());
     }

@@ -17,7 +17,7 @@ const MOST_SESSIONS: usize = 60;
 /// A hook that cannot write by then lets the agent carry on.
 const PATIENCE: Duration = Duration::from_millis(400);
 const FOLDERS: usize = 64;
-const TOLD: usize = 200;
+const NEW_FOR: i64 = 7 * 24 * 60 * 60;
 /// What was read of the others this recently is as good as new.
 const FRESH: i64 = 20;
 
@@ -49,6 +49,12 @@ pub struct Sharing {
     pub looked: i64,
     /// What went up last.
     pub sent: Option<State>,
+    /// The commits it may be at there: the last, and the one before in case the last never arrived.
+    pub commits: Vec<String>,
+    /// When someone else had changed it there and it was put back.
+    pub restored: i64,
+    /// The person was told that sharing is on, whoever turned it on.
+    pub announced: bool,
     /// Turned off, and what was shared is still to be taken down.
     pub ending: bool,
 }
@@ -85,6 +91,8 @@ pub struct Others {
     /// Why the last try did not work.
     pub trouble: Option<String>,
     pub people: BTreeMap<String, Person>,
+    /// How many more there are than are read.
+    pub left_out: usize,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq)]
@@ -92,6 +100,21 @@ pub struct Others {
 pub struct Person {
     pub commit: String,
     pub state: State,
+    /// When this state first came under a name that was already known.
+    pub another_of_theirs: Option<i64>,
+}
+
+impl Person {
+    /// Their name, and a word about it for a while when it is on a computer not seen before. A
+    /// name is what someone says of themselves.
+    pub fn called(&self, at: i64) -> String {
+        match self.another_of_theirs {
+            Some(since) if at - since < NEW_FOR => {
+                format!("{} (on a new computer)", self.state.name)
+            }
+            _ => self.state.name.clone(),
+        }
+    }
 }
 
 impl Project {
@@ -214,7 +237,6 @@ impl Records {
 impl Project {
     fn forget_old(&mut self) {
         let since = now() - KEPT;
-        self.told.drain(..self.told.len().saturating_sub(TOLD));
         self.sessions.retain(|_, session| session.at >= since);
         while self.sessions.len() > MOST_SESSIONS {
             let oldest = self

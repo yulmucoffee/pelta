@@ -14,6 +14,7 @@ pub mod mine;
 pub mod notes;
 pub mod overlap;
 pub mod records;
+pub mod secrets;
 pub mod shell;
 pub mod state;
 pub mod status;
