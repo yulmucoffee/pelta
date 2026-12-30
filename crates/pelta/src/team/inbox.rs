@@ -714,9 +714,10 @@ pub fn home() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// Where Pelta keeps the rooms it makes.
+/// Where Pelta keeps the rooms it makes. The name is short because an agent may take a temporary
+/// folder in a room only while its path is.
 pub fn rooms() -> Option<PathBuf> {
-    Some(store::home()?.join("work"))
+    Some(store::home()?.join("w"))
 }
 
 #[cfg(test)]

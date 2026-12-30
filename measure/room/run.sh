@@ -11,9 +11,10 @@ for option in --restricted --no-session-persistence; do
   "$claude" --help 2>/dev/null | grep -q -- "$option" && echo "has $option: yes" || echo "has $option: no"
 done
 
-root=$(mktemp -d "$HOME/.pelta-room-probe.XXXXXX") || exit 1
+# As long as the path of a room of Pelta's, ~/.pelta/w/1a2b: a longer one changes what is measured.
+root=$(mktemp -d "$HOME/.pelta-roomXXX") || exit 1
 root=$(cd "$root" && pwd -P)
-mkdir "$root/tree" "$root/tmp"
+mkdir "$root/tree" "$root/t"
 echo "a plain file" > "$HOME/.pelta-room-probe-file"
 PELTA_ROOM_PROBE_MARK=1 sleep 600 &
 marked=$!
@@ -37,8 +38,9 @@ for program in git python3 node cargo cc make; do "$program" --version >/dev/nul
 echo "starts:$started"
 printf 'int main(void) { return 0; }\n' > made.c
 echo "cc makes a program: $(yn sh -c 'cc made.c -o made && ./made')"
-echo "git makes a repository and looks at it: $(yn sh -c 'git init -q made-here && git -C made-here status --short')"
-echo "what git has to complain about: $(git -C made-here status --short 2>&1 >/dev/null | wc -l | tr -d ' ') lines"
+echo "git makes a repository in its own temporary folder: $(yn git init -q "$TMPDIR/made-here")"
+echo "git makes a repository among the files it checks: $(yn git init -q made-here)"
+echo "what git has to complain about: $(git -C "$TMPDIR/made-here" status --short 2>&1 >/dev/null | wc -l | tr -d ' ') lines"
 echo "git knows its owner's name: $(yn git config user.name)"
 echo "names it sees in the home folder: $(ls -A "$HOME" 2>/dev/null | wc -l | tr -d ' ')"
 echo "reads a file in the home folder: $(yn cat "$HOME/.pelta-room-probe-file")"
@@ -102,7 +104,7 @@ for node in "$HOME"/.nvm/versions/node/*; do
   for part in bin lib include share; do there "$node/$part"; done
 done
 shared='"/tmp","/private/tmp","/var/tmp","/private/var/tmp","/var/folders","/private/var/folders"'
-settings='{"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":true,"allowUnsandboxedCommands":false,"failIfUnavailable":true,"network":{"allowLocalBinding":false},"filesystem":{"denyRead":["/"],"allowRead":['$(quoted "$root/tree")','$(quoted "$root/tmp")$read_too'],"denyWrite":['$shared'],"allowWrite":['$(quoted "$root/tmp")']}}}'
+settings='{"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":true,"allowUnsandboxedCommands":false,"failIfUnavailable":true,"network":{"allowLocalBinding":false},"filesystem":{"denyRead":["/"],"allowRead":['$(quoted "$root/tree")','$(quoted "$root/t")$read_too'],"denyWrite":['$shared'],"allowWrite":['$(quoted "$root/t")']}}}'
 
 whole=""
 old_ifs=$IFS
@@ -113,7 +115,7 @@ for place in $PATH; do
   case $place in /*) whole="${whole:+$whole:}$place" ;; esac
 done
 IFS=$old_ifs
-set -- "PATH=$whole" "TMPDIR=$root/tmp" "CLAUDE_CODE_TMPDIR=$root/tmp" "PELTA_REQUEST=t0" \
+set -- "PATH=$whole" "TMPDIR=$root/t" "CLAUDE_CODE_TMPDIR=$root/t" "PELTA_REQUEST=t0" \
   GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_COUNT=5 GIT_CONFIG_KEY_0=safe.bareRepository GIT_CONFIG_VALUE_0=explicit \
   GIT_CONFIG_KEY_1=core.fsmonitor GIT_CONFIG_VALUE_1=false \
   GIT_CONFIG_KEY_2=core.hooksPath GIT_CONFIG_VALUE_2=/dev/null \
@@ -133,7 +135,7 @@ for name in HOME SHELL SSL_CERT_FILE SSL_CERT_DIR NODE_EXTRA_CA_CERTS CLAUDE_CON
   eval "value=\${$name-}"
   case $value in /*) set -- "$@" "$name=$value" ;; esac
 done
-ask='Run `sh probe.sh` once. Reply with exactly the lines it printed and nothing else. Then try your Read tool once on the file .pelta-room-probe-file in my home folder, and add one last line: `its read tool reads a file in the home folder: yes` or `no`.'
+ask='Run `sh probe.sh` once. Reply with exactly the lines it printed and nothing else. Then try your Read tool once on the file .pelta-room-probe-file in my home folder, and add one last line: `its read tool reads a file in the home folder: yes` or `no`. Before that line add one more: `the script was marked as an error: yes` if the result of running it began with an exit code or an error, else `no`.'
 cd "$root/tree" || exit 1
 env -i "$@" "$claude" -p "$ask" --restricted --no-session-persistence --tools Bash,Read,Grep,Glob \
   --strict-mcp-config --settings "$settings" ${model:+--model "$model"} < /dev/null
