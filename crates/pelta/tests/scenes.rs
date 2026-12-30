@@ -326,7 +326,7 @@ fn who_read_through_the_shell_can_carry_on_in_another_file() {
     let claude = world.claude("c1");
     claude.edits("src/pay.ts");
     claude.says(&["goal", "Round refunds"]);
-    claude.says(&["learned", "--rule", "Never log a card number"]);
+    let note = id_in(&claude.says(&["learned", "--rule", "Never log a card number"]));
     claude.ends("");
     let id = id_in(&claude.says(&["status"]));
 
@@ -352,7 +352,7 @@ fn who_read_through_the_shell_can_carry_on_in_another_file() {
     let status = codex.says(&["status"]);
     assert_eq!(
         status,
-        format!("{id} Codex at work on branch main, just now\n  goal: Round refunds\n  changed: src/log.ts, src/pay.ts (2 not committed)\n")
+        format!("{id} Codex at work on branch main, just now\n  goal: Round refunds\n  changed: src/log.ts, src/pay.ts (2 not committed)\nlearned here:\n{note} Never log a card number (your person told Claude Code, just now)\n")
     );
 }
 
