@@ -69,10 +69,13 @@ pub fn hook(id: &str, event: &str) {
             line: command,
             call,
         } => {
-            let program = may_start_an_agent.then(|| tree::started(command)).flatten();
-            if let Some((program, db)) = program.zip(store::open_existing()) {
+            let programs = match may_start_an_agent {
+                true => tree::started(command),
+                false => Vec::new(),
+            };
+            if let Some(db) = store::open_existing().filter(|_| !programs.is_empty()) {
                 store::at_once(&db, |db| {
-                    tree::program_started(db, agent, &at, program, call)
+                    tree::programs_started(db, agent, &at, &programs, call)
                 });
             }
             if !mentions_pelta(command) {
@@ -177,9 +180,22 @@ fn at_stake(args: &[&str]) -> String {
         ["runner", "set", name, command @ ..] if run::lifts_the_sandbox(name, command) => format!(
             "This takes `{name}` out of its sandbox when it answers a request. It may then run any command, in every project, until you run `pelta runner reset {name}`."
         ),
-        ["runner", "set", name, ..] => format!(
-            "This sets the command that answers as `{name}`, in every project, until you run `pelta runner reset {name}`. Agents that ask it get whatever that command allows."
-        ),
+        ["runner", "set", name, command @ ..] => {
+            let mut said = format!(
+                "This sets the command that answers as `{name}`, in every project, until you run `pelta runner reset {name}`. Agents that ask it get whatever that command allows."
+            );
+            if let Some(known) = agent::from_outside(name) {
+                said.push_str(&format!(
+                    " Pelta puts no limit of its own on what {} does.",
+                    known.title()
+                ));
+                if let Some(asks_less) = known.asks_less_with(command) {
+                    said.push(' ');
+                    said.push_str(asks_less);
+                }
+            }
+            said
+        }
         ["runner", "reset", name] => {
             format!("This puts `{name}` back on the command Pelta gives it.")
         }
@@ -274,6 +290,22 @@ mod tests {
         assert!(!names_a_program(
             r#"{"transcript_path":"/home/a/.claude/projects/x.jsonl","command":"ls ~/.codex"}"#
         ));
+    }
+
+    #[test]
+    fn a_person_is_told_what_a_command_for_an_agent_from_outside_leaves_unguarded() {
+        assert_eq!(
+            at_stake(&["runner", "set", "mini", "mini", "-t", "{prompt}", "-y"]),
+            "This sets the command that answers as `mini`, in every project, until you run `pelta runner reset mini`. Agents that ask it get whatever that command allows. Pelta puts no limit of its own on what mini-SWE-agent does. With `-y` it runs every command it thinks of without asking you."
+        );
+        assert_eq!(
+            at_stake(&["runner", "set", "pi", "pi", "-p", "{prompt}"]),
+            "This sets the command that answers as `pi`, in every project, until you run `pelta runner reset pi`. Agents that ask it get whatever that command allows. Pelta puts no limit of its own on what Pi does."
+        );
+        assert_eq!(
+            at_stake(&["runner", "set", "tester", "run-tests", "{prompt}"]),
+            "This sets the command that answers as `tester`, in every project, until you run `pelta runner reset tester`. Agents that ask it get whatever that command allows."
+        );
     }
 
     #[test]
