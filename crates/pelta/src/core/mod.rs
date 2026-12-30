@@ -23,6 +23,7 @@ pub mod ledger;
 pub mod nearby;
 pub mod notes;
 pub mod person;
+pub mod pulls;
 pub mod say;
 pub mod scrub;
 pub mod settle;

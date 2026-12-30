@@ -8,7 +8,7 @@ memory: what each is working on, where it left off, and what it learned.
 > priorities, GitHub issues and one project in several repositories.
 
 You keep using Claude Code, Codex and Grok as you do now. There is no account, no server, nothing running
-in the background, and no model that Pelta calls. It is one program of 1.7 MB.
+in the background, and no model that Pelta calls. It is one program of 1.8 MB.
 
 ## What changes for you
 
@@ -103,6 +103,9 @@ only when you agree. Codex runs a hook only after you allowed it: type
 Everything is in `~/.pelta`, readable by your account only. None of it leaves this computer unless you share a
 project, or have a task put on GitHub, which goes there through the `gh` you are signed in with.
 
+While the page is open, that `gh` is also asked whether the pull requests of branches GitHub already has are
+over, so that one closed without being merged does not seem to wait. `pelta issues off` stops that too.
+
 | | |
 | --- | --- |
 | A piece of work | Which agent, folder and branch, which files, when, and the goal in the agent's words |
@@ -184,7 +187,7 @@ asked, as b08b90. Codex is told when your person next speaks to it, so do not wa
 | --- | --- | --- |
 | Claude Code | a plugin, or its hooks | Yes, with real sessions: [measurements](docs/measurements.md#three-real-sessions) |
 | Codex | a plugin, or its hooks | Yes, signed in on a Mac, carrying on from Claude Code: [measurements](docs/measurements.md#codex) |
-| Grok | its hooks | Its program with a stand-in for the model |
+| Grok | its hooks | Yes, signed in on a Mac, carrying on from Claude Code: [measurements](docs/measurements.md#grok) |
 
 An agent that has no hooks can still run the commands. `pelta init AGENTS.md` adds a few lines to the
 project's `AGENTS.md` that tell it when. It then looks for itself: it is not told in the moment it

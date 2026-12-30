@@ -35,7 +35,7 @@ after each command, before each change and each file it reads, and at the start 
 
 ## Binary size
 
-1.71 MB: `pelta` with the screen's page built in, Linux x86_64, glibc. Release profile:
+1.77 MB: `pelta` with the screen's page built in, Linux x86_64, glibc. Release profile:
 `opt-level = "s"`, fat LTO, one codegen unit, `panic = "abort"`, stripped. With `opt-level = 3` it is a fifth larger, and no
 faster in the runs above.
 
@@ -110,7 +110,12 @@ shows what Codex passes on, not what a model does with it. One run, 2026-12-30, 
 - Grok also runs the hooks it finds in Claude Code's settings. Those say and write nothing there.
 - A hook that nobody waits for goes on after the program has ended. The same was seen with Claude Code
   2.1.358 and `codex-cli 0.163.0`, with a test hook that takes 3 seconds.
-- No real model has worked with it yet.
+- Signed in, on macOS, with version 0.2.3, 2026-12-30: one project, three runs, after a Claude Code session
+  had changed a file and noted a rule. Grok was told both, took the work over with `pelta later start`,
+  finished it and committed. No hook failed to load, and nothing of its work was written down as Claude
+  Code's. Checks that ended with 0 and with 1 were written down as passed and as failed.
+- In the run that took the work over Grok could also read Claude Code's own record of its session, and
+  did. So this shows that it was told, not that it needed nothing else.
 
 ## The screen
 
