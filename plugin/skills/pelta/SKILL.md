@@ -26,6 +26,6 @@ A line that begins with `Pelta:` came through a hook of this plugin. When it ask
 ## When `pelta` is not found, or knows no such command
 
 Run `~/.local/bin/pelta` instead: this program may have started before it was installed. If that is
-not there either, or `pelta --help` lacks a command of the table above, tell your person that this fetches one program of about 1.2 MB from
+not there either, or `pelta --help` lacks a command of the table above, tell your person that this fetches one program of about 1.4 MB from
 github.com/yulmucoffee/pelta into `~/.local/bin`, and once they say so run the `install.sh` that is in
 the same folder as this file, with `sh`. It takes the file only if it is the one this plugin names.
