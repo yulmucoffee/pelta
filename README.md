@@ -51,8 +51,8 @@ Or do it yourself, on macOS or Linux:
 curl -fsSL https://github.com/yulmucoffee/pelta/releases/latest/download/install.sh | sh
 ```
 
-It connects the agents that are on your computer. In Claude Code and Codex you can have it as a plugin
-instead:
+It connects the agents that are on your computer. From version 0.2.3 on you can have it as
+a plugin in Claude Code and Codex instead:
 
 ```sh
 claude plugin install pelta --marketplace yulmucoffee/pelta
