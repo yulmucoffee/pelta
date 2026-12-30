@@ -5,6 +5,7 @@ use super::agent::{self, Hooks, Moment, Reply};
 use super::ask::{is_answering, report, same_folder_name};
 use super::person;
 use super::run;
+use super::shell;
 use super::store::{self, now};
 use super::tree;
 use rusqlite::Connection;
@@ -240,12 +241,16 @@ fn mentions_pelta(command: &str) -> bool {
     words(command).any(is_pelta)
 }
 
+/// True when the line starts a person's command somewhere in it. Words that only name one, as
+/// what another program searches for or prints, are not a start: the program itself refuses
+/// whatever this misses.
 fn is_for_a_person(command: &str) -> bool {
-    let words: Vec<&str> = words(command).collect();
-    words
-        .iter()
-        .enumerate()
-        .any(|(at, word)| is_pelta(word) && person::is_theirs(&words[at + 1..]))
+    shell::commands(command).iter().any(|words| {
+        shell::program(words).is_some_and(|(name, args)| {
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            name == "pelta" && person::is_theirs(&args)
+        })
+    })
 }
 
 /// A pass is made here, for the person. An agent that ran the hook itself would be handed one.
@@ -304,6 +309,19 @@ mod tests {
             "pelta runner set claude claude -p --dangerously-skip-permissions",
             "pelta show --print",
             "pelta serve",
+            "PELTA_HOME=/tmp/x pelta init",
+            "sudo pelta init",
+            "\"pelta\" 'resume'",
+            "echo y | pelta resume",
+            "echo $(pelta resume)",
+            "if true; then pelta resume; fi",
+            "{ pelta resume; }",
+            "if pelta resume; then true; fi",
+            "until pelta resume; do sleep 1; done",
+            "sudo -n pelta init",
+            "timeout 5 pelta resume",
+            "nice -n 5 time -p pelta resume",
+            "true\npelta resume",
         ] {
             assert!(is_for_a_person(command), "{command}");
         }
@@ -313,6 +331,13 @@ mod tests {
             "pelta show",
             "pelta runner",
             "pelta ask claude \"init the database, then set it up\"",
+            "pgrep -f \"pelta serve\"",
+            "pgrep -fl pelta serve",
+            "ps aux | grep 'pelta serve' | grep -v grep",
+            "grep -rn \"pelta init\" README.md",
+            "git commit -m \"pelta resume says which loop\"",
+            "echo run pelta init; echo done",
+            "which pelta && pelta status",
         ] {
             assert!(!is_for_a_person(command), "{command}");
         }
