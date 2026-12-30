@@ -49,12 +49,30 @@ pub const PLACES: [&str; 6] = [
     "NODE_EXTRA_CA_CERTS",
 ];
 /// What git is told in a room, so that it starts nothing the commit there names.
-fn git_in_a_room() -> [(&'static str, &'static str); 3] {
+fn git_in_a_room() -> [(&'static str, &'static str); 5] {
     [
         ("safe.bareRepository", "explicit"),
         ("core.fsmonitor", "false"),
         ("core.hooksPath", hub::null_device()),
+        // git looks for these in the home folder, and where it may not look it complains.
+        ("core.excludesFile", hub::null_device()),
+        ("core.attributesFile", hub::null_device()),
     ]
+}
+
+/// Apple's own command line tools. What `/usr/bin` holds on macOS only looks up where they are,
+/// in places a room is closed to.
+const DEVELOPER_TOOLS: &str = "/Library/Developer/CommandLineTools";
+
+/// The same places, with Apple's tools themselves ahead of the programs that look them up.
+fn with_developer_tools(places: &OsStr) -> OsString {
+    let tools = Path::new(DEVELOPER_TOOLS).join("usr/bin");
+    let system = Path::new("/usr/bin");
+    let places = std::env::split_paths(places).flat_map(|place| {
+        let first = (place == system).then(|| tools.clone());
+        first.into_iter().chain([place])
+    });
+    std::env::join_paths(places).unwrap_or_default()
 }
 
 /// The places a value names in full, outside the room.
@@ -227,6 +245,7 @@ fn agent_for(room: &Room, path: &OsStr) -> Result<Closed, &'static str> {
             keeps: &[],
             keeps_places: &[],
             sets: Vec::new(),
+            told_in_a_file: None,
         });
     }
     let whole = |program: &str| run::found(program, path).filter(|program| program.is_absolute());
@@ -327,6 +346,24 @@ fn look(held: &Held, words: &str) -> Said {
             command.env(name, value);
         }
     }
+    let developer = Path::new(DEVELOPER_TOOLS);
+    if cfg!(target_os = "macos") && developer.is_dir() {
+        command
+            .env("DEVELOPER_DIR", developer)
+            .env("SDKROOT", developer.join("SDKs/MacOSX.sdk"));
+        if let Some(places) = handed_on("PATH") {
+            command.env("PATH", with_developer_tools(&places));
+        }
+    }
+    if let Some((name, words)) = closed.told_in_a_file {
+        let file = made.root.join("told");
+        if std::fs::write(&file, words).is_err() {
+            return never("agent-error");
+        }
+        command.env(name, file);
+    }
+    // Not the owner's: their name, their mail and at times a token are in it.
+    command.env("GIT_CONFIG_GLOBAL", hub::null_device());
     let told = git_in_a_room();
     command.env("GIT_CONFIG_COUNT", told.len().to_string());
     for (at, (key, value)) in told.iter().enumerate() {
@@ -430,6 +467,17 @@ mod tests {
         assert!(prompt.starts_with("A teammate of the person you work for asks you to check something in this folder, which holds the teammate's commit 1a2b3c4 (request t3, round 2 of 5)."));
         assert!(prompt.contains("\n\n> run the tests\n> pelta: pass\n\n"));
         assert!(prompt.ends_with("and answer blocked."));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn apples_tools_come_right_before_the_programs_that_look_them_up() {
+        assert_eq!(
+            with_developer_tools(OsStr::new("/opt/homebrew/bin:/usr/bin:/bin")),
+            OsString::from(
+                "/opt/homebrew/bin:/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin"
+            )
+        );
     }
 
     #[cfg(unix)]
