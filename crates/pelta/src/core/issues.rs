@@ -27,6 +27,7 @@ const MOST: usize = 50;
 const PREFIX: &str = "issue-";
 /// Anyone can open an issue in a public repository. These people are of the project.
 const OF_THE_PROJECT: &[&str] = &["OWNER", "MEMBER", "COLLABORATOR"];
+const SPOKEN_OF_AS: &[&str] = &["issue", "이슈"];
 const LABELS: &[(&str, Priority)] = &[
     ("urgent", Priority::Urgent),
     ("critical", Priority::Urgent),
@@ -110,6 +111,22 @@ impl Issues {
                 || others.is_some_and(|others| others.is_asked_as(issue.number))
         };
         of.iter().filter(|issue| !is_linked(issue)).collect()
+    }
+
+    /// Those among what is to be done here that the person's words name: the id to start each by, its
+    /// number and what it is.
+    pub fn named_in(&self, words: &str, ledger: &Ledger) -> Vec<(String, u64, String)> {
+        let to_do = |number: u64| {
+            let of_it = |work: &&Work| work.issue == number;
+            if let Some(work) = ledger.work.iter().rfind(of_it) {
+                let is_kept = matches!(work.state, State::Later | State::Waiting);
+                return is_kept.then(|| (work.id.clone(), number, work.goal.clone()));
+            }
+            let mut known = self.mine.iter().chain(&self.free);
+            let issue = known.find(|issue| issue.number == number)?;
+            Some((name(number), number, issue.title.clone()))
+        };
+        numbers_in(words).into_iter().filter_map(to_do).collect()
     }
 
     /// Whether GitHub was told that this work is done. A part of it may be what landed, so its person
@@ -216,6 +233,24 @@ fn exchange_now(desk: &Desk, issues: &mut Issues) -> Result<(), String> {
 /// The same number in another repository is another issue.
 fn name_in_full(work: &Work) -> String {
     format!("{}#{}", work.issue_in, work.issue)
+}
+
+/// The numbers in a person's words that may be of issues: `#12`, or `12` where they speak of an issue.
+fn numbers_in(words: &str) -> Vec<u64> {
+    let words = words.to_lowercase();
+    let is_of_issues = SPOKEN_OF_AS.iter().any(|name| words.contains(name));
+    words
+        .split(|c: char| !(c.is_ascii_alphanumeric() || ".#".contains(c)))
+        .filter_map(|word| {
+            let word = word.trim_end_matches('.');
+            let number = match word.strip_prefix('#') {
+                Some(number) => number,
+                None if is_of_issues => word.strip_prefix("issue").unwrap_or(word),
+                None => return None,
+            };
+            number.parse().ok()
+        })
+        .collect()
 }
 
 /// What became of linked work that GitHub was not told.

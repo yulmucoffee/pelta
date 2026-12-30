@@ -388,6 +388,13 @@ impl Hook<'_> {
                 (Some(others), Some(prompt)) => others.named_in_full(prompt),
                 _ => Vec::new(),
             };
+            if let Some(prompt) = prompt.filter(|_| can_hear && is_here) {
+                let named = Issues::of(desk).named_in(prompt, &ledger);
+                let named = named
+                    .iter()
+                    .map(|(id, number, what)| say::an_issue_is_named(id, *number, what));
+                words.extend(self.new_to_it(&ledger, named.collect()));
+            }
             if can_hear {
                 words.extend(from_teammates(desk, &ledger, is_here));
                 if let Some(work) = ledger.work_of(self.session) {
