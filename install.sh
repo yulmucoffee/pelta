@@ -1,11 +1,16 @@
 #!/bin/sh
-# Installs the latest pelta into ~/.local/bin and connects your agents. What follows `sh -s --`
-# is run as a pelta command after that.
+# Installs the latest pelta into ~/.local/bin and connects your agents. A line from a
+# teammate's invite goes on with `sh -s -- join …`, and joins their team after that.
 set -eu
 
 # Everything is inside one function that is called on the last line, so a download that was cut
 # short runs nothing.
 main() {
+  case "${1-join}" in
+    join) ;;
+    *) echo "after \`sh -s --\` this takes only \`join\`, from a teammate's invite. Nothing was installed." >&2; exit 1 ;;
+  esac
+
   repo="yulmucoffee/pelta"
   dir="${PELTA_INSTALL_DIR:-$HOME/.local/bin}"
 
