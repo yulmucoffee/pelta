@@ -5,9 +5,10 @@ const AGENTS = {
 };
 const nameOf = (agent) => (agent ? own(AGENTS, agent)?.[0] || agent : T.me);
 const colorOf = (agent) => own(AGENTS, agent || '')?.[1] || 'light-dark(#8a8a8a,#8f8f8f)';
-const TONES = { done: 'var(--green)', ship: 'var(--dim)' };
+const TONES = { done: 'var(--green)', ship: 'var(--dim)', drop: 'var(--red)' };
 const ICONS = {
   done: 'M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0M8.4 12.2l2.5 2.5 4.9-5',
+  drop: 'M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0M9 9l6 6M15 9l-6 6',
   ship: 'M8.6 14.8C9.2 9 13 4.3 20.4 3.6C19.7 11 15 14.8 9.2 15.4ZM8.8 11.3L5 11.8L7.6 8.3L11 7.8M12.7 15.2L12.2 19L15.7 16.4L16.2 13M7 16.5C5.2 17 4.4 18.5 4 20C5.5 19.6 7 18.8 7.5 17M15 9v.01',
   before: 'M14 6l-6 6 6 6',
   after: 'M10 6l6 6-6 6',
@@ -18,7 +19,9 @@ const SVG = 'http://www.w3.org/2000/svg';
 const NOW_AT = 0.73, NOW_AT_NARROW = 0.9, NEXT = 48;
 /** A line this short can still be seen, though its time would be less than a dot. */
 const SHORTEST = 6;
-const PROJECTS = 5, ROWS = 3, ROWS_OPEN = 6, YEARS = 12, ENTRIES = 8;
+const PROJECTS = 5, ROWS = 7, YEARS = 12, ENTRIES = 8, JOBS = 4;
+/** How far under its line a branch runs, and the room its two bends take. */
+const LANE = 28, BEND = 32;
 /** How long the timeline has to be still before what it shows is settled. */
 const STILL = 160;
 /** How near an edge the upright line begins to take the timeline along. */
@@ -28,7 +31,7 @@ const HOME = { open: null, settings: false };
 
 const $ = (id) => document.getElementById(id);
 /** `end` is the time that stands where now does while the timeline has not been moved. `head` is the time the upright line was put on. `near` is the span before the year, which has no other time to show. */
-const state = { ...HOME, span: TODAY, near: TODAY, end: null, head: null, by: 'project', all: false, whole: false, row: null, hover: null };
+const state = { ...HOME, span: TODAY, near: TODAY, end: null, head: null, by: 'project', all: false, whole: false, busy: false, learned: false, row: null, hover: null };
 let D = null, scene = null;
 
 function h(tag, props, ...kids) {
@@ -83,7 +86,7 @@ function moment(t) {
 }
 const isToday = (t) => dayOf(t) === dayOf(scene.now);
 const when = (t) => (isToday(t) ? clock(t) : `${monthDay(t)} ${clock(t)}`);
-const range = (a, b) => (b - a < MINUTE ? when(a) : dayOf(a) === dayOf(b) ? `${when(a)}–${clock(b)}` : `${when(a)}–${when(b)}`);
+const range = (a, b) => (b - a < MINUTE ? when(a) : dayOf(a) === dayOf(b) ? `${when(a)}–${clock(b)}` : `${when(a)}–${isToday(b) ? `${T.today} ` : ''}${when(b)}`);
 function restFor(seconds) {
   const [size, unit] = seconds >= DAY ? [DAY, 'day'] : seconds >= HOUR ? [HOUR, 'hour'] : [MINUTE, 'minute'];
   return T.rest(Math.round(seconds / size), unit);
@@ -93,12 +96,23 @@ async function post(action, body) {
   await fetch(action, { method: 'POST', body });
 }
 
+const told = () => D.projects.flatMap((project) => project.told.work.map((job) => ({ project, job })));
+const isBlocked = (job) => Boolean(job.blocked) && (job.state === 'working' || job.state === 'yours');
+/** What waits for the person comes first: a teammate's request, then what an agent is stuck on, then what is theirs to look at. */
 function headline() {
-  const asked = D.projects.flatMap((project) => (project.inbox?.asked || []).map((ask) => ({ project, ask })));
-  const [first] = asked.sort((a, b) => a.ask.at - b.ask.at);
-  if (first) return { of: first.project.name, say: T.asks(first.ask.name), sub: first.ask.what };
+  const asks = D.projects.flatMap((project) => project.told.asks.map((ask) => ({ project, ask }))).sort((a, b) => a.ask.at - b.ask.at);
+  if (asks.length) return { of: asks[0].project.name, say: T.asks(asks[0].ask.from), sub: asks[0].ask.what };
+  const mine = jobs().filter(({ job }) => !job.person), first = mine.find(({ job }) => isBlocked(job)) || mine.find(({ job }) => job.state === 'yours');
+  if (first) return { of: first.project.name, say: isBlocked(first.job) ? T.stuck : T.turn, sub: first.job.blocked || first.job.goal };
   if (D.projects.length) return { say: T.clear };
   return { say: T.connected, sub: `${T.first}: ${T.sentence}`, act: [T.copy, (button) => navigator.clipboard.writeText(T.sentence).then(() => { button.textContent = T.copied; })] };
+}
+
+/** What is going on now, and what was put off. Work left for a week is only on the timeline. */
+function jobs() {
+  const rank = ({ job }) => (isBlocked(job) ? 0 : { yours: 1, working: 2, waiting: 3 }[job.state]) + (job.person ? 4 : 0);
+  const recent = weekFrom(Date.now() / 1000);
+  return told().filter(({ job }) => job.state === 'waiting' || ((job.state === 'working' || job.state === 'yours') && job.at >= recent)).sort((a, b) => rank(a) - rank(b) || b.job.at - a.job.at);
 }
 
 const endNow = (now) => (state.span === YEAR ? now : state.end ?? now);
@@ -109,24 +123,26 @@ function place() {
   const week = groupsOf(D.projects, state.by, now), year = yearsOf(D.projects, state.by, now), isYear = state.span === YEAR;
   const scales = scalesOf(now, D.projects), scale = scales[state.span], left = scale(endNow(now)) - 1, right = left + 1 / nowAt(narrow);
   // What is older than a week has a place only while it is in view.
-  const has = (row) => row.some((line) => line.year || line.end >= weekFrom(now) || line.parts.some(([from, to]) => scale(to) > left && scale(from) < right));
-  const groups = (isYear ? year : week.map((group) => ({ ...group, rows: group.rows.filter(has), newest: group.newest.filter(has) }))).filter((group) => group.rows.length);
+  const isNear = (task) => task.end >= weekFrom(now) || (scale(task.end) > left && scale(task.start) < right), has = (row) => row.tasks.some(isNear);
+  const laneOf = (row) => (!isYear && row.branches.some(isNear) ? LANE : 0);
+  const groups = (isYear ? year : week.map((group) => ({ ...group, rows: group.rows.filter(has), whole: group.whole.filter(has) }))).filter((group) => group.rows.length);
   const opened = state.open && (groups.find((group) => group.key === state.open) || [...week, ...year].find((group) => group.key === state.open));
   if (state.open && !opened) state.open = null;
   const at = new Map(), labels = [], boxes = [];
   const lineUp = narrow ? 24 : 0;
   const put = (group, row, y, two) => {
-    for (const line of row) at.set(line.id, { y: y + lineUp, o: 1 });
-    labels.push({ key: row[0].id, row, group, two });
-    at.set(`label ${row[0].id}`, { y, o: 1 });
+    row.later = told().find(({ project, job }) => project === row.tasks[0].project && job.state === 'waiting' && job.topic && job.topic === row.tasks[0].topic)?.job.goal;
+    at.set(row.key, { y: y + lineUp, o: 1 });
+    labels.push({ key: row.key, row, group, two });
+    at.set(`label ${row.key}`, { y, o: 1 });
   };
   let height = 0, hidden = 0;
   if (opened) {
-    const rows = groups.includes(opened) ? opened.rows : [], most = state.all ? rows.length : ROWS_OPEN;
-    const gap = rows.length > ROWS_OPEN && !narrow ? 40 : 72;
-    rows.slice(0, most).forEach((row, i) => put(opened, row, 52 + i * gap, !isYear && gap === 72));
-    hidden = Math.max(0, rows.length - ROWS_OPEN);
-    height = 52 + (Math.min(rows.length, most) - 1) * gap + 52 + lineUp;
+    const rows = groups.includes(opened) ? groups.find((group) => group === opened).rows : [], gap = rows.length > ROWS && !narrow ? 40 : 64;
+    let y = 52;
+    for (const row of rows.slice(0, state.all ? undefined : ROWS)) { put(opened, row, y, !isYear && gap === 64); y += gap + laneOf(row); }
+    hidden = Math.max(0, rows.length - ROWS);
+    height = y - gap + 52 + lineUp;
   } else if (isYear) {
     const gap = narrow ? 56 : 36;
     groups.slice(0, state.all ? undefined : YEARS).forEach((group, i) => { put(group, group.rows[0], 20 + i * gap, false); height = 20 + i * gap + 28 + lineUp; });
@@ -134,8 +150,10 @@ function place() {
   } else {
     const gap = narrow ? 56 : 32;
     for (const group of groups.slice(0, state.all ? undefined : PROJECTS)) {
-      const rows = group.by === 'agent' ? group.newest.slice(0, Math.max(ROWS_OPEN, Math.floor(YEARS / groups.length))) : group.rows.slice(0, ROWS), tall = 52 + (rows.length - 1) * gap + 28 + lineUp;
-      rows.forEach((row, i) => put(group, row, height + 52 + i * gap, false));
+      const rows = (group.by === 'agent' ? group.whole : group.rows).slice(0, ROWS);
+      let y = 52;
+      for (const row of rows) { put(group, row, height + y, false); y += gap + laneOf(row); }
+      const tall = y - gap + 28 + lineUp;
       boxes.push({ key: group.key, group, tall });
       at.set(`box ${group.key}`, { y: height, o: 1 });
       height += tall + 24;
@@ -144,12 +162,10 @@ function place() {
   }
   at.set('more', { y: height, o: hidden ? 1 : 0 });
   at.set('end', { y: height + (hidden ? 40 : 0), o: 1 });
-  const lines = labels.flatMap((label) => label.row);
-  const sharing = new Map(labels.flatMap((label) => label.row.map((line) => [line.id, label.key])));
-  return { now, narrow, opened, at, labels, boxes, lines, sharing, hidden, scales, empty: !groups.length };
+  return { now, narrow, opened, at, labels, boxes, hidden, scales, empty: !groups.length };
 }
 
-const seen = { at: new Map(), lines: new Map(), labels: new Map(), boxes: new Map(), span: TODAY, end: null };
+const seen = { at: new Map(), labels: new Map(), boxes: new Map(), span: TODAY, end: null };
 let course = null, frame = 0;
 
 /** Everything goes from where it is to where it belongs together, however often that changes on the way. */
@@ -161,7 +177,6 @@ function move(ms) {
     if (!to.has(key)) to.set(key, { y: it.y, o: 0 });
   }
   for (const [key, it] of to) if (!from.has(key)) from.set(key, seen.at.size ? { y: it.y, o: 0 } : it);
-  for (const line of scene.lines) seen.lines.set(line.id, line);
   for (const label of scene.labels) seen.labels.set(label.key, label);
   for (const box of scene.boxes) seen.boxes.set(box.key, box);
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -179,20 +194,27 @@ function step(time) {
   seen.end = mix(...course.end, k);
   if (done === 1) {
     for (const key of seen.at.keys()) if (!scene.at.has(key)) seen.at.delete(key);
-    for (const [kept, prefix] of [[seen.lines, ''], [seen.labels, 'label '], [seen.boxes, 'box ']]) for (const key of kept.keys()) if (!seen.at.has(prefix + key)) kept.delete(key);
+    for (const [kept, prefix] of [[seen.labels, 'label '], [seen.boxes, 'box ']]) for (const key of kept.keys()) if (!seen.at.has(prefix + key)) kept.delete(key);
   }
   draw();
   if (done < 1) frame = requestAnimationFrame(step);
 }
 
-const widthOf = () => $('axis').clientWidth;
+/** Asked for thousands of times a frame, and only another size of the window changes it. */
+let measured = 0;
+const widthOf = () => measured;
 const nowAt = (narrow) => (narrow ? NOW_AT_NARROW : NOW_AT);
 const nowX = () => widthOf() * nowAt(scene.narrow);
 function scaled(t, span = seen.span) {
   const i = Math.min(Math.floor(span), YEAR - 1);
   return mix(scene.scales[i](t), scene.scales[i + 1](t), span - i);
 }
-const X = (t) => nowX() * (1 + scaled(t) - scaled(seen.end));
+/** Where now is and how far along the end is, worked out once for each place the timeline is in. */
+let origin = {};
+function X(t) {
+  if (origin.scene !== scene || origin.end !== seen.end || origin.span !== seen.span || origin.wide !== measured) origin = { scene, end: seen.end, span: seen.span, wide: measured, x: nowX(), along: scaled(seen.end) };
+  return origin.x * (1 + scaled(t) - origin.along);
+}
 
 /** The time that is `value` along, between the first day and now. */
 function timeOf(value, span) {
@@ -212,74 +234,112 @@ function endFor(t, x, span = seen.span) {
 /** What fades where the edge of the screen comes near. */
 const roomFor = (px) => clamp((widthOf() - X(scene.now) - px) / 24, 0, 1);
 
-/** One icon where several would touch: a release says more than the merge it holds. */
-function marksOf(lines) {
-  const rank = (mark) => (mark.kind === 'done' ? 0 : 1), kept = [];
-  const all = lines.flatMap((line) => line.marks.map((mark) => ({ ...mark, line, x: X(mark.at) })));
-  for (const mark of all.sort((a, b) => rank(b) - rank(a) || b.at - a.at)) if (mark.x >= -8 && mark.x <= widthOf() + 8 && kept.every((other) => Math.abs(other.x - mark.x) >= 26)) kept.push(mark);
+/** How far down a branch is: all the way once its two bends have room, and on its line where they have none. */
+const depthOf = (task) => (task.branch ? LANE * clamp((Math.min(X(task.end), widthOf() + BEND) - X(task.start) - BEND * 2.5) / 8, 0, 1) : 0);
+
+/** One icon where several would touch, with another behind it. A release says more than what went into it. */
+function marksOf(row) {
+  const rank = { ship: 2, drop: 1, done: 0 }, kept = [];
+  const all = row.tasks.flatMap((task) => task.marks.map((mark) => ({ ...mark, task, x: X(mark.at), deep: mark.kind === 'drop' ? depthOf(task) : 0, with: [] })));
+  for (const mark of all.sort((a, b) => rank[b.kind] - rank[a.kind] || b.at - a.at)) {
+    if (mark.x < -8 || mark.x > widthOf() + 8) continue;
+    const near = kept.find((other) => Math.abs(other.x - mark.x) < 26 && Math.abs(other.deep - mark.deep) < 12);
+    if (near) near.with.push(mark); else kept.push(mark);
+  }
   return kept;
 }
 
-/** The bend from the line a goal began on. It always leans the same way, and is left out where it has no room or would cross another line. */
-function bendOf(line, at, marks) {
-  const source = line.from && at.get(line.from.line.id), start = X(line.start);
-  if (!source || source.o < 0.5 || (line.from.line.state === 'merged' && line.from.at > line.from.line.end)) return null;
-  const { y } = at.get(line.id), rise = source.y - y, room = Math.max(X(line.end), start) - start;
-  if (!rise || room <= 20) return null;
-  const width = Math.min(clamp(Math.abs(rise) * 1.3, 24, 96), room), clear = 14 + width * 0.47;
-  const inTheWay = marks.find((mark) => mark.line === line.from.line && mark.x > start - 14 && mark.x < start + clear);
-  const x = inTheWay ? inTheWay.x - clear : start;
-  const crosses = scene.lines.some((other) => {
-    const between = at.get(other.id).y;
-    return between > Math.min(y, source.y) + 1 && between < Math.max(y, source.y) - 1 && X(other.start) < x + width && X(other.end) > x;
-  });
-  return crosses ? null : { x, y: source.y, width };
+function pathsOf(row, y) {
+  const paths = [], wide = widthOf();
+  const push = (d, span, agent, extra) => paths.push({ key: `${row.key} ${paths.length}`, d, span, agent, row, ...extra });
+  const across = (from, to, agent, depth, rest, least = SHORTEST) => {
+    const right = X(to), left = rest ? X(from) + 6 : Math.min(X(from), right - least);
+    if (right < -60 || left > wide + 60 || (rest && right - left < 0)) return;
+    push(`M${Math.max(left, -60)} ${y + depth}H${rest ? right - 3 : right}`, [from, to], agent, { rest });
+  };
+  for (const { from, to, agent, rest } of row.line) if (rest || to > from) across(from, to, agent, 0, rest); else if (!row.branches.some((task) => task.start === from || task.end === from)) across(from, to, agent, 0);
+  for (const task of row.branches) {
+    const depth = depthOf(task), own = [task.start, task.end], low = y + depth, start = X(task.start), end = X(task.end), comesBack = task.state === 'merged', k = depth / LANE;
+    if (end < -60 || start > wide + 60) continue;
+    const inner = start + BEND * k, outer = comesBack ? end - BEND * k : end;
+    if (depth) push(`M${start} ${y}C${start + BEND / 2} ${y} ${start + BEND / 2} ${low} ${inner} ${low}`, own, task.agent);
+    if (depth && comesBack) push(`M${outer} ${low}C${outer + BEND / 2} ${low} ${outer + BEND / 2} ${y} ${end} ${y}`, own, task.agent);
+    const within = (x) => clamp(x, Math.max(inner, -60), Math.min(outer, wide + 60));
+    task.parts.forEach(([from, to], i) => {
+      const left = within(X(from)), right = within(Math.max(X(to), X(from) + 3));
+      const before = i ? within(X(task.parts[i - 1][1])) : null;
+      if (i && left - before > 8) push(`M${before + 6} ${low}H${left - 3}`, own, task.agent, { rest: true });
+      if (right > left || i === 0) push(`M${left} ${low}H${Math.max(right, left + 1)}`, own, task.agent);
+    });
+    const last = within(X(task.parts.at(-1)[1]));
+    if (outer - last > 8 && (task.state === 'open' || comesBack)) push(`M${last + 6} ${low}H${outer - 3}`, own, task.agent, { rest: true });
+  }
+  return paths;
 }
 
-function pathsOf(line, at, marks) {
-  const { y, o } = at.get(line.id), bend = bendOf(line, at, marks), paths = [];
-  const begin = bend ? bend.x + bend.width : -60, X0 = (t) => Math.max(X(t), begin);
-  const push = (d, extra) => paths.push({ key: `${line.id} ${paths.length}`, d, o, line, ...extra });
-  if (bend) push(`M${bend.x} ${bend.y}C${bend.x + bend.width / 2} ${bend.y} ${bend.x + bend.width / 2} ${y} ${begin} ${y}`);
-  const rest = (a, b) => { if (X0(b) - X0(a) > 5) push(`M${X0(a) + 6} ${y}H${X0(b) - 3}`, { rest: true }); };
-  if (line.from) rest(line.start, line.parts[0][0]);
-  line.parts.forEach(([from, to], i) => {
-    if (i) rest(line.parts[i - 1][1], from);
-    const right = Math.max(X0(to), begin), least = i < line.parts.length - 1 ? 3 : line.state === 'merged' ? SHORTEST + 12 : SHORTEST;
-    if (X(to) >= begin || !bend) push(`M${Math.max(Math.min(X0(from), right - least), begin)} ${y}H${right}`);
-  });
-  const last = line.parts.at(-1)[1], left = Math.max(...scene.lines.map((other) => (other.from?.line.id === line.id && line.state === 'direct' ? other.from.at : 0)));
-  if (line.state === 'open' && !line.live) rest(last, scene.now); else if (left > last) rest(last, left);
-  if (line.state === 'open' && !scene.narrow) push(`M${X(scene.now) + 9} ${y}H${X(scene.now) + NEXT - 4}`, { next: true });
-  return paths;
+/** What a row has where now is, on its line and on a branch: an agent at work, or a branch that waits. */
+function headsOf(row) {
+  if (row.year) return [];
+  const heads = [];
+  for (const branch of [false, true]) {
+    const waiting = row.tasks.filter((task) => task.branch === branch && (task.live || task.state === 'open')), task = waiting.find((one) => one.live) || waiting[0];
+    if (task) heads.push({ key: `${row.key} ${branch}`, row, task, depth: depthOf(task), text: waiting.some((one) => one.state === 'open') ? T.merge : '' });
+  }
+  if (row.later && !heads.some((head) => !head.depth)) heads.push({ key: `${row.key} later`, row, depth: 0, text: row.later });
+  return heads;
+}
+
+const pen = document.createElement('canvas').getContext('2d'), widths = new Map();
+function widthOfText(text) {
+  if (!widths.size) pen.font = `12px ${getComputedStyle(document.body).fontFamily}`;
+  if (!widths.has(text)) widths.set(text, Math.ceil(pen.measureText(text).width));
+  return widths.get(text);
+}
+/** The names that fit over their own stretch of the line. The newest is already on the left. */
+function namesOn(row) {
+  if (scene.narrow || row.year) return [];
+  const names = [], edge = Math.min(X(scene.now), widthOf()), until = new Map([[false, edge], [true, edge]]);
+  for (const task of [...row.tasks].sort((a, b) => b.start - a.start)) {
+    const depth = depthOf(task), lane = depth > LANE / 2, x = Math.max(X(task.start) + (lane ? BEND : 0), 0), wide = widthOfText(task.title);
+    if (X(task.start) > widthOf()) continue;
+    if (X(task.end) < 0) break;
+    const room = lane ? Math.min(until.get(lane), X(task.end) - (task.state === 'merged' ? BEND : 0)) : until.get(lane);
+    if (task !== row.tasks[0] && x + wide + 12 <= room && (!task.branch || lane)) names.push({ key: `name ${task.id}`, row, task, x, depth, text: task.title });
+    until.set(lane, Math.min(until.get(lane), x));
+  }
+  return names;
 }
 
 function draw() {
   const nowLine = Math.min(X(scene.now), widthOf());
-  const at = seen.at, lines = [...seen.lines.values()].filter((line) => at.has(line.id));
-  const lit = state.hover?.row ?? (scene.opened && state.row), dim = (line) => (lit && scene.sharing.get(line.id) !== lit ? 0.5 : 1);
-  const rows = Map.groupBy(lines, (line) => scene.sharing.get(line.id) || line.id);
-  const marks = [...rows.values()].flatMap(marksOf);
+  const at = seen.at, rows = [...seen.labels.values()].map((label) => label.row).filter((row) => at.has(row.key));
+  const lit = state.hover?.row ?? (scene.opened && state.row), dim = (row) => (lit && row.key !== lit ? 0.5 : 1);
 
-  keep($('svg'), lines.flatMap((line) => pathsOf(line, at, marks)), () => s('path', {}), (el, path) => {
+  keep($('svg'), rows.flatMap((row) => pathsOf(row, at.get(row.key).y)), () => s('path', {}), (el, path) => {
     el.setAttribute('d', path.d);
-    el.setAttribute('class', path.rest ? 'rest' : path.next ? 'next' : '');
-    el.style.stroke = isUnder(path.line) ? colorOf(path.line.agent) : 'var(--rest)';
-    el.style.opacity = path.o * dim(path.line);
+    el.setAttribute('class', path.rest ? 'rest' : '');
+    el.style.stroke = isUnder(...path.span) ? colorOf(path.agent) : 'var(--rest)';
+    el.style.opacity = at.get(path.row.key).o * dim(path.row);
   });
-  keep($('marks'), marks.map((mark) => ({ ...mark, key: `${mark.line.id} ${mark.kind} ${mark.at}` })), (mark) => h('div', { class: 'mark' }, icon(mark.kind, TONES[mark.kind])), (el, mark) => {
-    const { y, o } = at.get(mark.line.id);
-    el.style.cssText = `left:${mark.x}px;top:${y}px;opacity:${o}`;
-    el.firstChild.style.opacity = dim(mark.line);
-    el.firstChild.style.color = isUnder(mark.line) ? TONES[mark.kind] : 'var(--rest)';
+  keep($('marks'), rows.flatMap((row) => marksOf(row).map((mark) => ({ ...mark, row, key: `${mark.task.id} ${mark.kind} ${mark.at}` }))), (mark) => h('div', { class: 'mark' }, icon(mark.kind, TONES[mark.kind])), (el, mark) => {
+    const { y, o } = at.get(mark.row.key);
+    el.className = `mark${mark.with.length && mark.kind !== 'ship' ? ' many' : ''}`;
+    el.style.cssText = `left:${mark.x}px;top:${y + mark.deep}px;opacity:${o};color:${isUnder(mark.task.start, mark.task.end) ? TONES[mark.kind] : 'var(--rest)'}`;
+    el.firstChild.style.cssText = `opacity:${dim(mark.row)}`;
   });
-  const heads = lines.filter((line) => !line.year && (line.live || line.state === 'open'));
-  keep($('heads'), heads.map((line) => ({ key: line.id, line })), () => h('div', {}, h('i'), h('span')), (el, { line }) => {
-    const { y, o } = at.get(line.id);
-    el.className = line.live ? 'live' : 'idle';
-    el.style.cssText = `left:${nowLine}px;top:${y}px;opacity:${o * dim(line) * roomFor(0)};--own:${isUnder(line) ? colorOf(line.agent) : 'var(--rest)'}`;
-    el.lastChild.style.opacity = roomFor(NEXT + 40);
-    el.lastChild.textContent = line.state === 'open' && roomFor(NEXT + 40) ? T.merge : '';
+  keep($('titles'), rows.flatMap(namesOn), () => h('span'), (el, name) => {
+    const { y, o } = at.get(name.row.key);
+    el.textContent = name.text;
+    el.style.cssText = `left:${name.x}px;top:${y + name.depth - (name.depth ? 21 : 27)}px;opacity:${o * dim(name.row) * (isUnder(name.task.start, name.task.end) ? 1 : ABSENT)}`;
+  });
+  const heads = rows.flatMap(headsOf);
+  keep($('heads'), heads, () => h('div', {}, h('i'), h('b'), h('span', { class: 'cut' })), (el, { row, task, depth, text }) => {
+    const { y, o } = at.get(row.key);
+    el.className = !task ? 'later' : task.live ? 'live' : 'idle';
+    el.style.cssText = `left:${nowLine}px;top:${y + depth}px;opacity:${o * dim(row) * roomFor(0)};--own:${task && isUnder(task.start, task.end) ? colorOf(task.agent) : 'var(--rest)'}`;
+    el.children[1].hidden = !task || !text || scene.narrow;
+    el.lastChild.style.cssText = `opacity:${roomFor(NEXT + 40)};max-width:${widthOf() - nowLine - NEXT - 8}px`;
+    el.lastChild.textContent = roomFor(NEXT + 40) ? text : '';
   });
 
   keep($('boxes'), [...seen.boxes.values()], (box) => h('button', { class: 'box', 'data-key': box.key }, h('span', { class: 'name cut' })), (el, box) => {
@@ -290,17 +350,17 @@ function draw() {
     el.inert = !scene.at.has(`box ${box.key}`);
   });
   keep($('names'), [...seen.labels.values()], (label) => h('button', { class: 'row', 'data-key': label.key }), (el, label) => {
-    const { y, o } = at.get(`label ${label.key}`), line = label.row[0];
-    el.style.cssText = `top:${y}px;opacity:${o * dim(line) * (isThere(line.project) ? 1 : ABSENT)}`;
-    el.className = `row${line.live ? ' live' : ''}${line.year ? ' year' : ''}`;
+    const { y, o } = at.get(`label ${label.key}`), { row } = label, [task] = row.tasks;
+    el.style.cssText = `top:${y}px;opacity:${o * dim(row) * (isThere(task.project) ? 1 : ABSENT)}`;
+    el.className = `row${row.tasks.some((one) => one.live) && !row.year ? ' live' : ''}${row.year ? ' year' : ''}`;
     el.inert = !scene.at.has(`label ${label.key}`);
     el.setAttribute('aria-pressed', String(Boolean(scene.opened) && state.row === label.key));
-    const text = labelOf(label), sign = JSON.stringify([line.agent, text]);
+    const text = labelOf(label), sign = JSON.stringify([task.agent, text]);
     if (el.sign === sign) return;
     el.sign = sign;
-    el.replaceChildren(h('span', { class: 'who' }, text.logo && logo(line.agent), h('span', { class: 'cut' }, text.who)),
-      h('span', { class: 'what' }, h('span', { class: 'title' }, h('span', { class: 'cut' }, text.title), text.status && h('span', {}, text.status)), text.more && h('small', {}, text.more)));
-    el.title = line.year ? '' : line.title;
+    el.replaceChildren(h('span', { class: 'who' }, text.logo && logo(task.agent), h('span', { class: 'cut' }, text.who)),
+      h('span', { class: 'what' }, h('span', { class: 'title' }, h('span', { class: 'cut' }, text.title)), text.more && h('small', {}, text.more)));
+    el.title = row.year ? '' : task.title;
   });
   $('now').style.cssText = `left:${nowLine}px;opacity:${roomFor(0)}`;
   $('head').hidden = !state.head || state.span === YEAR;
@@ -308,25 +368,25 @@ function draw() {
   $('time').classList.toggle('year', state.span === YEAR);
   $('area').style.height = `${at.get('end').y}px`;
   $('more').style.cssText = `top:${at.get('more').y}px;opacity:${at.get('more').o}`;
-  axis(heads.some((line) => line.state === 'open' && scene.at.has(line.id)));
+  axis(heads.some((head) => head.text && scene.at.has(head.row.key)));
 }
 
 const canMove = () => state.span !== YEAR;
 /** With the upright line in place, only what it crosses keeps its colour, and a project not yet begun is faint. */
 const isPointing = () => state.head && state.span !== YEAR;
-const isUnder = (line) => !isPointing() || (line.start <= state.head && state.head <= line.end);
+const isUnder = (from, to) => !isPointing() || (from <= state.head && state.head <= to);
 const isThere = (project) => !isPointing() || !project || project.work.hours.some(([hour]) => hour * HOUR <= state.head);
 const isSeen = (x) => x >= -1 && x <= widthOf() + 1;
-function labelOf({ row: [line], group, two }) {
-  if (line.year) {
-    const title = line.since ? T.since(monthDay(line.since)) : T.until(monthDay(line.last));
-    if (scene.opened) return { logo: true, who: nameOf(line.agent), title };
+function labelOf({ row, group, two }) {
+  const [task] = row.tasks;
+  if (row.year) {
+    const title = row.since ? T.since(monthDay(row.since)) : T.until(monthDay(row.last));
+    if (scene.opened) return { logo: true, who: nameOf(task.agent), title };
     return { logo: group.by === 'agent', who: group.project?.name || nameOf(group.agent), title };
   }
   const byAgent = group.by === 'agent';
-  const label = { logo: !byAgent, who: byAgent ? line.project.name : nameOf(line.agent), title: line.title };
-  // The end of the line already says whether a goal is merged. How an ask went is worth a word.
-  if (two) label.more = [line.tasks && T.tasks(line.tasks), own(T.work, line.state)].filter(Boolean).join(', ');
+  const label = { logo: !byAgent, who: byAgent && !scene.opened ? task.project.name : task.topic || nameOf(task.agent), title: task.title };
+  if (two) label.more = [T.tasks(row.tasks.length), own(T.work, task.state)].filter(Boolean).join(', ');
   return label;
 }
 
@@ -380,9 +440,9 @@ function logOf(group) {
   if (state.span === YEAR) {
     const weeks = D.projects.filter((project) => !group.project || project === group.project).flatMap((project) => (project.work?.weeks || []).map((week) => ({ project, week })));
     if (!group.project) return [];
-    return weeks.map(({ week: [at, title, n] }) => ({ key: `week ${at}`, at, time: monthDay(at), agent: group.rows[0][0].agent, plain: true, text: title + (n > 1 ? T.others(n - 1) : '') }));
+    return weeks.map(({ week: [at, title, n] }) => ({ key: `week ${at}`, at, time: monthDay(at), agent: group.rows[0].tasks[0].agent, plain: true, text: title + (n > 1 ? T.others(n - 1) : '') }));
   }
-  const row = state.row && group.rows.find((some) => some[0].id === state.row), of = row && new Set(row.map((line) => line.id));
+  const row = state.row && group.rows.find((some) => some.key === state.row), of = row && new Set(row.tasks.map((task) => task.id));
   const entries = [];
   for (const project of D.projects) {
     if (group.project && project !== group.project) continue;
@@ -390,11 +450,11 @@ function logOf(group) {
     const mine = (agent, id) => (group.project || agent === group.agent) && (!of || of.has(id));
     project.work?.log.forEach((entry, i) => {
       const { agent } = entry;
-      if (mine(agent, `${project.folder}|${entry.line}`)) entries.push({ key: `${project.folder} ${i} ${entry.at}`, at: entry.at, agent, name, icon: entry.state === 'merged' ? 'done' : null, text: entry.title });
+      if (mine(agent, `${project.folder}|${entry.task}`)) entries.push({ key: `${project.folder} ${i} ${entry.at}`, at: entry.at, agent, name, icon: { merged: 'done', dropped: 'drop' }[entry.state], text: entry.title });
     });
     (project.work?.releases || []).forEach((release) => {
-      const line = project.work.lines[release.line];
-      if (line && mine(line.agent, `${project.folder}|${release.line}`)) entries.push({ key: `${project.folder} ${release.name}`, at: release.at, agent: line.agent, name, icon: 'ship', text: T.release(release.name) });
+      const task = project.work.tasks[release.task];
+      if (task && mine(task.agent, `${project.folder}|${release.task}`)) entries.push({ key: `${project.folder} ${release.name}`, at: release.at, agent: task.agent, name, icon: 'ship', text: T.release(release.name) });
     });
   }
   return entries.sort((a, b) => b.at - a.at);
@@ -415,6 +475,47 @@ function log() {
   });
   $('rest').hidden = entries.length <= ENTRIES;
   $('rest').textContent = state.whole ? T.less : T.more(entries.length - ENTRIES);
+}
+
+const NOTES = 5;
+/** What was learned in the project that is open, in the log's own shape. */
+function notes() {
+  const project = scene.opened?.project, some = project && !state.settings && state.span !== YEAR ? [...project.told.notes].sort((a, b) => b.at - a.at) : [];
+  $('notes').hidden = !some.length;
+  $('notes-name').textContent = T.learned;
+  keep($('lessons'), some.slice(0, state.learned ? undefined : NOTES).map((note) => ({ key: note.id, note })), () => h('div', { class: 'entry' }), (el, { note }) => {
+    const sign = JSON.stringify([note, isToday(note.at)]);
+    if (el.sign === sign) return;
+    el.sign = sign;
+    el.replaceChildren(h('span', { class: 'when' }, when(note.at)), h('span', { class: 'who' }, logo(note.agent), h('span', { class: 'cut' }, note.person || nameOf(note.agent))),
+      h('span', { class: 'what' }, h('span', { class: 'kind' }, own(T.kinds, note.kind) || ''), h('span', { class: 'text whole' }, note.text)));
+  });
+  $('notes-rest').hidden = some.length <= NOTES;
+  $('notes-rest').textContent = state.learned ? T.less : T.more(some.length - NOTES);
+}
+
+const since = (t) => (scene.now - t < MINUTE ? T.justNow : T.ago(...(([size, unit]) => [Math.floor((scene.now - t) / size), unit])(scene.now - t >= DAY ? [DAY, 'day'] : scene.now - t >= HOUR ? [HOUR, 'hour'] : [MINUTE, 'minute'])));
+/** What the next agent would be handed: the files, how the last test went, and how the last answer began. */
+const cardOf = (job) => h('span', { class: 'card' }, job.blocked && h('span', {}, job.blocked), job.files.length > 0 && h('span', { class: 'files' }, job.files.join('\n')),
+  job.handoff?.test && h('span', {}, h('code', {}, job.handoff.test.command), ` ${job.handoff.test.passed ? T.passed : T.failed}`), job.handoff?.said && h('span', {}, job.handoff.said));
+/** The same columns as the timeline below, so the two read as one table. */
+function going() {
+  const all = state.settings ? [] : jobs();
+  $('going').hidden = !all.length;
+  keep($('jobs'), all.slice(0, state.busy ? undefined : JOBS).map((one) => ({ ...one, key: `${one.project.folder} ${one.job.id}` })), ({ key }) => h('button', { class: 'job', 'data-key': key }), (el, { key, project, job }) => {
+    el.style.opacity = scene.opened?.project && scene.opened.project !== project ? ABSENT : '';
+    const isOpen = unfolded.has(key), sign = JSON.stringify([job, isOpen, job.state === 'waiting' || since(job.at)]);
+    if (el.sign === sign) return;
+    el.sign = sign;
+    const [first] = job.files, word = isBlocked(job) ? 'blocked' : job.state;
+    el.setAttribute('aria-expanded', String(isOpen));
+    el.className = `job ${word}`;
+    el.style.setProperty('--own', colorOf(job.agent));
+    el.replaceChildren(h('span', { class: 'who' }, logo(job.agent), h('span', { class: 'cut' }, job.person || project.name)), h('span', { class: `goal${isOpen ? '' : ' cut'}` }, job.goal || job.topic),
+      h('span', { class: 'stage' }, h('i'), T.stages[word]), isOpen ? cardOf(job) : h('span', { class: 'held cut' }, first ? first.split('/').at(-1) + (job.files.length > 1 ? T.others(job.files.length - 1) : '') : job.blocked), h('span', { class: 'ago' }, job.state === 'waiting' ? '' : since(job.at)));
+  });
+  $('jobs-rest').hidden = all.length <= JOBS;
+  $('jobs-rest').textContent = state.busy ? T.less : T.more(all.length - JOBS);
 }
 
 function header() {
@@ -440,9 +541,12 @@ function render(ms = 0) {
   if (!D) return;
   scene = place();
   header();
+  going();
+  notes();
   $('time').hidden = state.settings || !D.projects.length;
   $('settings').hidden = !state.settings;
   if (state.settings) return panel();
+  measured = $('axis').clientWidth;
   $('none').hidden = !scene.empty && !(scene.opened && !scene.labels.length);
   $('none').textContent = T.nothing;
   $('more').hidden = !scene.hidden;
@@ -471,33 +575,38 @@ function hoverAt(event) {
   const label = event.target.closest?.('.row');
   if (label) return { row: label.dataset.key };
   if (x < 0) return null;
-  const near = scene.lines.map((line) => ({ line, far: Math.abs(seen.at.get(line.id).y - y) })).filter(({ far }) => far <= 14);
-  const lines = near.map(({ line }) => line);
-  if (!lines.length) return null;
-  const row = scene.sharing.get(lines[0].id), mark = marksOf(lines).find((one) => Math.abs(one.x - x) <= 13);
-  if (mark) return { row, x: mark.x, y, line: mark.line, text: wordsFor(mark), time: when(mark.at) };
-  for (const line of lines) {
-    if (x < X(line.start) - 4 || x > X(line.end) + 6) continue;
-    const i = line.parts.findIndex(([, to]) => x <= Math.max(X(to), 0) + 2), part = line.parts[i];
-    if (part && x >= X(part[0]) - 3) return { row, x, y, line, text: line.year ? labelText(line) : line.title, time: line.year ? '' : part[1] === scene.now ? T.since(when(part[0])) : range(...part) };
-    if (i === 0) return { row, x, y, line, text: T.follows(line.from.line.title), time: when(line.from.at) };
-    const from = (part ? line.parts[i - 1] : line.parts.at(-1))[1], to = part ? part[0] : line.end;
-    return { row, x, y, line, text: restFor(to - from), time: part ? (line.year ? `${monthDay(from)}–${monthDay(to)}` : range(from, to)) : T.since(when(from)) };
+  for (const label of scene.labels) {
+    const { row } = label, far = y - seen.at.get(row.key).y;
+    if (far < -14 || far > LANE + 14) continue;
+    const mark = marksOf(row).find((one) => Math.abs(one.x - x) <= 13 && Math.abs(one.deep - far) <= 14);
+    if (mark) return { row: row.key, x: mark.x, y, task: mark.task, text: wordsFor(mark), time: when(mark.at) };
+    const near = row.tasks.filter((task) => Math.abs(depthOf(task) - far) <= 12 && x >= X(task.start) - 4 && x <= Math.max(X(task.end), X(task.start) + SHORTEST) + 6);
+    const task = near.find((one) => one.parts.some(([from, to]) => x >= X(from) - 3 && x <= X(to) + 3)) || near[0];
+    if (task) {
+      const found = task.parts.findIndex(([, to]) => x <= X(to) + 3), i = found < 0 && task.end === task.last ? task.parts.length - 1 : found, part = task.parts[i];
+      if (part && x >= X(part[0]) - 4) return { row: row.key, x, y, task, year: row.year, text: row.year ? labelText(row) : task.title, time: row.year ? '' : part[1] === scene.now ? T.since(when(part[0])) : range(...part) };
+      const from = (part ? task.parts[i - 1] : task.parts.at(-1))[1], to = part ? part[0] : task.end;
+      return { row: row.key, x, y, task, year: row.year, text: row.year ? restFor(to - from) : `${task.title}\n${restFor(to - from)}`, time: row.year ? `${monthDay(from)}–${monthDay(to)}` : part ? range(from, to) : T.since(when(from)) };
+    }
+    const gap = Math.abs(far) <= 12 && row.line.find((one) => one.rest && x >= X(one.from) && x <= X(one.to));
+    if (gap) return { row: row.key, x, y, task: row.tasks[0], text: restFor(gap.to - gap.from), time: range(gap.from, gap.to) };
   }
   return null;
 }
-const labelText = (line) => (line.since ? T.since(monthDay(line.since)) : `${monthDay(line.start)}–${monthDay(line.last)}`);
+const labelText = (row) => (row.since ? T.since(monthDay(row.since)) : `${monthDay(row.start)}–${monthDay(row.last)}`);
+const MANY = 6;
 function wordsFor(mark) {
-  if (mark.kind === 'ship') return T.release(mark.text);
-  return mark.kind === 'done' ? `${mark.text} ${T.work.merged}` : mark.text;
+  const say = ({ kind, text, why }) => (kind === 'ship' ? T.release(text) : [text, kind === 'done' ? T.work.merged : T.work.dropped].join(' ') + (why ? `\n${why}` : ''));
+  const more = mark.with.length + 1 - MANY;
+  return [mark, ...mark.with].slice(0, MANY).map(say).join('\n') + (more > 0 ? `\n${T.more(more)}` : '');
 }
 function hover(found) {
   const same = found?.row === state.hover?.row;
   state.hover = found;
   $('tip').hidden = !found?.text;
   if (found?.text) {
-    const name = state.by === 'agent' || found.line.year ? found.line.project?.name || nameOf(found.line.agent) : nameOf(found.line.agent);
-    $('tip').replaceChildren(h('span', { class: 'who' }, logo(found.line.agent), name), h('span', {}, found.text), ...(found.time ? [h('small', {}, found.time)] : []));
+    const { task } = found, name = state.by === 'agent' || found.year ? task.project?.name || nameOf(task.agent) : nameOf(task.agent);
+    $('tip').replaceChildren(h('span', { class: 'who' }, logo(task.agent), name), h('span', {}, found.text), ...(found.time ? [h('small', {}, found.time)] : []));
     const left = $('lines').offsetLeft, wide = $('area').clientWidth;
     $('tip').style.left = `${clamp(left + found.x + 12, 0, wide - $('tip').offsetWidth - 8)}px`;
     $('tip').style.top = `${found.y + 18}px`;
@@ -605,6 +714,14 @@ $('names').onclick = ({ target }) => {
 };
 $('more').onclick = () => choose({ all: !state.all });
 $('rest').onclick = () => choose({ whole: !state.whole }, 0);
+$('jobs').onclick = ({ target }) => {
+  const key = target.closest('.job')?.dataset.key;
+  if (!key || String(getSelection())) return;
+  if (!unfolded.delete(key)) unfolded.add(key);
+  going();
+};
+$('jobs-rest').onclick = () => choose({ busy: !state.busy }, 0);
+$('notes-rest').onclick = () => choose({ learned: !state.learned }, 0);
 $('entries').onclick = ({ target }) => {
   const entry = target.closest('.entry');
   if (!entry || String(getSelection())) return;

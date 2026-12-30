@@ -7,12 +7,12 @@
 //! website cannot know it, and cannot reach the server under another name.
 
 mod repositories;
+mod told;
+mod topics;
 mod work;
 
-use crate::core::checkout::Checkout;
-use crate::core::mine::{self, Reader};
 use crate::core::records::{self, now, Records};
-use crate::core::{agent, apart, inbox, init, sync};
+use crate::core::{agent, apart, init, sync};
 use repositories::{Repositories, Repository};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -374,46 +374,13 @@ fn data(repositories: &[Repository]) -> Value {
     let projects: Vec<Value> = repositories
         .iter()
         .map(|repository| {
-            let mut shown = json!({
+            json!({
                 "name": repository.name, "folder": repository.folder.to_string_lossy(),
-                "work": drawn(&repository.work),
-            });
-            let records =
-                Checkout::around(&repository.folder).and_then(|checkout| Records::of(&checkout));
-            if let (Some(shown), Some(records)) = (shown.as_object_mut(), records) {
-                shown.extend(going_on(&records));
-            }
-            shown
+                "work": drawn(&repository.work), "told": repository.told,
+            })
         })
         .collect();
     json!({"version": env!("CARGO_PKG_VERSION"), "projects": projects, "links": links()})
-}
-
-/// What this person and the others are doing in a project, and what they ask of each other.
-fn going_on(records: &Records) -> serde_json::Map<String, Value> {
-    let (project, others) = (records.project(), records.others());
-    let mine: Vec<Value> = mine::work(&project, Reader::Me, now())
-        .into_iter()
-        .map(|(id, work)| {
-            let mut shown = json!(work);
-            shown["asked"] = json!(project.sessions.get(&id).map(|session| &session.asked));
-            shown
-        })
-        .collect();
-    let team: Vec<Value> = others
-        .people
-        .iter()
-        .filter(|(_, person)| !person.state.name.is_empty())
-        .map(|(id, person)| json!({"id": id, "name": person.state.name, "work": person.state.work}))
-        .collect();
-    serde_json::Map::from_iter([
-        ("shared".to_string(), json!(project.is_shared())),
-        ("read".to_string(), json!(others.read)),
-        ("trouble".to_string(), json!(others.trouble)),
-        ("mine".to_string(), json!(mine)),
-        ("team".to_string(), json!(team)),
-        ("inbox".to_string(), inbox::data(&project, &others)),
-    ])
 }
 
 fn drawn(work: &work::Work) -> Value {
@@ -421,18 +388,19 @@ fn drawn(work: &work::Work) -> Value {
         work::State::Open => "open",
         work::State::Merged => "merged",
         work::State::Direct => "direct",
+        work::State::Dropped => "dropped",
     };
     json!({
-        "lines": work.lines.iter().map(|line| json!({
-            "agent": line.agent, "title": line.title, "state": state(line.state),
-            "parts": line.parts, "from": line.from, "tasks": line.tasks,
+        "tasks": work.tasks.iter().map(|task| json!({
+            "agent": task.agent, "title": task.title, "topic": task.topic, "state": state(task.state),
+            "working": task.is_working, "parts": task.parts, "why": task.why,
         })).collect::<Vec<_>>(),
         "log": work.log.iter().map(|entry| json!({
-            "at": entry.at, "line": entry.line, "agent": entry.agent,
+            "at": entry.at, "task": entry.task, "agent": entry.agent,
             "title": entry.title, "state": state(entry.state),
         })).collect::<Vec<_>>(),
         "releases": work.releases.iter().map(|release| json!({
-            "at": release.at, "line": release.line, "name": release.name,
+            "at": release.at, "task": release.task, "name": release.name,
         })).collect::<Vec<_>>(),
         "hours": work.hours, "weeks": work.weeks,
     })

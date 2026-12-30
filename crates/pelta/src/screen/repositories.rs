@@ -1,5 +1,6 @@
 //! The repositories a person works in on this computer, found from the folders their agents ran in.
 
+use super::told::Told;
 use super::work::{self, Work};
 use crate::core::checkout::Checkout;
 use crate::core::git;
@@ -32,17 +33,19 @@ pub struct Repository {
     pub folder: PathBuf,
     pub name: String,
     pub work: Arc<Work>,
+    pub told: Told,
 }
 
 struct Read {
     refs: String,
+    told: Told,
     name: String,
     /// The same for every clone of one repository.
     origin: Option<String>,
     work: Option<Arc<Work>>,
 }
 
-/// What was read stays until a branch moves, so looking again costs one git call for each repository.
+/// What was read stays until a branch moves or an agent tells more, so looking again costs one git call for each repository.
 #[derive(Default)]
 pub struct Repositories {
     read: HashMap<PathBuf, Read>,
@@ -72,10 +75,13 @@ impl Repositories {
                     .map(|(project, folder)| {
                         scope.spawn(move || {
                             let refs = git::refs(folder)?;
-                            if read.get(project).is_some_and(|before| before.refs == refs) {
+                            let told = Told::of(folder);
+                            let is_known =
+                                |before: &Read| before.refs == refs && before.told == told;
+                            if read.get(project).is_some_and(is_known) {
                                 return None;
                             }
-                            Some((project.clone(), read_one(folder, refs, now)))
+                            Some((project.clone(), read_one(folder, refs, told, now)))
                         })
                     })
                     .collect();
@@ -108,6 +114,7 @@ impl Repositories {
                 Some(Repository {
                     name: read.name.clone(),
                     work: Arc::clone(work),
+                    told: read.told.clone(),
                     folder,
                 })
             })
@@ -115,7 +122,7 @@ impl Repositories {
     }
 }
 
-fn read_one(folder: &Path, refs: String, now: i64) -> Read {
+fn read_one(folder: &Path, refs: String, told: Told, now: i64) -> Read {
     let origin = git::origin(folder).as_deref().and_then(place);
     let name = origin
         .as_deref()
@@ -128,10 +135,11 @@ fn read_one(folder: &Path, refs: String, now: i64) -> Read {
         })
         .unwrap_or_default();
     Read {
-        work: work::read(folder, &refs, now).map(Arc::new),
+        work: work::read(folder, &refs, &told.work, now).map(Arc::new),
         origin: origin.map(|origin| origin.to_lowercase()),
         name,
         refs,
+        told,
     }
 }
 
