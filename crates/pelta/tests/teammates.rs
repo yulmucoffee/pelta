@@ -513,7 +513,7 @@ fn of_work_in_several_repositories_only_its_topic_and_the_files_here_leave() {
     );
     let said = jaewoo.claude("j1").edits("src/pay.ts");
     assert!(told(&said).ends_with("2m ago: coupons"), "{said}");
-    let line = "Pelta: Minsu is changing the same file, src/pay.ts: coupons";
+    let line = "Pelta: Minsu is changing the same file, src/pay.ts: \"coupons\"";
     assert!(seen(&said).ends_with(line), "{said}");
 }
 
