@@ -10,8 +10,10 @@ main() {
     Darwin-x86_64) target=x86_64-apple-darwin ;;
     *) echo "this build is for a Mac" >&2; exit 1 ;;
   esac
-  run=$(gh run list -R "$repo" -b claude/try-the-team -w try -s success -L 1 --json databaseId -q '.[0].databaseId')
-  [ -n "$run" ] || { echo "there is no finished build to try yet" >&2; exit 1; }
+  head=$(gh api "repos/$repo/commits/claude/try-the-team" -q .sha)
+  run=$(gh run list -R "$repo" -b claude/try-the-team -w try -e push -s success -L 20 \
+    --json databaseId,headSha -q "[.[] | select(.headSha == \"$head\")][0].databaseId // empty")
+  [ -n "$run" ] || { echo "the build of $head is not finished yet; try again in a few minutes" >&2; exit 1; }
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
   gh run download "$run" -R "$repo" -n pelta-for-mac -D "$work"
@@ -20,7 +22,7 @@ main() {
   chmod +x "$work/$target/pelta"
   mv -f "$work/$target/pelta" "$dir/pelta"
   "$dir/pelta" --help | grep -q -- "--github" || { echo "the build in $dir is not the one to try" >&2; exit 1; }
-  echo "installed the build to try in $dir (run $run)"
+  echo "installed the build to try in $dir (commit $(echo "$head" | cut -c1-7))"
   case ":$PATH:" in *":$dir:"*) ;; *) echo "add it to this terminal: export PATH=\"$dir:\$PATH\"" ;; esac
   "$dir/pelta" init
 }
