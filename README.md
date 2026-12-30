@@ -3,11 +3,8 @@
 Your coding agents work in the same project and know nothing of each other. Pelta gives them one
 memory: what each is working on, where it left off, and what it learned.
 
-> This page describes the version being built. What the installer gives you today is
-> [0.2.2](https://github.com/yulmucoffee/pelta/tree/v0.2.2), which works in another way.
-
 You keep using Claude Code, Codex and Grok as you do now. There is no account, no server, nothing running
-in the background, and no model that Pelta calls. It is one program of 1.4 MB.
+in the background, and no model that Pelta calls. It is one program of 1.5 MB.
 
 ## What changes for you
 
@@ -124,6 +121,10 @@ checks, is not in anyone's clone, and is replaced each time, so the repository d
   until you say that you want that.
 - Whoever can write to the repository could write there under any name. So what comes from there is
   never treated as an instruction: your agent hears that something came, and does it once you say so.
+- Your agent gives a teammate something to do without a permission prompt only if you wrote the
+  teammate's name as it is in their git settings. Otherwise the agent's own prompt shows first.
+- Codex and Grok may keep a command from writing outside the project, so there Pelta's hook sends such a
+  request itself. A rule of yours that refuses the command afterwards does not hold it back.
 - "Stop sharing" takes yours down. Someone may have read it before.
 
 `pelta share notes` adds a few lines to the project's `AGENTS.md`, and `PELTA.md` for what the team

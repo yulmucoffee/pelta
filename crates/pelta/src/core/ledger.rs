@@ -1,9 +1,10 @@
 //! What the journal of a project adds up to: the work, who is at it, and what was learned. Only
 //! rules that need no git are here, so a hook can bring an older ledger up to this moment itself.
 
+use super::check::known_by;
 use super::journal::{Line, What};
 use super::team::is_number;
-use super::wire::Progress;
+use super::wire::{HandedOver, Progress};
 use super::work::{code_names, id_of, is_id, Check, Note, State, Work};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -250,7 +251,15 @@ impl Ledger {
                         "" => State::Later,
                         _ => State::Waiting,
                     };
+                    let given = self.find(hands_over).map(|work| HandedOver {
+                        goal: work.goal.clone(),
+                        branch: work.branch.clone(),
+                        check: known_by(&work.check.command),
+                        passed: work.check.passed,
+                        ..HandedOver::default()
+                    });
                     self.work.push(Work {
+                        given: given.unwrap_or_default(),
                         id: id.clone(),
                         goal: goal.clone(),
                         after: after.clone(),
@@ -285,7 +294,7 @@ impl Ledger {
                     session.took_over = None;
                 }
             }
-            What::Answered { id, answer } if is_number(id) => {
+            What::Answered { id, answer, .. } if is_number(id) => {
                 let reply = Reply {
                     answer: answer.clone(),
                     at: line.at,
@@ -293,7 +302,12 @@ impl Ledger {
                 };
                 self.replies.insert(id.clone(), reply);
             }
-            What::Answered { id, answer } => self.end(id, line.at, State::Done, answer),
+            What::Answered { id, answer, by } => {
+                if let Some(work) = self.work.iter_mut().find(|work| work.id == *id) {
+                    work.answered_by.clone_from(by);
+                }
+                self.end(id, line.at, State::Done, answer);
+            }
             What::Crossed(id) => self.end(id, line.at, State::Dropped, ""),
         }
     }
@@ -371,7 +385,10 @@ impl Ledger {
         for file in files {
             if work.touched.len() < MOST_FILES || work.touched.contains_key(file) {
                 work.touched.entry(file.clone()).or_insert(line.at);
-                work.files.entry(file.clone()).or_insert(line.at);
+                if !work.files.contains_key(file) {
+                    work.files.insert(file.clone(), line.at);
+                    work.unseen.insert(file.clone());
+                }
             }
         }
         let id = work.id.clone();
@@ -418,7 +435,10 @@ impl Ledger {
         let was_left_off = work.state == State::Yours;
         for (file, since) in begun.iter().flatten() {
             work.touched.entry(file.clone()).or_insert(*since);
-            work.files.entry(file.clone()).or_insert(*since);
+            if !work.files.contains_key(file) {
+                work.files.insert(file.clone(), *since);
+                work.unseen.insert(file.clone());
+            }
         }
         if work.is_kept() {
             work.folder.clone_from(&line.folder);
@@ -629,6 +649,7 @@ mod tests {
         let answered = What::Answered {
             id: "bbbbbb".to_string(),
             answer: "It holds".to_string(),
+            by: String::new(),
         };
         let said = [
             ("one", touching("pay.ts")),

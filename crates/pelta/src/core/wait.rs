@@ -126,7 +126,9 @@ fn came(desk: &Desk, ledger: &Ledger, session: &str) -> Option<Word> {
             _ => None,
         })
         .find(|word| !told.contains(&word.key));
-    let is_answered = || of_session(ledger, session).any(Work::is_answered_by_a_person);
-    // What teammates wrote starts nothing. That an answer is there is all the agent is woken with.
-    of_its_own.or_else(|| Others::of(desk).filter(|_| is_answered())?.news(ledger))
+    // What teammates ask starts nothing. Only an answer to what this session asked does, once.
+    of_its_own.or_else(|| {
+        let others = Others::of(desk).filter(|others| others.is_answer_new(ledger, session));
+        others?.news(ledger)
+    })
 }

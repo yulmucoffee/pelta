@@ -11,7 +11,7 @@ use super::scrub::Secrets;
 use super::team::{Others, Person, UNANSWERED};
 use super::wire::{Ask, HandedOver, Progress, Shared, Stage, State, MOST_WORK, VERSION};
 use super::work::{State as Of, Work};
-use super::{cannot, commands, done, git, notes, say, tend, Outcome};
+use super::{cannot, commands, done, git, notes, tend, Outcome};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -154,8 +154,14 @@ fn turn_on(cwd: &Path, desk: &Desk, checkout: &Checkout, flags: &[&str]) -> Outc
         ""
     };
     let again = format!("pelta share on{flag}");
-    let is_an_agent = agent::running_this().next().is_some();
-    if is_an_agent && !flags.contains(&AGREED) && !say::was_asked_to_share(&desk.ledger(), now()) {
+    let sessions: Vec<String> = agent::running_this().map(|(_, session)| session).collect();
+    let is_an_agent = !sessions.is_empty();
+    // Every session here may have one, and none may be left for another command.
+    let asked = sessions
+        .iter()
+        .filter(|session| desk::take_question(session, desk));
+    let was_asked = asked.count() > 0;
+    if is_an_agent && !flags.contains(&AGREED) && !was_asked {
         return cannot(
             &format!(
                 "whether to share is your person's to decide, and they were not asked. {}",
@@ -343,6 +349,9 @@ pub fn exchange(desk: &Desk, patience: Duration) -> Result<(), String> {
         return Ok(());
     };
     let mut others = Others::even_if_stopped(desk).unwrap_or_default();
+    if others.mark.is_empty() {
+        others.mark = desk::random(16)?;
+    }
     let went = exchange_now(desk, &sharing, &mut others, at);
     match Sharing::of(desk) {
         Some(sharing) if sharing.is_on() => {
@@ -487,7 +496,7 @@ fn send(
 /// All that leaves this computer is put together here.
 fn mine(ledger: &Ledger, sharing: &Sharing, others: &Others, name: String, at: i64) -> State {
     let is_for_them = |work: &&Work| match work.state {
-        Of::Working | Of::Yours => !work.files.is_empty() || work.said > sharing.since,
+        Of::Working | Of::Yours => work.seen_files().count() > 0 || work.said > sharing.since,
         Of::Done => at - work.ended < DAY && work.to.is_empty() && work.said > sharing.since,
         _ => false,
     };
@@ -543,13 +552,16 @@ fn shared(work: &Work, since: i64, at: i64) -> Shared {
         },
         began: work.began,
         at: work.at,
-        files: work.files.clone(),
+        files: work
+            .seen_files()
+            .map(|(file, since)| (file.clone(), *since))
+            .collect(),
         more: 0,
     }
 }
 
-/// The facts of the work as they are now. Once it is over here, whoever took it on still finds
-/// what they were given.
+/// The work as it was when it was given, and its files as they are now. Once it is over here,
+/// whoever took it on still finds what they were given.
 fn handed_over(ledger: &Ledger, sharing: &Sharing, ask: &Work) -> Option<HandedOver> {
     if ask.hands_over.is_empty() {
         return None;
@@ -564,13 +576,11 @@ fn handed_over(ledger: &Ledger, sharing: &Sharing, ask: &Work) -> Option<HandedO
     let secrets = Secrets::of(&work.folder);
     Some(HandedOver {
         // Handing it over is saying it to them.
-        goal: secrets.hide(&work.goal),
-        branch: work.branch.clone(),
-        files: work.files.keys().cloned().collect(),
-        more: 0,
+        goal: secrets.hide(&ask.given.goal),
+        check: secrets.hide(&ask.given.check),
+        files: work.seen_files().map(|(file, _)| file.clone()).collect(),
         uncommitted: work.uncommitted,
-        check: secrets.hide(&work.check.command),
-        passed: work.check.passed,
+        ..ask.given.clone()
     })
 }
 
@@ -642,7 +652,9 @@ fn take_in(desk: &Desk, others: &mut Others) -> Result<(), String> {
         .filter(|work| work.is_open_with_a_person())
     {
         let answer = others.answer_to(work);
-        if let Some(answer) = answer.filter(|answer| answer.stage == Progress::Answered) {
+        if let Some((person, answer)) =
+            answer.filter(|(_, answer)| answer.stage == Progress::Answered)
+        {
             let came_of_it = match answer.what.as_str() {
                 "" => MERGED,
                 said => said,
@@ -652,6 +664,7 @@ fn take_in(desk: &Desk, others: &mut Others) -> Result<(), String> {
                 what: What::Answered {
                     id: work.id.clone(),
                     answer: came_of_it.to_string(),
+                    by: person.called(),
                 },
                 ..Line::default()
             })?;

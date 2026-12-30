@@ -116,17 +116,17 @@ fn open(others: &Others, ledger: &Ledger, place: &str, at: i64) -> Vec<String> {
     let work = ledger.work.iter().rev();
     work.filter(|work| work.is_open_with_a_person())
         .map(|work| {
-            let how = match others.answer_to(work) {
-                Some(answer) if answer.stage == Progress::Taken => {
-                    format!("taken on {}", ago(at - answer.at))
+            let (who, how) = match others.answer_to(work) {
+                Some((person, answer)) if answer.stage == Progress::Taken => {
+                    (person.called(), format!("taken on {}", ago(at - answer.at)))
                 }
-                Some(_) => "seen".to_string(),
-                None => "not seen yet".to_string(),
+                Some((person, _)) => (person.called(), "seen".to_string()),
+                None => (work.to.clone(), "not seen yet".to_string()),
             };
             let when = ago(at - work.began);
             format!(
-                "> {} to {}, {when}, {how}{place}: {}",
-                work.id, work.to, work.goal
+                "> {} to {who}, {when}, {how}{place}: {}",
+                work.id, work.goal
             )
         })
         .collect()
@@ -151,7 +151,7 @@ impl Waiting {
         for work in ledger.work.iter().rev().filter(is_answered) {
             self.answered.push(format!(
                 "> {}, {}{place}: {} (your person asked: {})",
-                work.to,
+                work.who_answered(),
                 ago(at - work.ended),
                 work.answer,
                 one_line(&work.goal, 80)
@@ -169,7 +169,7 @@ impl Waiting {
                 "> {} from {}, {}{taken}{place}: {}",
                 asked.number(),
                 asked.name,
-                ago(at - asked.ask.at),
+                ago(at - asked.at()),
                 asked.ask.what
             )];
             lines.extend(asked.ask.work.iter().flat_map(handed_over));

@@ -189,7 +189,8 @@ impl State {
         for ask in &mut self.asks {
             ask.to.truncate(MOST_ASKS);
             ask.what = one_line(&ask.what, LINE);
-            ask.at = ask.at.clamp(0, now);
+            // Kept as it came, for the answer names it. Another clock may be ahead of this one.
+            ask.at = ask.at.max(0);
             ask.work = ask.work.take().map(HandedOver::tidy);
         }
         for answer in &mut self.answers {

@@ -171,6 +171,7 @@ fn look(work: &mut Work, left: Option<&Pending>, takes_the_rest: bool, now: i64)
         }
     }
     work.files = files;
+    work.unseen.clear();
 }
 
 fn end(work: &mut Work, somewhere: Option<&Path>) -> Option<State> {

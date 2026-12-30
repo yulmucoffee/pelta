@@ -6,14 +6,14 @@ use super::agent::{self, Agent, Moment, Reply};
 use super::check::{check_in, says_it_failed};
 use super::checkout::Checkout;
 use super::commands;
-use super::desk::{now, Desk};
+use super::desk::{self, now, Desk};
 use super::journal::{Line, What};
 use super::ledger::{Ledger, TURN};
 use super::say::{self, Word};
 use super::scrub;
 use super::share;
 use super::shell;
-use super::team::Others;
+use super::team::{is_number, Others};
 use super::text::one_line;
 use super::work::{code_names, error_in, Kind, Note, State, LAST_WORDS};
 use std::collections::BTreeSet;
@@ -66,6 +66,7 @@ pub struct Hook<'a> {
 
 impl Hook<'_> {
     fn answer(&self, moment: Moment, event: &str) -> Option<serde_json::Value> {
+        desk::forget_question(self.session);
         let is_at_work = !matches!(moment, Moment::Prompted(_));
         let words = match moment {
             Moment::Started | Moment::Stepped => return None,
@@ -143,6 +144,11 @@ impl Hook<'_> {
             .into_iter()
             .filter(|word| !told.is_some_and(|told| told.contains(&word.key)))
             .collect()
+    }
+
+    fn is_told(&self, ledger: &Ledger, key: &str) -> bool {
+        let session = ledger.sessions.get(self.session);
+        session.is_some_and(|session| session.told.iter().any(|told| told == key))
     }
 
     fn editing(&self, files: &[&str], text: &str) -> Vec<Word> {
@@ -319,7 +325,12 @@ impl Hook<'_> {
         }
         let words = self.new_to_it(&ledger, words);
         line.told = keys(&words);
-        if line.what != What::Told || !words.is_empty() {
+        if command.contains("pelta") {
+            let numbers = Others::of(&desk).map(|others| others.numbers_in(output, &ledger));
+            line.told
+                .extend(numbers.into_iter().flatten().map(say::saw));
+        }
+        if line.what != What::Told || !line.told.is_empty() {
             desk.add(&line).ok()?;
         }
         Some(words)
@@ -364,14 +375,18 @@ impl Hook<'_> {
                 })
                 .collect();
             let mut words = self.new_to_it(&ledger, words);
+            let is_here = here.as_ref() == Some(desk);
+            let others = is_here.then(|| Others::of(desk)).flatten();
+            let named = match (&others, prompt) {
+                (Some(others), Some(prompt)) => others.named_in_full(prompt),
+                _ => Vec::new(),
+            };
             if can_hear {
-                let is_here = here.as_ref() == Some(desk);
                 words.extend(from_teammates(desk, &ledger, is_here));
                 if let Some(work) = ledger.work_of(self.session) {
                     let files: Vec<String> = work.files.keys().cloned().collect();
                     words.extend(self.held_by_teammates(desk, &ledger, &files));
                 }
-                let others = is_here.then(|| Others::of(desk)).flatten();
                 if let (Some(others), Some(prompt)) = (others, prompt) {
                     let is_told_now = words.iter().any(Word::is_news);
                     let open = others.still_open(&ledger, self.session);
@@ -382,13 +397,17 @@ impl Hook<'_> {
                     words.extend(self.new_to_it(&ledger, about));
                 }
             }
-            if (is_known && is_prompted) || !words.is_empty() {
+            let named = named.into_iter().map(say::named_by_the_person);
+            let named = named.filter(|key| !self.is_told(&ledger, key));
+            let mut told = keys(&words);
+            told.extend(named);
+            if (is_known && is_prompted) || !told.is_empty() {
                 let what = match is_prompted {
                     true => What::Prompted,
                     false => What::Told,
                 };
                 let mut line = self.line(None, what);
-                line.told = keys(&words);
+                line.told = told;
                 let _ = desk.add(&line);
             }
             all.extend(words);
@@ -415,7 +434,7 @@ impl Hook<'_> {
             return;
         }
         let folder = Checkout::around(self.cwd).map(|checkout| checkout.folder);
-        let words = What::Ended(one_line(words, LAST_WORDS));
+        let words = What::Ended(one_line(words, 4 * LAST_WORDS));
         let words = scrub::clean(words, folder.as_deref().unwrap_or(self.cwd));
         for desk in desks {
             let _ = desk.add(&self.line(None, words.clone()));
@@ -435,38 +454,86 @@ impl Hook<'_> {
         let asked = self.agent.say(event, Reply::Ask(&share::at_stake(line)))?;
         // Where the person is not asked, the command itself says that they have to be.
         if can_ask {
-            let checkout = Checkout::around(self.cwd)?;
-            let mut line = self.line(Some(&checkout), What::Told);
-            line.told = vec![say::asked_to_share(now())];
-            let _ = Desk::of(&checkout)?.add(&line);
+            desk::note_question(self.session, &Desk::around(self.cwd)?);
         }
         Some(asked)
     }
 
-    /// A line that runs only commands of Pelta's own runs without a question. What one of them says
-    /// is written down here too: the line may be refused for what else is in it, and an agent's
-    /// sandbox may not let the command write.
+    /// Whether a line runs only commands of Pelta's own, and such as need no question. What one of
+    /// them says is written down here too: the line may be refused for what else is in it, and an
+    /// agent's sandbox may not let the command write.
     fn is_only_ours(&self, line: &str) -> bool {
         let Some(commands) = shell::commands(line) else {
             return false;
         };
-        let is_ours: Vec<_> = commands.iter().map(|command| said_in(command)).collect();
-        let is_all_ours = is_ours.iter().all(Option::is_some) && !line.contains('|');
-        let Some(checkout) = Checkout::around(self.cwd) else {
-            return is_all_ours;
-        };
-        for said in is_ours.into_iter().flatten().flatten() {
-            let Ok((desk, said)) = commands::addressed(&checkout, said) else {
+        let mut is_all_ours = !line.contains('|');
+        let mut folder = Some(self.cwd.to_path_buf());
+        let mut all_said = Vec::new();
+        for command in commands {
+            let Some(said) = said_in(command) else {
+                is_all_ours = false;
+                folder = folder.and_then(|folder| folder_after(command, folder));
                 continue;
             };
+            let Some(said) = said else {
+                continue;
+            };
+            let checkout = folder.as_deref().and_then(Checkout::around);
+            let addressed = checkout.and_then(|checkout| {
+                let (desk, said) = commands::addressed(&checkout, said).ok()?;
+                Some((checkout, desk, said))
+            });
+            // What goes nowhere yet may go to someone once the commands before it ran.
+            is_all_ours &= addressed.is_some();
+            all_said.extend(addressed);
+        }
+        let is_let = is_all_ours
+            && all_said
+                .iter()
+                .all(|(_, desk, said)| self.needs_no_question(desk, said));
+        for (checkout, desk, said) in all_said {
             // What a teammate would get is not taken back by refusing the line afterwards.
-            if is_all_ours || !commands::is_for_teammates(&said, &desk.ledger()) {
+            if !leaves(&desk, &said) || (is_let && self.agent.shuts_its_commands_in()) {
                 let me = self.agent.name();
                 let _ = commands::note(&desk, &checkout, me, self.session, said);
             }
         }
-        is_all_ours
+        is_let
     }
+
+    /// Words to a teammate go without a question only where the person spoke of that teammate, or
+    /// where this session was shown what it answers.
+    fn needs_no_question(&self, desk: &Desk, said: &What) -> bool {
+        let is_told = |key: String| self.is_told(&desk.ledger(), &key);
+        match said {
+            What::Kept { to, person, .. } if !person.is_empty() => {
+                is_told(say::named_by_the_person(to.clone()))
+            }
+            What::Answered { id, .. } if is_number(id) => {
+                Desk::around(self.cwd).as_ref() == Some(desk) && is_told(say::saw(id.clone()))
+            }
+            _ => true,
+        }
+    }
+}
+
+/// Whether others get to read this, at once or with the next exchange.
+fn leaves(desk: &Desk, said: &What) -> bool {
+    let is_a_goal = matches!(said, What::Goal { .. });
+    commands::is_for_teammates(said, &desk.ledger()) || (is_a_goal && share::is_on(desk))
+}
+
+/// Where a line goes on after this command. `None` where only a shell could tell.
+fn folder_after(command: &str, folder: PathBuf) -> Option<PathBuf> {
+    let words = shell::plain(command).unwrap_or_default();
+    if let [cd, to] = &words[..] {
+        if cd == "cd" && !to.starts_with('-') {
+            return Some(folder.join(to)).filter(|folder| folder.is_dir());
+        }
+    }
+    let mut words = command.split(|c: char| !(c.is_alphanumeric() || c == '.'));
+    let may_move = words.any(|word| ["cd", "pushd", "popd", "eval", "source", "."].contains(&word));
+    (!may_move).then_some(folder)
 }
 
 /// What a command of Pelta's own says, if it says anything. `None` for any other command.

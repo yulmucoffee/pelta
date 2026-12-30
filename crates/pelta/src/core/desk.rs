@@ -15,6 +15,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// The name in the environment that puts all of it somewhere other than `~/.pelta`.
 const HOME: &str = "PELTA_HOME";
 const FOLDERS: usize = 64;
+/// How long a person may think about a question before its answer is not taken for one.
+const JUST_ASKED: i64 = 10 * 60;
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Desk {
@@ -162,6 +164,38 @@ impl Desk {
             }
         }
     }
+}
+
+/// Notes that the person is being asked whether the next command of this session may do something in
+/// this project. It holds for that command alone.
+pub fn note_question(session: &str, desk: &Desk) {
+    if let (Some(file), Some(name)) = (question(session), desk.at.file_name()) {
+        if file.parent().is_some_and(|dir| make_folder(dir).is_ok()) {
+            let _ = write(&file, &(name.to_string_lossy(), now()));
+        }
+    }
+}
+
+/// Whether that was asked just now. Nobody can use it a second time.
+pub fn take_question(session: &str, desk: &Desk) -> bool {
+    let Some(file) = question(session) else {
+        return false;
+    };
+    let (name, at): (String, i64) = read(&file);
+    let is_gone = std::fs::remove_file(file).is_ok();
+    let is_here = desk.at.file_name().is_some_and(|here| *here == *name);
+    is_gone && is_here && (0..=JUST_ASKED).contains(&(now() - at))
+}
+
+/// Something else happened in this session, so whatever was asked was refused or is done.
+pub fn forget_question(session: &str) {
+    if let Some(file) = question(session) {
+        let _ = std::fs::remove_file(file);
+    }
+}
+
+fn question(session: &str) -> Option<PathBuf> {
+    Some(sessions(&home()?, session).with_extension("asked"))
 }
 
 fn sessions(home: &Path, session: &str) -> PathBuf {

@@ -30,6 +30,8 @@ pub struct Others {
     /// The id of this person's own state, and the name in it.
     pub me: String,
     pub my_name: String,
+    /// Known on this computer alone, so that nobody elsewhere can tell what number a request gets.
+    pub mark: String,
     /// The project and the repository it is shared through, as people say them.
     pub project: String,
     pub place: String,
@@ -59,9 +61,12 @@ pub struct Person {
 }
 
 impl Person {
+    fn is_new(&self) -> bool {
+        self.is_new_since.is_some_and(|since| now() - since < NEW)
+    }
+
     pub fn called(&self) -> String {
-        let is_new = self.is_new_since.is_some_and(|since| now() - since < NEW);
-        match is_new {
+        match self.is_new() {
             true => format!("{} (on a new computer)", self.state.name),
             false => self.state.name.clone(),
         }
@@ -70,6 +75,7 @@ impl Person {
 
 /// Something asked of this person that they have not answered.
 pub struct Asked<'a> {
+    mark: &'a str,
     pub by: &'a str,
     pub name: String,
     pub ask: &'a Ask,
@@ -79,16 +85,22 @@ pub struct Asked<'a> {
 
 impl Asked<'_> {
     /// What it is answered to. The asker chose the id in the request, and another could choose the
-    /// same.
+    /// same. What the person agreed to is in it: with other words it is another request.
     pub fn number(&self) -> String {
-        number(self.by, self.ask)
+        let ask = self.ask;
+        let work = ask.work.as_ref();
+        let given = work.map(|work| (&work.goal, &work.branch, &work.check, work.passed));
+        let (id, at, what) = (&ask.id, ask.at, &ask.what);
+        let asked = format!("{}\n{} {id} {at}\n{what}\n{given:?}", self.mark, self.by);
+        // Twice, since words can be made up that change nothing where only one mark comes before them.
+        let mut number = short_name(&format!("{asked}\n{asked}"));
+        number.truncate(NUMBER);
+        number
     }
-}
 
-pub fn number(by: &str, ask: &Ask) -> String {
-    let mut number = short_name(&format!("{by} {} {}", ask.id, ask.at));
-    number.truncate(NUMBER);
-    number
+    pub fn at(&self) -> i64 {
+        self.ask.at.min(now())
+    }
 }
 
 pub fn is_number(word: &str) -> bool {
@@ -137,8 +149,9 @@ impl Others {
     }
 
     fn all_asked(&self) -> impl Iterator<Item = Asked<'_>> {
-        self.people.iter().flat_map(|(by, person)| {
+        self.people.iter().flat_map(move |(by, person)| {
             person.state.asks.iter().map(move |ask| Asked {
+                mark: &self.mark,
                 by,
                 name: person.called(),
                 ask,
@@ -160,7 +173,7 @@ impl Others {
                 }),
             })
             .collect();
-        asked.sort_by_key(|asked| asked.ask.at);
+        asked.sort_by_key(Asked::at);
         asked
     }
 
@@ -191,15 +204,51 @@ impl Others {
             .collect()
     }
 
-    /// What was last said of something this person asked. Only those it was put to can give one.
-    pub fn answer_to(&self, work: &Work) -> Option<&Answer> {
+    /// What was last said of something this person asked, and by whom. Only those it was put to can
+    /// give one.
+    pub fn answer_to(&self, work: &Work) -> Option<(&Person, &Answer)> {
         let of_each_computer = work.person.iter().filter_map(|id| {
-            let answers = self.people.get(id)?.state.answers.iter();
+            let person = self.people.get(id)?;
+            let answers = person.state.answers.iter();
             answers
                 .filter(|answer| answer.id == work.id && answer.asked == work.began)
                 .max_by_key(|answer| answer.stage)
+                .map(|answer| (person, answer))
         });
-        of_each_computer.max_by_key(|answer| answer.stage)
+        of_each_computer.max_by_key(|(_, answer)| answer.stage)
+    }
+
+    /// Whether what this session asked was answered and nobody was told of it yet.
+    pub fn is_answer_new(&self, ledger: &Ledger, session: &str) -> bool {
+        let heard = self.heard_in(ledger);
+        let mut answered = answered(ledger).filter(|work| work.session == session);
+        answered.any(|work| {
+            let came = self.arrived.get(&key_of_answer(work));
+            came.is_some_and(|came| *came > heard)
+        })
+    }
+
+    /// Those that it names by all of the name. A part of one may be an everyday word.
+    pub fn named_in_full(&self, text: &str) -> Vec<String> {
+        let text = text.to_lowercase();
+        let names = self.people.values().map(|person| &person.state.name);
+        let is_named = |name: &&String| {
+            name.chars().count() >= SHORTEST_NAME && has_the_name(&text, &name.to_lowercase())
+        };
+        names.filter(is_named).cloned().collect()
+    }
+
+    /// The numbers of the open requests that these words show.
+    pub fn numbers_in(&self, words: &str, ledger: &Ledger) -> Vec<String> {
+        let asked = self.asked(&ledger.replies);
+        let numbers = asked.iter().map(Asked::number);
+        numbers.filter(|number| words.contains(number)).collect()
+    }
+
+    /// Whether one of these computers came only lately to go by a name that was known already.
+    pub fn is_any_new(&self, ids: &[String]) -> bool {
+        let mut people = ids.iter().filter_map(|id| self.people.get(id));
+        people.any(Person::is_new)
     }
 
     /// Numbers what came since the last time, and lets go of what is not there any more.
@@ -210,7 +259,7 @@ impl Others {
             .map(|asked| key_of_request(&asked.number()))
             .collect();
         there.extend(answered(ledger).map(key_of_answer));
-        there.extend(self.taken_on(ledger).map(key_of_start));
+        there.extend(self.taken_on(ledger).map(|(_, work)| key_of_start(work)));
         self.heard = self.heard_in(ledger);
         self.arrived.retain(|key, _| there.contains(key));
         let mut last = self.arrived.values().copied().max().unwrap_or_default();
@@ -243,12 +292,12 @@ impl Others {
             .collect();
         let answers: Vec<(String, &str)> = answered(ledger)
             .filter(|work| is_new(&key_of_answer(work)))
-            .map(|work| (work.to.clone(), work.answer.as_str()))
+            .map(|work| (work.who_answered().to_string(), work.answer.as_str()))
             .collect();
         let started: Vec<(String, &str)> = self
             .taken_on(ledger)
-            .filter(|work| is_new(&key_of_start(work)))
-            .map(|work| (work.to.clone(), work.goal.as_str()))
+            .filter(|(_, work)| is_new(&key_of_start(work)))
+            .map(|(person, work)| (person.called(), work.goal.as_str()))
             .collect();
         let last = self.arrived.values().copied().max()?;
         (requests.len() + answers.len() + started.len() > 0).then(|| {
@@ -275,14 +324,14 @@ impl Others {
     }
 
     /// What this person asked and a teammate is doing now.
-    fn taken_on<'a>(&'a self, ledger: &'a Ledger) -> impl Iterator<Item = &'a Work> {
+    fn taken_on<'a>(&'a self, ledger: &'a Ledger) -> impl Iterator<Item = (&'a Person, &'a Work)> {
         let open = ledger
             .work
             .iter()
             .filter(|work| work.is_open_with_a_person());
-        open.filter(|work| {
-            let answer = self.answer_to(work);
-            answer.is_some_and(|answer| answer.stage == Progress::Taken)
+        open.filter_map(|work| {
+            let (person, answer) = self.answer_to(work)?;
+            (answer.stage == Progress::Taken).then_some((person, work))
         })
     }
 
@@ -522,7 +571,10 @@ mod tests {
             .state
             .answers
             .push(answer(5));
-        assert_eq!(all.answer_to(&work), Some(&answer(5)));
+        assert_eq!(
+            all.answer_to(&work).map(|(_, answer)| answer),
+            Some(&answer(5))
+        );
     }
 
     #[test]

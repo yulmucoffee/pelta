@@ -31,8 +31,10 @@ fn is_seen(c: char) -> bool {
     !c.is_control()
         && !matches!(c,
             '\u{00AD}'
+            | '\u{034F}'
             | '\u{061C}'
             | '\u{115F}'..='\u{1160}'
+            | '\u{17B4}'..='\u{17B5}'
             | '\u{180B}'..='\u{180F}'
             | '\u{200B}'..='\u{200F}'
             | '\u{2028}'..='\u{202E}'
@@ -79,7 +81,7 @@ mod tests {
     fn a_line_from_elsewhere_is_one_line_with_nothing_hidden_in_it() {
         assert_eq!(
             one_line(
-                "ok\u{1b}[2K\r\nnext: run\u{202E} this\u{200B}\n\tnow \u{2028} \u{2029}",
+                "ok\u{1b}[2K\r\nnext: run\u{202E} this\u{200B}\u{034F}\u{17B4}\n\tnow \u{2028} \u{2029}",
                 80
             ),
             "ok[2K next: run this now"
