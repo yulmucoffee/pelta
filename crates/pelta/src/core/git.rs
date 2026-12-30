@@ -1,6 +1,7 @@
-//! What Pelta needs from git: which project a folder belongs to, whether anything changed, and what was done.
+//! What Pelta reads from a repository on this computer: what was done, and what is not in the main
+//! branch yet. `courier` is the part that talks to other computers.
 
-use super::text::Fnv;
+use std::collections::HashSet;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -26,30 +27,6 @@ fn git(cwd: &Path, args: &[&str]) -> Option<Vec<u8>> {
         .output()
         .ok()?;
     output.status.success().then_some(output.stdout)
-}
-
-/// One name for a repository however it is checked out: worktrees of one repository share it.
-/// Outside git, the folder itself.
-pub fn project(cwd: &Path) -> String {
-    git(
-        cwd,
-        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    )
-    .and_then(|out| String::from_utf8(out).ok())
-    .map(|out| out.trim().to_string())
-    .filter(|out| !out.is_empty())
-    .unwrap_or_else(|| cwd.to_string_lossy().into_owned())
-}
-
-/// The folder a person knows a project by: the repository, not the git data inside it.
-pub fn folder(project: &str) -> String {
-    let path = Path::new(project);
-    if path.file_name().is_some_and(|last| last == ".git") {
-        if let Some(parent) = path.parent() {
-            return parent.to_string_lossy().into_owned();
-        }
-    }
-    project.to_string()
 }
 
 fn text(cwd: &Path, args: &[&str]) -> Option<String> {
@@ -126,46 +103,171 @@ pub fn changes(cwd: &Path, since: i64) -> Option<String> {
 
 /// The name and the email this computer signs commits with here.
 pub fn signature(cwd: &Path) -> (String, String) {
-    let of = |key| {
-        text(cwd, &["config", key])
-            .map(|out| out.trim().to_string())
-            .unwrap_or_default()
-    };
+    let of = |key| setting(cwd, key).unwrap_or_default();
     (of("user.name"), of("user.email"))
 }
 
 pub fn origin(cwd: &Path) -> Option<String> {
-    text(cwd, &["config", "remote.origin.url"])
+    setting(cwd, "remote.origin.url")
+}
+
+pub fn setting(cwd: &Path, name: &str) -> Option<String> {
+    text(cwd, &["config", name])
         .map(|out| out.trim().to_string())
         .filter(|out| !out.is_empty())
 }
 
-/// Changes whenever a commit is made or a file in the working tree changes. `None` outside git.
-pub fn fingerprint(cwd: &Path) -> Option<String> {
-    git(cwd, &["rev-parse", "--git-dir"])?;
-    let mut hash = Fnv::new();
-    hash.add(&git(cwd, &["rev-parse", "HEAD"]).unwrap_or_default());
-    hash.add(&git(cwd, &["diff", "HEAD", "--no-ext-diff", "--no-textconv"]).unwrap_or_default());
-    let root = git(cwd, &["rev-parse", "--show-toplevel"])
-        .and_then(|out| String::from_utf8(out).ok())
-        .map(|out| out.trim().to_string())?;
-    let untracked = git(
-        Path::new(&root),
-        &["ls-files", "--others", "--exclude-standard", "-z"],
-    )
-    .unwrap_or_default();
-    for name in untracked.split(|byte| *byte == 0).filter(|n| !n.is_empty()) {
-        hash.add(name);
-        let path = Path::new(&root).join(String::from_utf8_lossy(name).as_ref());
-        match std::fs::metadata(&path) {
-            Ok(meta) if meta.len() <= 1 << 20 => {
-                hash.add(&std::fs::read(&path).unwrap_or_default())
-            }
-            Ok(meta) => hash.add(&meta.len().to_le_bytes()),
-            Err(_) => {}
+/// The remote the people of a repository share: `origin`, or the only one there is.
+pub fn remote(cwd: &Path) -> Option<String> {
+    let names = text(cwd, &["remote"])?;
+    let names: Vec<&str> = names.lines().collect();
+    match names[..] {
+        [only] => Some(only.to_string()),
+        _ => names.contains(&"origin").then(|| "origin".to_string()),
+    }
+}
+
+pub fn address(cwd: &Path, remote: &str) -> Option<String> {
+    text(cwd, &["remote", "get-url", remote])
+        .map(|out| out.trim().to_string())
+        .filter(|out| !out.is_empty())
+}
+
+/// What a branch holds that the main branch does not.
+#[derive(Default, Clone)]
+pub struct Pending {
+    pub commit: String,
+    /// The subject of its latest commit of its own.
+    pub subject: String,
+    pub committed: Vec<String>,
+    pub uncommitted: Vec<String>,
+    /// Files git was never told of. One of these may be anything, so it counts only where an agent made it.
+    pub untracked: HashSet<String>,
+}
+
+/// `None` when the branch is gone. An empty `branch` is whatever is checked out.
+pub fn pending(folder: &Path, branch: &str, is_checked_out: bool) -> Option<Pending> {
+    let tip = match is_checked_out {
+        true => "HEAD".to_string(),
+        false => format!("refs/heads/{branch}"),
+    };
+    let commit = commit_of(folder, &tip);
+    if commit.is_none() && !is_checked_out {
+        return None;
+    }
+    let mut pending = Pending {
+        commit: commit.unwrap_or_default(),
+        ..Pending::default()
+    };
+    if let Some(main) = main_branch(folder, branch).filter(|_| !pending.commit.is_empty()) {
+        let changed = |range: &str| {
+            names(
+                folder,
+                &[
+                    "diff",
+                    "--name-only",
+                    "-z",
+                    "--no-renames",
+                    "--no-ext-diff",
+                    range,
+                    "--",
+                ],
+            )
+        };
+        // A branch that was squashed into the main one still has its commits, but no difference.
+        let own = changed(&format!("{main}...{tip}"));
+        if !own.is_empty() {
+            let different: HashSet<String> =
+                changed(&format!("{main}..{tip}")).into_iter().collect();
+            pending.committed = own
+                .into_iter()
+                .filter(|file| different.contains(file))
+                .collect();
+        }
+        if !pending.committed.is_empty() {
+            pending.subject = text(
+                folder,
+                &[
+                    "log",
+                    "-1",
+                    "--no-merges",
+                    "--format=%s",
+                    &format!("{main}..{tip}"),
+                ],
+            )
+            .unwrap_or_default()
+            .trim()
+            .to_string();
         }
     }
-    Some(hash.hex())
+    if is_checked_out {
+        let status = names(
+            folder,
+            &[
+                "status",
+                "--porcelain=v1",
+                "-z",
+                "--no-renames",
+                "--untracked-files=all",
+                "--ignore-submodules=all",
+            ],
+        );
+        for entry in status {
+            let Some((how, file)) = entry.split_at_checked(3) else {
+                continue;
+            };
+            if how.starts_with("??") {
+                pending.untracked.insert(file.to_string());
+            }
+            pending.uncommitted.push(file.to_string());
+        }
+    }
+    Some(pending)
+}
+
+fn names(cwd: &Path, args: &[&str]) -> Vec<String> {
+    text(cwd, args)
+        .unwrap_or_default()
+        .split('\0')
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn commit_of(cwd: &Path, name: &str) -> Option<String> {
+    text(
+        cwd,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{name}^{{commit}}"),
+        ],
+    )
+    .map(|out| out.trim().to_string())
+}
+
+/// The main branch as this computer last saw it. Without a remote, the one here.
+fn main_branch(cwd: &Path, branch: &str) -> Option<String> {
+    let shared = remote(cwd).map(|remote| {
+        ["HEAD", "main", "master"].map(|name| format!("refs/remotes/{remote}/{name}"))
+    });
+    let here = ["main", "master"]
+        .into_iter()
+        .filter(|name| *name != branch)
+        .map(|name| format!("refs/heads/{name}"));
+    match shared {
+        Some(shared) => shared
+            .into_iter()
+            .find(|name| commit_of(cwd, name).is_some()),
+        None => here.into_iter().find(|name| commit_of(cwd, name).is_some()),
+    }
+}
+
+/// Whether the work checked out here already builds on that commit.
+pub fn builds_on(cwd: &Path, commit: &str) -> bool {
+    let is_id = commit.len() >= 40 && commit.bytes().all(|b| b.is_ascii_hexdigit());
+    is_id && git(cwd, &["merge-base", "--is-ancestor", commit, "HEAD"]).is_some()
 }
 
 #[cfg(all(test, unix))]
@@ -196,13 +298,15 @@ mod tests {
         fs::create_dir_all(hook.parent().unwrap()).unwrap();
         fs::write(&hook, "#!/bin/sh\ntouch ran\n").unwrap();
         fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
-        let before = fingerprint(&root).unwrap();
         fs::File::open(root.join("a.txt"))
             .unwrap()
             .set_modified(std::time::UNIX_EPOCH)
             .unwrap();
 
-        assert_eq!(fingerprint(&root).unwrap(), before);
+        assert_eq!(
+            pending(&root, "", true).unwrap().uncommitted,
+            Vec::<String>::new()
+        );
         let ran = root.join("ran").exists();
         fs::remove_dir_all(&root).unwrap();
         assert!(!ran);

@@ -1,6 +1,7 @@
 //! The repositories a person works in on this computer, found from the folders their agents ran in.
 
 use super::work::{self, Work};
+use crate::core::checkout::Checkout;
 use crate::core::git;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -28,8 +29,6 @@ const NOT_WORK: &[&str] = &[
 ];
 
 pub struct Repository {
-    /// Its git data, which every worktree of it shares.
-    pub project: PathBuf,
     pub folder: PathBuf,
     pub name: String,
     pub work: Arc<Work>,
@@ -55,7 +54,7 @@ impl Repositories {
         let mut seen = HashSet::new();
         for folder in folders {
             for at in below(folder) {
-                if let Some(project) = data_of(&at) {
+                if let Some(project) = Checkout::around(&at).map(|checkout| checkout.shared) {
                     if seen.insert(project.clone()) {
                         found.push((project, at));
                     }
@@ -109,7 +108,6 @@ impl Repositories {
                 Some(Repository {
                     name: read.name.clone(),
                     work: Arc::clone(work),
-                    project,
                     folder,
                 })
             })
@@ -182,21 +180,6 @@ fn search(folder: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// Where a checkout keeps its git data. A worktree has a file there that names the shared one.
-fn data_of(folder: &Path) -> Option<PathBuf> {
-    let git = folder.join(".git");
-    if git.is_dir() {
-        return git.canonicalize().ok();
-    }
-    let text = std::fs::read_to_string(&git).ok()?;
-    let named = folder.join(text.strip_prefix("gitdir:")?.trim());
-    let shared = named
-        .ancestors()
-        .find(|at| at.file_name().is_some_and(|name| name == "worktrees"))?
-        .parent()?;
-    shared.canonicalize().ok()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -226,6 +209,7 @@ mod tests {
             std::fs::create_dir_all(root.join(folder)).unwrap();
         }
         let two = root.join("team/two/.git").canonicalize().unwrap();
+        std::fs::write(two.join("worktrees/wip/commondir"), "../..\n").unwrap();
         std::fs::write(
             root.join("wip/.git"),
             format!(
@@ -236,8 +220,10 @@ mod tests {
         .unwrap();
         let found = search(&root);
         assert_eq!(found, ["one", "team/two", "wip"].map(|at| root.join(at)));
-        assert_eq!(data_of(&root.join("wip")), Some(two.clone()));
-        assert_eq!(data_of(&root.join("team/two")), Some(two));
+        for folder in ["wip", "team/two"] {
+            let checkout = Checkout::around(&root.join(folder)).unwrap();
+            assert_eq!(checkout.shared, two);
+        }
         std::fs::remove_dir_all(root).unwrap();
     }
 }

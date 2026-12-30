@@ -5,11 +5,9 @@ const AGENTS = {
 };
 const nameOf = (agent) => (agent ? own(AGENTS, agent)?.[0] || agent : T.me);
 const colorOf = (agent) => own(AGENTS, agent || '')?.[1] || 'light-dark(#8a8a8a,#8f8f8f)';
-const TONES = { done: 'var(--green)', ship: 'var(--dim)', pass: 'var(--green)', fail: 'var(--red)', blocked: 'var(--amber)', unavailable: 'var(--amber)' };
-const CHECK = 'M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0M8.4 12.2l2.5 2.5 4.9-5';
-const ALERT = 'M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0M12 8v4.5M12 16v.01';
+const TONES = { done: 'var(--green)', ship: 'var(--dim)' };
 const ICONS = {
-  done: CHECK, pass: CHECK, fail: ALERT, blocked: ALERT, unavailable: ALERT,
+  done: 'M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0M8.4 12.2l2.5 2.5 4.9-5',
   ship: 'M8.6 14.8C9.2 9 13 4.3 20.4 3.6C19.7 11 15 14.8 9.2 15.4ZM8.8 11.3L5 11.8L7.6 8.3L11 7.8M12.7 15.2L12.2 19L15.7 16.4L16.2 13M7 16.5C5.2 17 4.4 18.5 4 20C5.5 19.6 7 18.8 7.5 17M15 9v.01',
   back: 'M19 12H5M11 6l-6 6 6 6',
   gear: 'M10.2 5.3L10.4 2.9L13.6 2.9L13.8 5.3L15.4 6L17.3 4.5L19.5 6.7L18 8.6L18.7 10.2L21.1 10.4L21.1 13.6L18.7 13.8L18 15.4L19.5 17.3L17.3 19.5L15.4 18L13.8 18.7L13.6 21.1L10.4 21.1L10.2 18.7L8.6 18L6.7 19.5L4.5 17.3L6 15.4L5.3 13.8L2.9 13.6L2.9 10.4L5.3 10.2L6 8.6L4.5 6.7L6.7 4.5L8.6 6ZM15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0',
@@ -83,28 +81,11 @@ async function post(action, body) {
 }
 
 function headline() {
-  const stopped = [], unavailable = [];
-  for (const project of D.projects) {
-    const last = new Map();
-    for (const request of project.requests) last.set(request.chain, request);
-    for (const request of last.values()) {
-      if (request.chain_state === 'stopped') stopped.push([project, request]);
-      else if (request.chain_state === 'open' && request.state === 'unavailable') unavailable.push([project, request]);
-    }
-  }
-  const [project, request] = stopped.at(-1) || unavailable.at(-1) || [];
-  if (!request) {
-    if (D.projects.length) return { say: T.clear };
-    return { say: T.connected, sub: `${T.first}: ${T.sentence}`, act: [T.copy, (button) => navigator.clipboard.writeText(T.sentence).then(() => { button.textContent = T.copied; })] };
-  }
-  const agent = nameOf(kind(request.agent)), said = lastLine(request.answer);
-  return {
-    of: project.name,
-    say: request.state === 'fail' ? T.rounds(agent) : request.state === 'blocked' ? T.blocked(agent) : T.unavailable(agent),
-    // Pelta's own words stand alone. What an agent said is always shown as said by it.
-    sub: request.note || (said && `${agent}: ${said}`),
-    act: request.chain_state === 'stopped' && [T.resume, () => post('resume', `r${request.id}`)],
-  };
+  const asked = D.projects.flatMap((project) => (project.inbox?.asked || []).map((ask) => ({ project, ask })));
+  const [first] = asked.sort((a, b) => a.ask.at - b.ask.at);
+  if (first) return { of: first.project.name, say: T.asks(first.ask.name), sub: first.ask.what };
+  if (D.projects.length) return { say: T.clear };
+  return { say: T.connected, sub: `${T.first}: ${T.sentence}`, act: [T.copy, (button) => navigator.clipboard.writeText(T.sentence).then(() => { button.textContent = T.copied; })] };
 }
 
 /** Where each thing belongs now. What moves there and how is `move`'s part. */
@@ -231,19 +212,7 @@ function pathsOf(line, at, marks) {
   const last = line.parts.at(-1)[1], left = Math.max(...scene.lines.map((other) => (other.from?.line.id === line.id && line.state === 'direct' ? other.from.at : 0)));
   if (line.state === 'open' && !line.live) rest(last, scene.now); else if (left > last) rest(last, left);
   if (line.state === 'open' && !scene.narrow) push(`M${nowX() + 9} ${y}H${nowX() + NEXT - 4}`, { next: true });
-  for (const talk of line.talks) {
-    const asker = at.get(line.under.id);
-    if (!asker) continue;
-    const slope = Math.min(12, Math.max(4, (X(talk.answered || scene.now) - X(talk.asked)) / 2));
-    push(`M${X(talk.asked) - slope} ${asker.y}L${X(talk.asked)} ${y}`, { talk: true, agent: line.under.agent });
-    if (talk.answered) push(`M${X(talk.answered)} ${y}L${X(talk.answered) + slope} ${asker.y}`, { talk: true });
-  }
   return paths;
-}
-
-function statusOf(line) {
-  if (line.under) return own(T.state, line.answer) || line.answer;
-  return line.waits ? T.waits[line.waits] : own(T.work, line.state);
 }
 
 function draw() {
@@ -254,7 +223,7 @@ function draw() {
 
   keep($('svg'), lines.flatMap((line) => pathsOf(line, at, marks)), () => s('path', {}), (el, path) => {
     el.setAttribute('d', path.d);
-    el.setAttribute('class', path.rest ? 'rest' : path.next ? 'next' : path.talk ? 'talk' : '');
+    el.setAttribute('class', path.rest ? 'rest' : path.next ? 'next' : '');
     el.style.stroke = colorOf(path.agent ?? path.line.agent);
     el.style.opacity = path.o * dim(path.line);
   });
@@ -305,8 +274,7 @@ function labelOf({ row: [line], group, two }) {
   const byAgent = group.by === 'agent';
   const label = { logo: !byAgent, who: byAgent ? line.project.name : nameOf(line.agent), title: line.title };
   // The end of the line already says whether a goal is merged. How an ask went is worth a word.
-  if (two) label.more = [line.tasks && T.tasks(line.tasks), statusOf(line)].filter(Boolean).join(', ');
-  else if (line.under || line.waits) label.status = statusOf(line);
+  if (two) label.more = [line.tasks && T.tasks(line.tasks), own(T.work, line.state)].filter(Boolean).join(', ');
   return label;
 }
 
@@ -355,21 +323,13 @@ function logOf(group) {
     const name = group.project ? null : project.name;
     const mine = (agent, id) => (group.project || agent === group.agent) && (!of || of.has(id));
     project.work?.log.forEach((entry, i) => {
-      const agent = kind(entry.agent);
+      const { agent } = entry;
       if (mine(agent, `${project.folder}|${entry.line}`)) entries.push({ key: `${project.folder} ${i} ${entry.at}`, at: entry.at, agent, name, icon: entry.state === 'merged' ? 'done' : null, text: entry.title });
     });
     (project.work?.releases || []).forEach((release) => {
       const line = project.work.lines[release.line];
-      if (line && mine(kind(line.agent), `${project.folder}|${release.line}`)) entries.push({ key: `${project.folder} ${release.name}`, at: release.at, agent: kind(line.agent), name, icon: 'ship', text: T.release(release.name) });
+      if (line && mine(line.agent, `${project.folder}|${release.line}`)) entries.push({ key: `${project.folder} ${release.name}`, at: release.at, agent: line.agent, name, icon: 'ship', text: T.release(release.name) });
     });
-    for (const line of group.rows.flat()) {
-      if (!line.under || line.project !== project || (of && !of.has(line.id) && !of.has(line.under.id))) continue;
-      for (const request of project.requests) {
-        if (kind(request.agent) !== line.agent || !line.talks.some((talk) => talk.asked === request.asked)) continue;
-        entries.push({ key: `${project.folder} ask ${request.id}`, at: request.asked, agent: line.under.agent, to: line.agent, name, text: request.body });
-        if (request.answered) entries.push({ key: `${project.folder} answer ${request.id}`, at: request.answered, agent: line.agent, to: line.under.agent, name, icon: request.state, text: [request.note && `Pelta: ${request.note}`, request.answer].filter(Boolean).join('\n') || T.state[request.state] });
-      }
-    }
   }
   return entries.sort((a, b) => b.at - a.at);
 }
@@ -383,8 +343,8 @@ function log() {
     const sign = JSON.stringify([entry, isToday(entry.at)]);
     if (el.sign === sign) return;
     el.sign = sign;
-    const who = entry.name ? [h('span', { class: 'cut' }, entry.name)] : [logo(entry.agent), nameOf(entry.agent), entry.to !== undefined && h('span', {}, '›'), entry.to !== undefined && logo(entry.to)];
-    el.replaceChildren(h('span', { class: 'when' }, entry.time || when(entry.at)), h('span', { class: 'who' }, ...who.filter(Boolean)),
+    const who = entry.name ? [h('span', { class: 'cut' }, entry.name)] : [logo(entry.agent), nameOf(entry.agent)];
+    el.replaceChildren(h('span', { class: 'when' }, entry.time || when(entry.at)), h('span', { class: 'who' }, ...who),
       h('span', { class: 'what' }, entry.icon ? icon(entry.icon, TONES[entry.icon]) : !entry.plain && h('i', { class: 'bullet' }), h('span', { class: `text${unfolded.has(entry.key) ? ' whole' : ''}` }, entry.text)));
   });
   $('rest').hidden = entries.length <= ENTRIES;
@@ -423,18 +383,14 @@ function render(ms = 0) {
 }
 
 function panel() {
-  const sign = JSON.stringify([D.agents, D.links]);
+  const sign = JSON.stringify(D.links);
   if ($('settings').sign === sign) return;
   $('settings').sign = sign;
   const rows = [h('h2', {}, T.agents)];
-  for (const agent of D.agents || []) {
-    const status = !agent.trouble ? T.ready : own(T, agent.trouble) || agent.trouble;
-    rows.push(h('div', { class: 'setting' }, h('span', {}, nameOf(kind(agent.name))), h('span', { class: 'cut' }, status, agent.command && ' ', agent.command && h('code', {}, agent.command))));
-  }
   for (const [agent, link] of Object.entries(D.links || {})) {
     if (link === 'not installed') continue;
     const on = link === 'connected';
-    rows.push(h('div', { class: 'setting' }, h('span', {}, T.hooks(nameOf(kind(agent)))), h('span', {}, on ? T.on : T.off),
+    rows.push(h('div', { class: 'setting' }, h('span', {}, T.hooks(nameOf(agent))), h('span', {}, on ? T.on : T.off),
       h('button', { class: 'act', onclick: () => post(on ? 'disconnect' : 'connect', agent) }, on ? T.disconnect : T.connect)));
   }
   $('settings').replaceChildren(...rows);
@@ -464,7 +420,7 @@ function hoverAt(event) {
 const labelText = (line) => (line.since ? T.since(monthDay(line.since)) : `${monthDay(line.start)}–${monthDay(line.last)}`);
 function wordsFor(mark) {
   if (mark.kind === 'ship') return T.release(mark.text);
-  return mark.kind === 'done' ? `${mark.text} ${T.work.merged}` : [T.state[mark.kind], mark.text].filter(Boolean).join(': ');
+  return mark.kind === 'done' ? `${mark.text} ${T.work.merged}` : mark.text;
 }
 function hover(found) {
   const same = found?.row === state.hover?.row;

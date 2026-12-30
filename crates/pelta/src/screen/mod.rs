@@ -1,7 +1,7 @@
 //! The screen a person opens: a page served to this computer only, for as long as it is open.
 //!
 //! `pelta show` starts a small server on its own and opens the browser at it. The server pushes
-//! the store to the page whenever it changes, and ends by itself once the page is closed.
+//! what is recorded to the page whenever it changes, and ends by itself once the page is closed.
 //!
 //! The page can change settings, so the address carries a secret made for this run. Another
 //! website cannot know it, and cannot reach the server under another name.
@@ -9,19 +9,19 @@
 mod repositories;
 mod work;
 
-use crate::core::store::{self, now};
-use crate::core::{agent, ask, git, init, person, run};
+use crate::core::checkout::Checkout;
+use crate::core::mine::{self, Reader};
+use crate::core::records::{self, now, Records};
+use crate::core::{agent, apart, inbox, init, sync};
 use repositories::{Repositories, Repository};
-use rusqlite::Connection;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 const PAGE: &str = include_str!("view.html");
 /// The page is one file: it names each part where it belongs, and gets the part in that place.
@@ -42,30 +42,25 @@ const LOGOS: [(&str, &str); 3] = [
         include_str!("logos/antigravity.svg"),
     ),
 ];
-const WEEK: i64 = 7 * 24 * 60 * 60;
-const FOLDERS: usize = 64;
 const LOOK: Duration = Duration::from_millis(500);
-/// Commits are not in the store, so the repositories are looked at this often too.
+/// Commits are not in the records, so the repositories are looked at this often too.
 const REPOSITORIES_FOR: Duration = Duration::from_secs(15);
 /// How long the server outlives its last page. Long enough for a reload, and for the browser to start.
 const AFTER_LAST_PAGE: Duration = Duration::from_secs(6);
 const BEFORE_FIRST_PAGE: Duration = Duration::from_secs(60);
-/// Asking each agent's program whether its owner is signed in starts that program, so not on every redraw.
-const AGENTS_FOR: Duration = Duration::from_secs(60);
 const REQUEST_LIMIT: u64 = 16 * 1024;
 
 /// The address comes back through a pipe, so Pelta never writes it down. The browser that opens it
-/// is given it, as any page's address is. `serve` is a person's call, and the pass lets this one start.
-pub fn start(db: &Connection) -> Result<String, String> {
+/// is given it, as any page's address is.
+pub fn start() -> Result<String, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let once = person::pass(db, &["serve"]).ok_or("the screen did not start")?;
     let mut command = Command::new(exe);
     command
-        .args(["serve", person::PASS_FLAG, &once])
+        .arg("serve")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    run::on_its_own(&mut command);
+    apart::on_its_own(&mut command);
     let mut child = command.spawn().map_err(|e| e.to_string())?;
     let mut address = String::new();
     if let Some(out) = child.stdout.take() {
@@ -112,7 +107,7 @@ struct Server {
     host: String,
     secret: String,
     pages: AtomicUsize,
-    /// Set when the person did something here: what it changed may be outside the store.
+    /// Set when the person did something here: what it changed may be outside the records.
     acted: AtomicBool,
     /// What the page shows, and a count that goes up each time it changes.
     shown: Mutex<(u64, Arc<String>)>,
@@ -127,7 +122,7 @@ pub fn serve() {
     let Ok(port) = listener.local_addr().map(|address| address.port()) else {
         return;
     };
-    let Ok(secret) = store::random(16) else {
+    let Ok(secret) = records::random(16) else {
         return;
     };
     let server = Arc::new(Server {
@@ -152,11 +147,7 @@ pub fn serve() {
 }
 
 fn watch(server: &Server) {
-    let Ok(db) = store::open() else {
-        std::process::exit(1);
-    };
-    let mut seen_version = -1;
-    let mut agents: Option<(Instant, Value)> = None;
+    let mut seen_version = None;
     let mut repositories = Repositories::default();
     let mut found: Option<(Instant, Vec<Repository>)> = None;
     let mut alone_since = Instant::now();
@@ -175,37 +166,27 @@ fn watch(server: &Server) {
             std::process::exit(0);
         }
 
-        let version: i64 = db
-            .query_row("PRAGMA data_version", [], |row| row.get(0))
-            .unwrap_or(0);
+        let version = Some(changed_at());
         let is_old = found
             .as_ref()
             .is_none_or(|(at, _)| at.elapsed() > REPOSITORIES_FOR);
         if is_old {
-            let looked = repositories.look(&folders(&db), now());
+            let looked = repositories.look(&records::folders(), now());
             found = Some((Instant::now(), looked));
-        }
-        // The agents' programs are slow to answer, so the page is drawn once before they are asked.
-        let asks_agents = seen_version != -1
-            && agents
-                .as_ref()
-                .is_none_or(|(at, _)| at.elapsed() > AGENTS_FOR);
-        if asks_agents {
-            agents = Some((Instant::now(), agents_now(&db)));
+            for records in Records::all() {
+                let project = records.project();
+                if project.is_shared() && now() - project.synced >= sync::EVERY {
+                    sync::start(&records);
+                }
+            }
         }
         let acted = server.acted.swap(false, Ordering::SeqCst);
-        if version != seen_version || is_old || asks_agents || acted {
+        if version != seen_version || is_old || acted {
             seen_version = version;
-            let agents = agents.as_ref().map(|(_, agents)| agents.clone());
             let repositories = found
                 .as_ref()
                 .map(|(_, repositories)| repositories.as_slice());
-            let text = data(
-                &db,
-                agents.unwrap_or_default(),
-                repositories.unwrap_or_default(),
-            )
-            .to_string();
+            let text = data(repositories.unwrap_or_default()).to_string();
             if let Ok(mut shown) = server.shown.lock() {
                 if *shown.1 != text {
                     *shown = (shown.0 + 1, Arc::new(text));
@@ -215,6 +196,15 @@ fn watch(server: &Server) {
         }
         std::thread::sleep(LOOK);
     }
+}
+
+/// When each project's records last changed.
+fn changed_at() -> Vec<Option<SystemTime>> {
+    Records::all()
+        .iter()
+        .flat_map(|records| ["project.json", "others.json"].map(|file| records.at.join(file)))
+        .map(|file| file.metadata().and_then(|meta| meta.modified()).ok())
+        .collect()
 }
 
 struct Request {
@@ -368,139 +358,61 @@ fn events(server: &Server, mut stream: &TcpStream) -> std::io::Result<()> {
 
 /// What a person can do from the page. Each one is also a command, and changes the same values.
 fn act(action: &str, body: &str) -> Result<String, String> {
-    let db = store::open()?;
+    let choice = |remove| init::Choice {
+        only: Some(body),
+        remove,
+        ..init::Choice::default()
+    };
     match action {
-        "resume" => {
-            let id = ask::parse_id(body).ok_or("not a request id")?;
-            let outcome = ask::resume(&db, Path::new("."), Some(id));
-            if outcome.code == 0 {
-                Ok(outcome.text)
-            } else {
-                Err(outcome.text)
-            }
-        }
-        "connect" => init::init(&db, Some(body), None, false),
-        "disconnect" => init::init(&db, Some(body), None, true),
+        "connect" => init::init(choice(false)),
+        "disconnect" => init::init(choice(true)),
         _ => Err("no such action".to_string()),
     }
 }
 
-fn agents_now(db: &Connection) -> Value {
-    let agents: Vec<Value> = run::agents(db, true)
-        .iter()
-        .map(|agent| {
-            let changed = run::is_customised(db, &agent.name);
-            json!({"name": agent.name, "command": changed.then_some(&agent.command), "trouble": agent.trouble})
-        })
-        .collect();
-    json!(agents)
-}
-
-/// The folders agents ran in, latest first.
-fn folders(db: &Connection) -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    for query in [
-        "SELECT cwd FROM sessions ORDER BY seen DESC LIMIT ?1",
-        "SELECT cwd FROM requests ORDER BY id DESC LIMIT ?1",
-    ] {
-        if let Ok(mut statement) = db.prepare(query) {
-            if let Ok(rows) = statement.query_map([FOLDERS as i64], |row| row.get::<_, String>(0)) {
-                found.extend(rows.flatten().map(PathBuf::from));
-            }
-        }
-    }
-    let mut seen = std::collections::HashSet::new();
-    found.retain(|folder| folder.is_dir() && seen.insert(folder.clone()));
-    found
-}
-
-/// What the store knows about a project: what its agents asked each other, and who is in it now.
-#[derive(Default)]
-struct Project {
-    requests: Vec<Value>,
-    sessions: Vec<Value>,
-}
-
-fn data(db: &Connection, agents: Value, repositories: &[Repository]) -> Value {
-    let since = now() - WEEK;
-    let mut projects: BTreeMap<String, Project> = BTreeMap::new();
-    let harness = harnesses(db);
-
-    if let Ok(mut statement) = db.prepare(
-        "SELECT c.project, c.asker, c.agent, c.state, c.why, c.id, r.id, r.round, r.state, r.body, r.answer, r.created, r.answered, r.note \
-         FROM requests r JOIN chains c ON c.id = r.chain \
-         WHERE r.created >= ?1 OR c.state = 'stopped' ORDER BY r.id",
-    ) {
-        let mut rows = statement.query([since]).ok();
-        while let Some(Ok(Some(row))) = rows.as_mut().map(|rows| rows.next()) {
-            let text = |at: usize| row.get::<_, Option<String>>(at).ok().flatten();
-            let number = |at: usize| row.get::<_, Option<i64>>(at).ok().flatten();
-            let asker = harness.get(&text(1).unwrap_or_default()).cloned();
-            projects
-                .entry(text(0).unwrap_or_default())
-                .or_default()
-                .requests
-                .push(json!({
-                    "id": number(6), "round": number(7), "state": text(8), "body": text(9),
-                    "answer": text(10), "note": text(13), "asked": number(11), "answered": number(12),
-                    "chain": number(5), "chain_state": text(3), "why": text(4),
-                    "asker": asker, "agent": text(2),
-                }));
-        }
-    }
-
-    if let Ok(mut statement) = db.prepare(
-        "SELECT agent, cwd, state, seen FROM sessions WHERE seen >= ?1 ORDER BY seen DESC LIMIT ?2",
-    ) {
-        let rows = statement.query_map((since, FOLDERS as i64), |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, i64>(3)?,
-            ))
-        });
-        let mut named: BTreeMap<String, String> = BTreeMap::new();
-        for (agent, cwd, state, seen) in rows.into_iter().flatten().flatten() {
-            let project = named
-                .entry(cwd.clone())
-                .or_insert_with(|| git::project(Path::new(&cwd)))
-                .clone();
-            projects
-                .entry(project)
-                .or_default()
-                .sessions
-                .push(json!({"agent": agent, "state": state, "seen": seen}));
-        }
-    }
-
-    let mut shown: Vec<Value> = repositories
+fn data(repositories: &[Repository]) -> Value {
+    let projects: Vec<Value> = repositories
         .iter()
         .map(|repository| {
-            let known = projects
-                .remove(&*repository.project.to_string_lossy())
-                .unwrap_or_default();
-            json!({
+            let mut shown = json!({
                 "name": repository.name, "folder": repository.folder.to_string_lossy(),
-                "work": drawn(&repository.work), "requests": known.requests, "sessions": known.sessions,
-            })
+                "work": drawn(&repository.work),
+            });
+            let records =
+                Checkout::around(&repository.folder).and_then(|checkout| Records::of(&checkout));
+            if let (Some(shown), Some(records)) = (shown.as_object_mut(), records) {
+                shown.extend(going_on(&records));
+            }
+            shown
         })
         .collect();
-    // Outside a repository there is only what agents asked each other to show.
-    shown.extend(
-        projects
-            .into_iter()
-            .filter(|(_, project)| !project.requests.is_empty())
-            .map(|(id, project)| {
-                json!({
-                    "name": name(&id), "folder": git::folder(&id),
-                    "work": Value::Null, "requests": project.requests, "sessions": project.sessions,
-                })
-            }),
-    );
-    json!({
-        "version": env!("CARGO_PKG_VERSION"), "projects": shown, "agents": agents, "links": links(),
-    })
+    json!({"version": env!("CARGO_PKG_VERSION"), "projects": projects, "links": links()})
+}
+
+/// What this person and the others are doing in a project, and what they ask of each other.
+fn going_on(records: &Records) -> serde_json::Map<String, Value> {
+    let (project, others) = (records.project(), records.others());
+    let mine: Vec<Value> = mine::work(&project, Reader::Me, now())
+        .into_iter()
+        .map(|(id, work)| {
+            let mut shown = json!(work);
+            shown["asked"] = json!(project.sessions.get(&id).map(|session| &session.asked));
+            shown
+        })
+        .collect();
+    let team: Vec<Value> = others
+        .people
+        .iter()
+        .map(|(id, person)| json!({"id": id, "name": person.state.name, "work": person.state.work}))
+        .collect();
+    serde_json::Map::from_iter([
+        ("shared".to_string(), json!(project.is_shared())),
+        ("read".to_string(), json!(others.read)),
+        ("trouble".to_string(), json!(others.trouble)),
+        ("mine".to_string(), json!(mine)),
+        ("team".to_string(), json!(team)),
+        ("inbox".to_string(), inbox::data(&project, &others)),
+    ])
 }
 
 fn drawn(work: &work::Work) -> Value {
@@ -525,43 +437,17 @@ fn drawn(work: &work::Work) -> Value {
     })
 }
 
-/// Read each time, unlike the agents' sign-in state: a press of Connect has to show at once.
 fn links() -> Value {
     agent::all()
         .iter()
-        .filter_map(|agent| Some((agent.name().to_string(), json!(init::link(agent.hooks()?)))))
+        .map(|agent| (agent.name().to_string(), json!(init::link(*agent))))
         .collect::<serde_json::Map<String, Value>>()
         .into()
-}
-
-fn harnesses(db: &Connection) -> BTreeMap<String, String> {
-    let mut found = BTreeMap::new();
-    if let Ok(mut statement) = db.prepare("SELECT id, agent FROM sessions") {
-        if let Ok(rows) = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?))) {
-            found.extend(rows.flatten());
-        }
-    }
-    found
-}
-
-/// People know a project by the name of its folder.
-fn name(project: &str) -> String {
-    let folder = git::folder(project);
-    Path::new(&folder)
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or(folder)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_project_is_named_after_its_folder() {
-        assert_eq!(name("/home/me/shop/.git"), "shop");
-        assert_eq!(name("/home/me/notes"), "notes");
-    }
 
     #[test]
     fn the_page_carries_every_part_and_logo_it_names() {

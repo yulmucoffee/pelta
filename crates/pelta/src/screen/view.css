@@ -64,7 +64,6 @@ header { display: flex; align-items: flex-start; gap: 24px; padding-bottom: 40px
 #svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; clip-path: inset(-400px -40px -400px 0); fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 #svg .rest { stroke-dasharray: .1 6; }
 #svg .next { stroke-dasharray: 4 6; }
-#svg .talk { stroke-width: 1.5; }
 #now { position: absolute; top: -8px; bottom: 0; border-left: 1px solid var(--line); }
 .box { position: absolute; left: 0; width: 100%; }
 .box:hover { background: var(--ground); }

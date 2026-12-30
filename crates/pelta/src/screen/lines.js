@@ -6,10 +6,6 @@ const TODAY = 0, YEAR = 3;
 const clamp = (value, low, high) => Math.min(Math.max(value, low), high);
 const mix = (a, b, k) => a + (b - a) * k;
 const own = (words, key) => (Object.hasOwn(words, key) ? words[key] : undefined);
-const firstLine = (text) => (text || '').split('\n').find((line) => line.trim()) || '';
-const lastLine = (text) => (text || '').split('\n').filter((line) => line.trim()).at(-1);
-/** Hooks call it `claude-code`, a request `claude`. It is one agent. */
-const kind = (agent) => (agent === 'claude-code' ? 'claude' : agent);
 
 function dayOf(t, days = 0, hours = 0) {
   const at = new Date(t * 1000);
@@ -24,9 +20,9 @@ function linesOf(project, now) {
   const lines = work.lines.map((line, i) => {
     const last = line.parts.at(-1)[1], live = line.state !== 'merged' && now - last <= LIVE;
     return {
-      id: `${project.folder}|${i}`, project, agent: kind(line.agent), title: line.title, state: line.state, tasks: line.tasks,
+      id: `${project.folder}|${i}`, project, agent: line.agent, title: line.title, state: line.state, tasks: line.tasks,
       parts: live ? [...line.parts.slice(0, -1), [line.parts.at(-1)[0], now]] : line.parts,
-      last, live, end: live || line.state === 'open' ? now : last, marks: [], talks: [],
+      last, live, end: live || line.state === 'open' ? now : last, marks: [],
     };
   });
   work.lines.forEach((line, i) => {
@@ -39,45 +35,14 @@ function linesOf(project, now) {
     if (line.state === 'merged') line.marks.push({ at: line.last, kind: 'done', text: line.title });
   }
   for (const release of work.releases) lines[release.line]?.marks.push({ at: release.at, kind: 'ship', text: release.name });
-  return lines.concat(talksOf(project, lines, now));
-}
-
-/** An agent that was asked something gets a line of its own under the line of the one that asked. */
-function talksOf(project, lines, now) {
-  const made = new Map();
-  const line = (id, agent, at) => {
-    if (!made.has(id)) made.set(id, { id, project, agent, title: '', state: 'direct', tasks: 0, parts: [], marks: [], talks: [], start: at, last: at, end: at });
-    return made.get(id);
-  };
-  const reach = (to, from, until) => {
-    const last = to.parts.at(-1);
-    if (last && from - last[1] <= REST) last[1] = Math.max(last[1], until); else to.parts.push([from, until]);
-    to.start = Math.min(to.start, from);
-    to.last = to.end = Math.max(to.last, until);
-  };
-  for (const request of project.requests) {
-    const asker = kind(request.asker), agent = kind(request.agent), until = request.answered || now;
-    const from = lines.find((one) => one.agent === asker && one.start <= request.asked + REST && one.end >= request.asked - REST)
-      || line(`${project.folder}|${asker} asks`, asker, request.asked);
-    const to = line(`${project.folder}|${from.id} asks ${agent}`, agent, request.asked);
-    to.under = from;
-    reach(to, request.asked, until);
-    if (made.has(from.id)) reach(from, request.asked, until);
-    to.talks.push({ asked: request.asked, answered: request.answered, state: request.state, body: request.body });
-    to.live = !request.answered;
-    if (request.answered) to.marks.push({ at: request.answered, kind: request.state, text: firstLine(request.answer) || firstLine(request.note) });
-    to.title = firstLine(request.body);
-    to.answer = request.answered ? request.state : 'running';
-    if (made.has(from.id)) from.waits = request.chain_state === 'stopped' ? 'stopped' : !request.answered ? 'waiting' : request.state === 'pass' ? undefined : 'turn';
-  }
-  return [...made.values()];
+  return lines;
 }
 
 /** The newest goal is on top. What ended before today shares rows, so a week needs no more of them than a day. */
 function rowsOf(lines, now) {
   const today = todayFrom(now), rows = [];
   const weight = (line) => line.last + (line.end === now && now - line.last < DAY ? DAY : 0);
-  const goals = lines.filter((line) => !line.under).sort((a, b) => weight(b) - weight(a));
+  const goals = [...lines].sort((a, b) => weight(b) - weight(a));
   for (const line of goals) {
     let best = null;
     if (line.last < today) {
@@ -92,10 +57,6 @@ function rowsOf(lines, now) {
   for (let i = 0; i < rows.length; i++) {
     const from = rows[i][0].from?.line, at = from ? rows.findIndex((row) => row.includes(from)) : -1;
     if (at > i + 1) rows.splice(i + 1, 0, ...rows.splice(at, 1));
-  }
-  for (const line of lines.filter((one) => one.under)) {
-    const at = rows.findIndex((row) => row.includes(line.under));
-    rows.splice(at + 1, 0, [line]);
   }
   return rows;
 }
@@ -131,10 +92,10 @@ function yearsOf(projects, by, now) {
     for (const [hour, agent, n] of project.work?.hours || []) {
       const at = hour * HOUR;
       if (at < from) continue;
-      const key = by === 'project' ? project.folder : kind(agent);
+      const key = by === 'project' ? project.folder : agent;
       const one = found.get(key) || { key, by, project: by === 'project' ? project : null, days: new Set(), agents: new Map(), weeks: [] };
       one.days.add(dayOf(at));
-      one.agents.set(kind(agent), (one.agents.get(kind(agent)) || 0) + n);
+      one.agents.set(agent, (one.agents.get(agent) || 0) + n);
       found.set(key, one);
     }
   }
@@ -147,7 +108,7 @@ function yearsOf(projects, by, now) {
     const last = days.at(-1), live = last >= dayOf(now, -1);
     parts.at(-1)[1] = live ? now : Math.min(last + DAY, now);
     const agent = [...one.agents].sort((a, b) => b[1] - a[1])[0][0];
-    const line = { id: `year ${one.key}`, project: one.project, agent, parts, start: days[0], last, end: parts.at(-1)[1], state: 'direct', marks: [], talks: [], year: true, since: live ? days[0] : null };
+    const line = { id: `year ${one.key}`, project: one.project, agent, parts, start: days[0], last, end: parts.at(-1)[1], state: 'direct', marks: [], year: true, since: live ? days[0] : null };
     return { key: one.key, by, project: one.project, agent: by === 'agent' ? one.key : null, last, rows: [[line]] };
   }).sort((a, b) => b.last - a.last || b.rows[0][0].start - a.rows[0][0].start);
 }
