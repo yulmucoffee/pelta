@@ -1506,6 +1506,22 @@ fn a_run_for_another_persons_request_is_told_nothing_and_leaves_no_mark() {
         let ran = world.event("claude-code", event, 1000, input, &anothers);
         assert_eq!((ran.code, ran.out.as_str()), (0, ""), "{event}");
     }
+    for command in [
+        &["status"][..],
+        &["tree"],
+        &["ask", "tester", "run the tests"],
+    ] {
+        let ran = world.pelta_as(command, &anothers, "");
+        assert_eq!(
+            (ran.code, ran.out.as_str(), ran.err.as_str()),
+            (
+                2,
+                "",
+                "error: this run answers another person's request, and Pelta does nothing in it\nnext: reply with what you found; no Pelta command is needed"
+            ),
+            "{command:?}"
+        );
+    }
 
     let db = rusqlite::Connection::open(world.root.join("home").join("pelta.db")).unwrap();
     for table in ["sessions", "runs", "marks"] {
