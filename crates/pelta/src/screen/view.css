@@ -48,12 +48,14 @@ header { display: flex; align-items: flex-start; gap: 24px; padding-bottom: 40px
 .act { flex: none; min-height: 36px; padding: 0 12px; box-shadow: inset 0 0 0 1px var(--edge); font-weight: 600; }
 .tools { display: flex; flex-direction: column; align-items: flex-end; gap: 18px; margin: 4px -8px 0 0; }
 .tabs { display: flex; gap: 24px; }
-.tabs > div { display: flex; gap: 4px; }
-.tabs button { height: var(--tall); padding: 0 8px; color: var(--dim); white-space: nowrap; }
+.tabs > div, #spans { display: flex; gap: 4px; }
+.tabs [role=group] button { height: var(--tall); padding: 0 8px; color: var(--dim); white-space: nowrap; }
 /* The bold name keeps its place while it is not the chosen one, so choosing moves nothing. */
-.tabs button::after { content: attr(data-name); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: 560; }
-.tabs button:hover { color: var(--ink); }
-.tabs [aria-pressed=true] { color: var(--ink); font-weight: 560; }
+.tabs [role=group] button::after { content: attr(data-name); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: 560; }
+.tabs .icon { color: var(--dim); }
+.tabs .icon:disabled { opacity: .35; background: none; cursor: default; }
+.tabs button:hover:enabled { color: var(--ink); }
+.tabs [role=group] [aria-pressed=true] { color: var(--ink); font-weight: 560; }
 
 .axis { position: sticky; top: 0; z-index: 2; padding-left: var(--left); background: var(--paper); }
 #axis { position: relative; height: 40px; }
@@ -125,6 +127,10 @@ header { display: flex; align-items: flex-start; gap: 24px; padding-bottom: 40px
   .tools { margin: 0 -8px 0 0; }
   #gear { position: absolute; right: 12px; top: 14px; }
   .tabs { width: 100%; justify-content: space-between; gap: 0; }
+  .tabs > div, #spans { gap: 0; }
+  .tabs [role=group] button { padding: 0 7px; }
+  /* A push of the finger turns the day here. */
+  #before, #after { display: none; }
   .row { width: fit-content; max-width: 100%; height: 32px; margin-top: -16px; }
   .row .who { width: auto; }
   .row .what { text-shadow: 0 0 3px var(--paper), 0 0 3px var(--paper), 0 0 5px var(--paper), 0 0 5px var(--paper); }
