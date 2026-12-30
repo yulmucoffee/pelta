@@ -84,14 +84,14 @@ fn is_a_part(name: &str) -> bool {
 }
 
 impl GitHub {
-    /// `None` where `gh` is not installed. A folder named by its place among others could be the
-    /// project's own, so only folders named in full are looked in.
+    /// `None` where `gh` is not installed.
     pub fn here() -> Option<GitHub> {
-        let named_in_full = std::env::join_paths(
-            std::env::split_paths(&std::env::var_os("PATH")?).filter(|folder| folder.is_absolute()),
-        )
-        .ok()?;
-        run::found("gh", &named_in_full).map(|gh| GitHub { gh })
+        // A build for tests never reaches the real GitHub: it asks only a stand-in it is given.
+        #[cfg(feature = "dev-fake")]
+        let folders = std::env::var_os("PELTA_TEST_GH")?;
+        #[cfg(not(feature = "dev-fake"))]
+        let folders = std::env::var_os("PATH")?;
+        among(&folders).map(|gh| GitHub { gh })
     }
 
     /// The account `gh` is signed in to.
@@ -219,6 +219,15 @@ impl GitHub {
     }
 }
 
+/// `gh` in the folders a `PATH` names in full. A folder named by its place among others could
+/// be the project's own, so those are passed over.
+fn among(folders: &std::ffi::OsStr) -> Option<PathBuf> {
+    let named_in_full =
+        std::env::join_paths(std::env::split_paths(folders).filter(|folder| folder.is_absolute()))
+            .ok()?;
+    run::found("gh", &named_in_full)
+}
+
 /// The status and the body of what `gh api --include` printed.
 fn answer(printed: &str) -> Option<(u16, Value)> {
     let printed = printed.replace("\r\n", "\n");
@@ -271,6 +280,29 @@ mod tests {
             None
         );
         assert_eq!(answer(""), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn gh_is_taken_only_from_a_folder_named_in_full() {
+        let folder = std::env::temp_dir().join(format!("pelta-gh-test-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("gh"), "").unwrap();
+        let up_to_the_root: PathBuf = std::env::current_dir()
+            .unwrap()
+            .components()
+            .skip(1)
+            .map(|_| "..")
+            .collect();
+        let by_its_place = up_to_the_root.join(folder.strip_prefix("/").unwrap());
+        assert!(by_its_place.join("gh").is_file());
+        let listed = |folders: &[&PathBuf]| std::env::join_paths(folders).unwrap();
+        assert_eq!(among(&listed(&[&by_its_place, &PathBuf::new()])), None);
+        assert_eq!(
+            among(&listed(&[&by_its_place, &folder])),
+            Some(folder.join("gh"))
+        );
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

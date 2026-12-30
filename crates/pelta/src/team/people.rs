@@ -39,12 +39,11 @@ pub fn stake(db: &Connection, asked: &Asked) -> Option<Stake> {
     let then = "agents can then send yours requests, and each one waits for your yes.";
     let why = match asked.args {
         ["invite", name, "--github", account, ..] | ["invite", name, _, _, "--github", account] => {
-            let kept = local::team(db)
-                .and_then(|team| Address::read(&team.hub))
-                .as_ref()
-                .and_then(Repository::of);
-            let access = match kept {
-                Some(repository) => format!("It lets the GitHub account `{account}` read and write `{repository}`, the private repository that keeps your team's records."),
+            let access = match local::team(db) {
+                Some(team) => {
+                    let repository = Address::read(&team.hub).as_ref().and_then(Repository::of)?;
+                    format!("It lets the GitHub account `{account}` read and write `{repository}`, the private repository that keeps your team's records.")
+                }
                 None => format!("It first makes a private repository `{}` in your GitHub account for the team's records, unless you have one of that name already, and lets the GitHub account `{account}` read and write it.", github::REPOSITORY),
             };
             format!("This makes a line that lets one person into your team as `{name}`. {access} Their {then}")
