@@ -520,13 +520,13 @@ impl Hook<'_> {
         let Some(commands) = shell::commands(line) else {
             return false;
         };
-        let mut is_all_ours = !line.contains('|');
+        let mut is_all_ours = true;
         let mut is_any_ours = false;
         let mut folder = Some(self.cwd.to_path_buf());
         let mut all_said = Vec::new();
         for command in commands {
             match beside_ours(command) {
-                Some(Beside::Echo) => continue,
+                Some(Beside::Output) => continue,
                 Some(Beside::LookUp) => {
                     is_any_ours = true;
                     continue;
@@ -623,15 +623,21 @@ fn words_of(command: &str) -> Option<Vec<String>> {
 
 /// What agents put beside a command of Pelta's, and which changes nothing.
 enum Beside {
-    Echo,
+    /// It prints something, or shortens what is printed.
+    Output,
     LookUp,
 }
 
 fn beside_ours(command: &str) -> Option<Beside> {
     let words = shell::plain(&command.replace("$?", "0"))?;
     let words: Vec<_> = words.iter().map(|word| word.as_ref()).collect();
+    let is_a_count = |word: &str| word.bytes().all(|b| b.is_ascii_digit());
     match words.as_slice() {
-        ["echo", ..] => Some(Beside::Echo),
+        ["echo", ..] | ["head" | "tail"] => Some(Beside::Output),
+        ["head" | "tail", "-n", lines] if is_a_count(lines) => Some(Beside::Output),
+        ["head" | "tail", lines] if lines.strip_prefix('-').is_some_and(is_a_count) => {
+            Some(Beside::Output)
+        }
         ["command", "-v", "pelta"] | ["which", "pelta"] => Some(Beside::LookUp),
         _ => None,
     }
