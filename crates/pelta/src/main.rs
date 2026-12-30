@@ -355,7 +355,12 @@ fn fake(mode: &str, rest: &[&str]) -> Outcome {
                 .map(|entry| entry.file_name().to_string_lossy().into_owned())
                 .collect();
             files.sort();
-            let is_usual = |name: &str| room::KEPT.contains(&name) || room::PLACES.contains(&name);
+            let is_usual = |name: &str| {
+                room::KEPT.contains(&name)
+                    || room::PLACES.contains(&name)
+                    // Given on a Mac that has Apple's tools, so not the same on every computer.
+                    || matches!(name, "DEVELOPER_DIR" | "SDKROOT")
+            };
             let mut beyond: Vec<String> = std::env::vars_os()
                 .map(|(name, _)| name.to_string_lossy().into_owned())
                 .filter(|name| !is_usual(name))

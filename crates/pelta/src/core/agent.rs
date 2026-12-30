@@ -114,6 +114,8 @@ pub struct Closed {
     /// The same for names that say where files are: handed on only when they say it in full.
     pub keeps_places: &'static [&'static str],
     pub sets: Vec<(&'static str, PathBuf)>,
+    /// A name the agent reads a file by, and what that file holds. The run's commands do not see it.
+    pub told_in_a_file: Option<(&'static str, &'static str)>,
 }
 
 /// A place made for one run and gone after it.
