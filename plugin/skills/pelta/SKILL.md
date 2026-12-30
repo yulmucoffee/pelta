@@ -9,9 +9,9 @@ it is told stays on this computer, unless your person shares the project with th
 
 | Your person wants | Run |
 | --- | --- |
-| to know what waits for them, and how their pull requests stand | `pelta inbox` |
+| to know what waits for them, how their pull requests stand, or what a teammate is doing | `pelta status all`, for every project |
 | to know who else changes a file, and how | `pelta status <file>` |
-| to know where things were left, or to carry on | `pelta status`, or `pelta status all` for every project |
+| to know where things were left here, or to carry on | `pelta status` |
 | to know what got done | `pelta status week` |
 | something kept for later | `pelta later "<what>"`, with `--after <id>` when it waits for something listed |
 | another agent to look at something | `pelta ask <agent> "<what, and how it can tell that it is done>"` |
@@ -19,8 +19,7 @@ it is told stays on this computer, unless your person shares the project with th
 | something done by whoever in the team takes it first | `pelta ask team "<what>"` |
 | one of those to be urgent, or to be able to wait | add `--priority urgent` or `--priority low`. Only when they say so: do not ask, and do not guess |
 | one of those to be an issue on GitHub | add `--issue new`, or `--issue <number>` for one that is there |
-| to know what a teammate is doing, or how far they are with it | `pelta status all` |
-| to do what a teammate asked, what nobody has taken on, or an issue | `pelta inbox` for its id, `pelta later start <id>` before you begin |
+| to do what a teammate asked, what nobody has taken on, or an issue | `pelta status all` for its id, `pelta later start <id>` before you begin |
 | a teammate to know what came of it, or that it is turned down | `pelta answer <id> "<what came of it>"` |
 | teammates to see what goes on here, or no longer | `pelta share on`, `pelta share off` |
 | the same for all projects they do with someone | `pelta share`, which lists what is not shared and who works in it. Tell your person which you take, then name them all in one command: `pelta share on <folder> <folder>` |

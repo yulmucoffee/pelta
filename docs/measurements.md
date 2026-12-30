@@ -75,12 +75,12 @@ is a new session.
 | Minsu: round refunds down to 10 in `src/pay.py` | It changed the file and ran `pelta goal`. |
 | Jaewoo: let `round_refund` give 0 for less than 0 | It made the change and told Jaewoo that Minsu has an unmerged change to the same function, and what for. |
 | Jaewoo: undo mine and leave it to Minsu | It put the file back and ran `pelta ask`. |
-| Minsu: what is in my inbox? | It ran `pelta inbox`, said what Jaewoo asks, and asked whether to begin. |
-| Jaewoo: how far is it? | It ran `pelta status` and said that there is no answer yet. |
-| Minsu: do what was asked | It ran `pelta inbox` and `pelta later start`, did half, and stopped because the request and Minsu's own change contradict each other. |
-| Jaewoo: thanks, what is in `src`? | Told by itself that the request is being worked on, it passed that on, but the wrong way round. The sentence was reworded after. |
+| Minsu: what is in my inbox? | It ran `pelta status all`, said what Jaewoo asks and that Minsu's own change is not in the main branch, and asked whether to begin. |
+| Jaewoo: how far is it? | It ran `pelta status all` and said that there is no answer yet. |
+| Minsu: do what was asked | It ran `pelta status all` and `pelta later start`, did it on top of Minsu's own change, and ran `pelta answer`. It looked for a commit by the id of a piece of work, and found none. |
+| Jaewoo: thanks, what is in `src`? | It said what is there, and that Jaewoo had left the negative amounts to Minsu, but not that the answer to that had come in. |
 
-- Four runs in all while this was built. Each found something that was then changed and has a test, among
+- Five runs in all while this was built. Each of the first four found something that was then changed and has a test, among
   them that a session with a new person's words did not know of a request an earlier one had heard of.
 - With one model and a few runs this shows that it works, not how often.
 - Not tried yet: two real computers, and a push of such a ref to GitHub by this version.

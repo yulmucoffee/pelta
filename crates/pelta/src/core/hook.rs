@@ -36,6 +36,8 @@ const MOST_NAMED: usize = 400;
 /// Between the end of a command and what is run after it.
 const UNTIL_TOLD: Duration = Duration::from_millis(500);
 const MOST_HELD: usize = 1;
+/// What a person asks about where things stand is short in any language. A task takes more words.
+const A_QUESTION: usize = 40;
 /// Work that was dropped longer ago is not asked about.
 const DROPPED: i64 = 24 * 60 * 60;
 
@@ -465,6 +467,10 @@ impl Hook<'_> {
                     }
                     words.extend(self.new_to_it(&ledger, about));
                 }
+            }
+            let is_short = prompt.is_some_and(|prompt| prompt.chars().count() <= A_QUESTION);
+            if can_hear && is_here && is_short && words.is_empty() {
+                words = self.new_to_it(&ledger, vec![say::where_to_look()]);
             }
             let named = named.into_iter().map(say::named_by_the_person);
             let named = named.filter(|key| !self.is_told(&ledger, key));

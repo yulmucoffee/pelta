@@ -644,7 +644,7 @@ pub fn desk_asked(number: &str) -> Result<Desk, Outcome> {
         1 => Ok(found.remove(0)),
         0 => Err(cannot(
             &format!("nothing here goes by {number}"),
-            "pelta inbox",
+            "pelta status all",
         )),
         _ => Err(cannot(
             "two requests go by that id, so nothing was sent. One of them may be made to be taken for the other",

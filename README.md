@@ -86,9 +86,9 @@ only when you agree. Codex runs a hook only after you allowed it: type
 
 | You say | It runs |
 | --- | --- |
-| "What do I have to do?" | `pelta inbox`: what waits for your review, your own pull requests, answers, work that is blocked or waits for you to merge it, things kept for later |
+| "What do I have to do?" | `pelta status all`: first what waits for you in every project (reviews, your own pull requests, requests, answers, work that is blocked or waits for you to merge it, things kept for later), then what goes on there |
 | "Who else is changing this file?" | `pelta status <file>`, with how each open pull request changes it |
-| "Where were we?" | `pelta status`, or `pelta status all` for every project |
+| "Where were we?" | `pelta status`: the same for the project you are in, with where each piece of work was left |
 | "What got done this week?" | `pelta status week`, with what is not in the main branch yet |
 | "What is Jaewoo at?" | `pelta status all`, over every project you share |
 | "Keep that for later" | `pelta later "<what>"` |
@@ -96,7 +96,7 @@ only when you agree. Codex runs a hook only after you allowed it: type
 | "Share this with my teammates" | `pelta share on`, and `pelta share off` to stop |
 | "Share everything I work on with Jaewoo" | `pelta share`, which finds those projects, then `pelta share on <folder> <folder>`: one question that names each |
 | "Leave this to Jaewoo" | `pelta ask Jaewoo "<what>"` |
-| "Do what was asked of me" | `pelta inbox`, then `pelta later start <id>` and `pelta answer <id>` |
+| "Do what was asked of me" | `pelta status all`, then `pelta later start <id>` and `pelta answer <id>` |
 | "That one is urgent" | the same with `--priority urgent`. What other tasks wait for comes first by itself |
 | "Put it on GitHub as an issue" | the same with `--issue new`. Your agent asks you first. The issue is assigned to you when work on it begins, and closed when that work is in the main branch |
 | "Show me my GitHub issues there too" | `pelta issues on` |
