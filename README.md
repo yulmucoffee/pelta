@@ -171,7 +171,7 @@ asked, as b08b90. Codex is told when your person next speaks to it, so do not wa
 | --- | --- | --- |
 | Claude Code | a plugin, or its hooks | Yes, with real sessions: [measurements](docs/measurements.md#three-real-sessions) |
 | Codex | a plugin, or its hooks | Yes, signed in on a Mac, carrying on from Claude Code: [measurements](docs/measurements.md#codex) |
-| Grok | its hooks | Its program with a stand-in for the model |
+| Grok | its hooks | Yes, signed in on a Mac, carrying on from Claude Code: [measurements](docs/measurements.md#grok) |
 
 An agent that has no hooks can still run the commands. `pelta init AGENTS.md` adds a few lines to the
 project's `AGENTS.md` that tell it when. It then looks for itself: it is not told in the moment it

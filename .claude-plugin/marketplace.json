@@ -5,7 +5,12 @@
   "plugins": [
     {
       "name": "pelta",
-      "source": "./plugin",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/yulmucoffee/pelta.git",
+        "path": "plugin",
+        "sha": "c22e313d24a5a2e17b36e76244822d4a4f48e45c"
+      },
       "description": "One memory for all your coding agents: what each works on in a project, where it left off, and what it learned."
     }
   ]
