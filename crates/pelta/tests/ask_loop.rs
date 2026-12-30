@@ -1468,6 +1468,13 @@ fn an_asked_agent_that_is_connected_takes_the_place_of_its_request() {
         "",
     );
     assert_eq!(asked.code, 3, "{}", asked.out);
+    // A real agent's session starts after Pelta has started its program. Here the session is
+    // started by hand, so it waits until Pelta has.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !world.tree_at(1000, None).contains("tester") {
+        assert!(Instant::now() < deadline, "the run never started");
+        std::thread::sleep(Duration::from_millis(50));
+    }
     start("s2", &[("PELTA_REQUEST", "r1")]);
 
     assert_eq!(
