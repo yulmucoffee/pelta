@@ -139,7 +139,7 @@ echo "a session without a person, started inside one that has a person, calls it
 ran="$root/hook-ran"
 mkdir "$root/config"
 cat > "$root/config/settings.json" <<HOOKS
-{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"/bin/sh -c 'echo ran >> $ran; cat > /dev/null'"}]}]}}
+{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"/bin/sh -c 'echo ran >> \\"$ran\\"; cat > /dev/null'"}]}]}}
 HOOKS
 within() {
   limit=$1
