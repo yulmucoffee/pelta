@@ -142,8 +142,9 @@ function place() {
   if (opened) {
     const rows = groups.includes(opened) ? groups.find((group) => group === opened).rows : [], gap = rows.length > ROWS && !narrow ? 40 : 64;
     let y = 52;
-    for (const row of rows.slice(0, state.all ? undefined : ROWS)) { put(opened, row, y, !isYear && gap === 64); y += gap + laneOf(row); }
-    hidden = Math.max(0, rows.length - ROWS);
+    const shown = state.all ? rows : fitting(rows);
+    for (const row of shown) { put(opened, row, y, !isYear && gap === 64); y += gap + laneOf(row); }
+    hidden = rows.length - fitting(rows).length;
     height = y - gap + 52 + lineUp;
   } else if (isYear) {
     const gap = narrow ? 56 : 36;
@@ -152,7 +153,7 @@ function place() {
   } else {
     const gap = narrow ? 56 : 32;
     for (const group of groups.slice(0, state.all ? undefined : PROJECTS)) {
-      const rows = (group.by === 'agent' ? group.whole : group.rows).slice(0, ROWS);
+      const rows = fitting(group.by === 'agent' ? group.whole : group.rows);
       let y = 52;
       for (const row of rows) { put(group, row, height + y, false); y += gap + laneOf(row); }
       const tall = y - gap + 28 + lineUp;
@@ -277,6 +278,13 @@ function pathsOf(row, y) {
     if (outer - last > 8 && (task.state === 'open' || comesBack)) push(`M${last + 6} ${low}H${outer - 3}`, own, task.tone, { rest: true });
   }
   return paths;
+}
+
+/** The first rows, but never without one that something waits on: a row at rest gives way to it. */
+function fitting(rows) {
+  const waits = new Set(rows.filter((row) => headsOf(row).length));
+  let room = ROWS - waits.size;
+  return rows.filter((row) => waits.has(row) || room-- > 0);
 }
 
 /** What a task waits for: the person, or something its agent is stuck on, or else to be merged. */
