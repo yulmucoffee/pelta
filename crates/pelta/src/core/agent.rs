@@ -28,6 +28,8 @@ pub trait Agent: Sync {
     fn read<'a>(&self, event: &str, input: &'a Value) -> Option<Event<'a>>;
     /// `None` where the agent has no way to be told this.
     fn say(&self, event: &str, reply: Reply) -> Option<Value>;
+    /// Whether `Reply::AskPerson` reaches the person. If not, only the agent can ask them.
+    fn can_ask_the_person(&self) -> bool;
     /// Lets the commands this session runs later know which session they belong to, where the agent has a way.
     fn remember(&self, _session: &str) {}
 }

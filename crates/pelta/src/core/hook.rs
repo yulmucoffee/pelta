@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 
 const INTRODUCTION: &str = "Pelta is installed on this computer. It shows what each person and their agents are working on in a project. When your person asks what is in their inbox, what they have to do, or to handle a request, run `pelta inbox`. When they ask what someone is doing, want something from a teammate, or mention Pelta, run `pelta --help`.";
 const NOT_SHARED: &str = "This project is not shared yet. When your person wants to share it, or to work on it together with others through Pelta, run `pelta sync on`: they are asked before anything leaves this computer.";
+const NOT_SHARED_AND_YOU_ASK: &str = "This project is not shared yet. When your person wants to share it, or to work on it together with others through Pelta, first tell them that everyone who can read this repository would see what they work on. Run `pelta sync on` only once they agree.";
 const SHARED: &str = "What is being worked on in this project is shared with the others who work in it. When you begin a change, run `pelta sync \"<what the change is for, in a few words>\"`, in your person's language and without secrets or anything private.";
 const NOTES: &str =
     "What was decided and learned here is in PELTA.md. Look there when it may bear on your work.";
@@ -102,7 +103,7 @@ fn answer(agent: &dyn Agent, at: &Event) -> Option<Told> {
         Moment::Started { fresh } => {
             agent.remember(at.session);
             records::add_folder(cwd);
-            started(at, cwd, *fresh)
+            started(agent, at, cwd, *fresh)
         }
         Moment::Asked { words } => asked(agent, at, cwd, words),
         Moment::Command { line } => command(agent, at, cwd, line),
@@ -115,7 +116,7 @@ fn answer(agent: &dyn Agent, at: &Event) -> Option<Told> {
     }
 }
 
-fn started(at: &Event, cwd: &Path, fresh: bool) -> Option<Told> {
+fn started(agent: &dyn Agent, at: &Event, cwd: &Path, fresh: bool) -> Option<Told> {
     // The inbox is one for all of a person's projects.
     for records in Records::all() {
         if records.is_stale() {
@@ -140,7 +141,10 @@ fn started(at: &Event, cwd: &Path, fresh: bool) -> Option<Told> {
                 });
             }
         } else {
-            words.push(NOT_SHARED);
+            words.push(match agent.can_ask_the_person() {
+                true => NOT_SHARED,
+                false => NOT_SHARED_AND_YOU_ASK,
+            });
         }
     }
     fresh.then(|| Told::Words {

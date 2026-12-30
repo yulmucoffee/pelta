@@ -148,13 +148,17 @@ impl Person<'_> {
     }
 
     fn hook(&self, session: &str, event: &str, more: Value) -> Value {
+        self.hook_of("claude-code", session, event, more)
+    }
+
+    fn hook_of(&self, agent: &str, session: &str, event: &str, more: Value) -> Value {
         let mut input = json!({"session_id": session, "cwd": self.folder});
         input
             .as_object_mut()
             .unwrap()
             .extend(more.as_object().unwrap().clone());
         let mut child = self
-            .command(&["hook", "claude-code", event])
+            .command(&["hook", agent, event])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -1139,6 +1143,8 @@ fn a_new_session_hears_how_to_share_only_where_nothing_is_shared() {
     let minsu = world.person("Minsu");
     let how = "\nThis project is not shared yet. When your person wants to share it, or to work on it together with others through Pelta, run `pelta sync on`: they are asked before anything leaves this computer.";
     assert!(told(&minsu.starts("m1")).ends_with(how));
+    let codex = minsu.hook_of("codex", "c1", "SessionStart", json!({"source": "startup"}));
+    assert!(told(&codex).ends_with("first tell them that everyone who can read this repository would see what they work on. Run `pelta sync on` only once they agree."));
     minsu.shares();
     assert!(!told(&minsu.starts("m2")).contains(how));
 }

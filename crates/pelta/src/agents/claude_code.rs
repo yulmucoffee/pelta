@@ -48,6 +48,9 @@ impl Agent for ClaudeCode {
     fn say(&self, event: &str, reply: Reply) -> Option<Value> {
         json_hooks::say(event, reply, Can::DecideOnCommands)
     }
+    fn can_ask_the_person(&self) -> bool {
+        true
+    }
     /// Claude Code reads this file before each command it runs.
     fn remember(&self, session: &str) {
         let Some(path) = std::env::var_os("CLAUDE_ENV_FILE") else {

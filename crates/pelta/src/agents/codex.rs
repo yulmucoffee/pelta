@@ -50,4 +50,7 @@ impl Agent for Codex {
     fn say(&self, event: &str, reply: Reply) -> Option<Value> {
         json_hooks::say(event, reply, Can::OnlyTell)
     }
+    fn can_ask_the_person(&self) -> bool {
+        false
+    }
 }
