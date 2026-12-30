@@ -248,7 +248,13 @@ impl Ledger {
                     });
                 }
             }
-            What::Taken(id) => self.take(line, id),
+            What::Taken(id) => {
+                self.take(line, id);
+                // It said itself that it carries this on. A goal after that is one for this work.
+                if let Some(session) = self.sessions.get_mut(&line.session) {
+                    session.took_over = None;
+                }
+            }
             What::Answered { id, answer } => self.end(id, line.at, State::Done, answer),
             What::Crossed(id) => self.end(id, line.at, State::Dropped, ""),
         }
@@ -562,6 +568,50 @@ mod tests {
             let ledger = ledger(&[("a", 1, fail.clone()), ("a", 2, touching(file))]);
             let failed = &ledger.sessions["a"].failed[0];
             assert_eq!(failed.is_worth_a_note(), is_worth_it, "{file}");
+        }
+    }
+
+    /// A hook and the command it lets through each write what was said.
+    #[test]
+    fn what_is_written_twice_counts_once() {
+        let kept = |id: &str, to: &str| What::Kept {
+            id: id.to_string(),
+            goal: "Tell shops".to_string(),
+            after: String::new(),
+            to: to.to_string(),
+        };
+        let learned = What::Learned {
+            id: "aaaaaa".to_string(),
+            kind: Kind::Rule,
+            line: "Round in `total`".to_string(),
+        };
+        let left_off = id_of(&["one", "1", "/shop"]);
+        let answered = What::Answered {
+            id: "bbbbbb".to_string(),
+            answer: "It holds".to_string(),
+        };
+        let said = [
+            ("one", touching("pay.ts")),
+            ("one", goal("Round refunds")),
+            ("one", What::Ended(String::new())),
+            ("two", What::Taken(left_off)),
+            ("two", goal("Round refunds down")),
+            ("two", learned),
+            ("two", kept("bbbbbb", "codex")),
+            ("two", kept("cccccc", "")),
+            ("two", answered),
+            ("two", What::Crossed("cccccc".to_string())),
+            ("three", touching("log.ts")),
+            ("three", goal("Log payments")),
+            ("three", What::Unlearned("aaaaaa".to_string())),
+        ];
+        let (mut once, mut twice) = (Ledger::default(), Ledger::default());
+        for (at, (session, what)) in said.into_iter().enumerate() {
+            let line = line(session, at as i64 + 1, what);
+            once.apply(&line);
+            twice.apply(&line);
+            twice.apply(&line);
+            assert_eq!(once, twice, "after {line:?}");
         }
     }
 

@@ -10,7 +10,7 @@ use super::say;
 use super::scrub;
 use super::tend;
 use super::text::{ago, one_line, some_of};
-use super::work::{id_of, is_id, Kind, State, Work, GOAL, LINE, TOPIC};
+use super::work::{id_of, is_id, Kind, Note, State, Work, GOAL, LINE, TOPIC};
 use super::{cannot, done, Outcome};
 use std::path::Path;
 
@@ -309,11 +309,24 @@ pub fn status(cwd: &Path) -> Outcome {
         true => tend::look(&desk),
         false => Ledger::default(),
     };
-    let lines = under_way(&ledger);
+    let mut lines = under_way(&ledger);
+    // An agent without hooks is told of these nowhere else.
+    group(&mut lines, "learned here:", learned_here(&ledger));
     if lines.is_empty() {
         return done("nothing is under way here\nnext: pelta status all");
     }
     done(lines.join("\n"))
+}
+
+fn learned_here(ledger: &Ledger) -> Vec<String> {
+    let at = now();
+    let mut notes: Vec<&Note> = ledger.notes.iter().collect();
+    notes.sort_by_key(|note| (note.kind != Kind::Rule, std::cmp::Reverse(note.at)));
+    notes.into_iter().map(|note| noted(note, at)).collect()
+}
+
+fn noted(note: &Note, at: i64) -> String {
+    format!("{} {} ({})", note.id, note.line, say::origin(note, at))
 }
 
 pub fn status_everywhere() -> Outcome {
@@ -467,7 +480,7 @@ pub fn week() -> Outcome {
             .notes
             .iter()
             .filter(|note| at - note.at < WEEK)
-            .map(|note| format!("  {} {} ({})", note.id, note.line, say::origin(note, at)))
+            .map(|note| format!("  {}", noted(note, at)))
             .collect();
         let (finished, dropped) = (of(State::Done), of(State::Dropped));
         if finished.len() + dropped.len() + notes.len() == 0 {

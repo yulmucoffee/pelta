@@ -296,7 +296,7 @@ fn another_agent_carries_on_where_one_left_off() {
         first,
         json!({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
-            "additionalContext": "Pelta: say once, in a command of its own, what this change is for, so that your person's other agents can follow and carry on: `pelta goal \"<in a few words, in your person's language>\" --topic \"<the part of the project, in a word>\"`. If your person told you a rule that holds beyond this change, also run `pelta learned --rule \"<the rule and why, in one line>\"`."
+            "additionalContext": "Pelta: say once, in a command of its own, what this change is for, so that your person's other agents can follow and carry on: `pelta goal \"<in a few words, in your person's language>\" --topic \"<the part of the project, in a word>\"`. If your person told you a rule, or how something outside this code behaves, that still holds after this change, also run `pelta learned --rule \"<it and why, in one line>\"`."
         }})
     );
     assert_eq!(
@@ -338,7 +338,7 @@ fn who_read_through_the_shell_can_carry_on_in_another_file() {
     let claude = world.claude("c1");
     claude.edits("src/pay.ts");
     claude.says(&["goal", "Round refunds"]);
-    claude.says(&["learned", "--rule", "Never log a card number"]);
+    let note = id_in(&claude.says(&["learned", "--rule", "Never log a card number"]));
     claude.ends("");
     let id = id_in(&claude.says(&["status"]));
 
@@ -364,7 +364,7 @@ fn who_read_through_the_shell_can_carry_on_in_another_file() {
     let status = codex.says(&["status"]);
     assert_eq!(
         status,
-        format!("{id} Codex at work on branch main, just now\n  goal: Round refunds\n  changed: src/log.ts, src/pay.ts (2 not committed)\n")
+        format!("{id} Codex at work on branch main, just now\n  goal: Round refunds\n  changed: src/log.ts, src/pay.ts (2 not committed)\nlearned here:\n{note} Never log a card number (your person told Claude Code, just now)\n")
     );
 }
 
