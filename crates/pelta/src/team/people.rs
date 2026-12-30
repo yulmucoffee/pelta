@@ -21,6 +21,8 @@ const FIRST_INVITE: &str = "pelta invite <name> --hub <repository address> --me 
 const WITH_GITHUB: &str = "pelta invite <name> --github <their GitHub name>";
 const FIRST_WITH_GITHUB: &str = "pelta invite <name> --github <their GitHub name> --me <your name>";
 const JOIN: &str = "pelta join <code> --hub <repository address>";
+/// Installs Pelta, then runs the command it is given.
+const INSTALL: &str = "https://raw.githubusercontent.com/yulmucoffee/pelta/main/install.sh";
 const AGAIN: &str = "run the same command again";
 
 fn done(text: String) -> Outcome {
@@ -165,8 +167,8 @@ pub fn invite(db: &Connection, args: &[&str]) -> Outcome {
         );
     }
     done(format!(
-        "pelta join {} --hub {address}\n\
-         Send {name} that line. It lets one person in, once, within 24 hours.{access}\n\
+        "curl -fsSL {INSTALL} | sh -s -- join {} --hub {address}\n\
+         Send {name} that line, to paste into a terminal: it installs Pelta and joins. It lets one person in, once, within 24 hours.{access}\n\
          Whoever can read that repository sees how many are in the team and when they are active, never names or words.\n\
          next: pelta status",
         invite.code()
@@ -264,7 +266,7 @@ fn share(github: &GitHub, address: &Address, account: &str) -> Result<String, Ou
     };
     match github.shares(&repository, account) {
         Ok(true) => Ok(format!(
-            "GitHub has asked {account} into {repository}, the private repository that keeps this team's records. Their `pelta join` says yes to that when they have `gh`; without it they say yes on GitHub first."
+            "GitHub has asked {account} into {repository}, the private repository that keeps this team's records. The line says yes to that when they have `gh`; without it, it tells them where to."
         )),
         Ok(false) => Ok(format!(
             "{account} can already read and write {repository}, the private repository that keeps this team's records."
@@ -310,11 +312,9 @@ fn found(db: &Connection, hub: &str, me: &str) -> Result<Team, Outcome> {
     let keys = local::keys(&context).map_err(|error| cannot(&error, again))?;
     let mine = keys.public();
     let id = team_of(&mine.sign);
-    let (_, hub) = either_way(
-        &id,
-        hub,
-        "check the address, and that git on this computer is signed in to it",
-    )?;
+    let (_, hub) = either_way(&id, hub, &|| {
+        "check the address, and that git on this computer is signed in to it".to_string()
+    })?;
     let team =
         local::start(db, &context, &id, &hub, None).map_err(|error| cannot(&error, again))?;
     let made = team
@@ -339,7 +339,11 @@ fn found(db: &Connection, hub: &str, me: &str) -> Result<Team, Outcome> {
 
 /// The same, trying the repository's other address when the one given does not answer: people
 /// sign git in to a host by https or by ssh, and a line they were sent names only one.
-fn either_way(id: &[u8; 16], hub: &str, to_reach_it: &str) -> Result<(Hub, String), Outcome> {
+fn either_way(
+    id: &[u8; 16],
+    hub: &str,
+    to_reach_it: &dyn Fn() -> String,
+) -> Result<(Hub, String), Outcome> {
     let refused = match reachable_and_private(id, hub, to_reach_it) {
         Ok(place) => return Ok((place, hub.to_string())),
         Err(refused) => refused,
@@ -355,7 +359,11 @@ fn either_way(id: &[u8; 16], hub: &str, to_reach_it: &str) -> Result<(Hub, Strin
 
 /// The repository's git folder here, once the repository is known to answer this person and
 /// nobody else.
-fn reachable_and_private(id: &[u8; 16], hub: &str, to_reach_it: &str) -> Result<Hub, Outcome> {
+fn reachable_and_private(
+    id: &[u8; 16],
+    hub: &str,
+    to_reach_it: &dyn Fn() -> String,
+) -> Result<Hub, Outcome> {
     let address = Address::read(hub).ok_or_else(|| {
         cannot(
             &format!("`{hub}` is not a repository address Pelta can use"),
@@ -382,7 +390,7 @@ fn reachable_and_private(id: &[u8; 16], hub: &str, to_reach_it: &str) -> Result<
         Some(false) => place.places(&[]).err().map(|error| {
             cannot(
                 &error,
-                &format!("{to_reach_it}, then run the same command again (what git itself says is for a person to read, in a terminal: git ls-remote {address})"),
+                &format!("{}, then run the same command again (what git itself says is for a person to read, in a terminal: git ls-remote {address})", to_reach_it()),
             )
         }),
     };
@@ -400,7 +408,12 @@ pub fn join(db: &Connection, args: &[&str]) -> Outcome {
     let [code, "--hub", hub] = args else {
         return cannot("join takes the whole line you were sent", JOIN);
     };
-    if local::team(db).is_some() {
+    if let Some(team) = local::team(db) {
+        if !team.mine && Invite::read(code).is_some_and(|invite| invite.team == team.id) {
+            return done(
+                "this computer has used that line already\nnext: pelta status".to_string(),
+            );
+        }
         return cannot(
             "this computer is already in a team",
             "pelta leave, then run the same command again",
@@ -445,12 +458,20 @@ fn saying_what_was_accepted(outcome: Outcome, repository: &Repository) -> Outcom
     Outcome { text, ..outcome }
 }
 
+/// The one thing that most likely keeps an invited person out of the team's repository.
+fn to_be_let_in(hub: &str) -> String {
+    let Some(repository) = Address::read(hub).as_ref().and_then(Repository::of) else {
+        return "accept the invitation to that repository".to_string();
+    };
+    match GitHub::here().map(|github| github.me()) {
+        None => format!("accept the invitation at https://github.com/{repository}/invitations (if you have, install `gh` from https://cli.github.com and run `gh auth login`)"),
+        Some(Ok(me)) => format!("run `gh auth setup-git` (if {me} is not the account that was invited, `gh auth login` with that one first)"),
+        Some(Err(_)) => "run `gh auth login`".to_string(),
+    }
+}
+
 fn join_with(db: &Connection, code: &str, invite: &Invite, hub: &str) -> Outcome {
-    let (place, reached) = match either_way(
-        &invite.team,
-        hub,
-        "accept the invitation to that repository",
-    ) {
+    let (place, reached) = match either_way(&invite.team, hub, &|| to_be_let_in(hub)) {
         Ok(reached) => reached,
         Err(outcome) => return outcome,
     };
