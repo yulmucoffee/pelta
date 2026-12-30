@@ -17,14 +17,16 @@ after each command, before each change and each file it reads, and at the start 
 
 | What runs | Median | 95th | 99th | Slowest |
 | --- | --- | --- | --- | --- |
-| The program starts and exits (`pelta --version`) | 1.26 ms | 1.40 ms | 1.69 ms | 2.72 ms |
-| The hook before a command that is not Pelta's | 1.29 ms | 1.42 ms | 1.58 ms | 2.40 ms |
-| The hook before a change, in a project with nothing else on record | 1.32 ms | 1.45 ms | 1.51 ms | 2.48 ms |
-| The hook before a change, in a project with 50 pieces of unfinished work and 50 notes | 1.63 ms | 1.77 ms | 1.86 ms | 2.75 ms |
-| The same, shared with 5 teammates who each have 10 pieces of work under way | 1.77 ms | 1.92 ms | 2.00 ms | 2.40 ms |
+| The program starts and exits (`pelta --version`) | 1.43 ms | 1.81 ms | 2.63 ms | 18.05 ms |
+| The hook before a command that is not Pelta's | 1.57 ms | 1.92 ms | 2.24 ms | 18.13 ms |
+| The hook before a change, in a project with nothing else on record | 1.69 ms | 2.07 ms | 2.38 ms | 4.18 ms |
+| The hook before a change, in a project with 50 pieces of unfinished work and 50 notes | 2.13 ms | 2.67 ms | 3.26 ms | 4.76 ms |
+| The same, shared with 5 teammates who each have 10 pieces of work under way | 2.37 ms | 3.05 ms | 3.72 ms | 4.29 ms |
+| The same, with 50 pull requests open that change 20 files each | 2.32 ms | 2.82 ms | 3.18 ms | 4.80 ms |
 
-- 1,000 runs after 20 warm-up runs. A second round gave medians of 1.25, 1.27, 1.36, 1.61 and 1.77 ms.
-- Pelta's own work is the difference from the first row: up to 0.6 ms.
+- 1,000 runs after 20 warm-up runs. On the same computer the version before this one gave medians of
+  1.44, 1.50, 1.69, 2.05 and 2.25 ms for the first five rows, in 400 runs.
+- Pelta's own work is the difference from the first row: up to 0.9 ms.
 - Linux 6.18 x86_64, 4 virtual cores, release build, 2026-12-30.
 - The `check` workflow prints the same rows for Linux, macOS and Windows runners on every pull
   request. The target is the program's own work, not a fixed total.
@@ -35,7 +37,7 @@ after each command, before each change and each file it reads, and at the start 
 
 ## Binary size
 
-1.77 MB: `pelta` with the screen's page built in, Linux x86_64, glibc. Release profile:
+1.90 MB: `pelta` with the screen's page built in, Linux x86_64, glibc. Release profile:
 `opt-level = "s"`, fat LTO, one codegen unit, `panic = "abort"`, stripped. With `opt-level = 3` it is a fifth larger, and no
 faster in the runs above.
 

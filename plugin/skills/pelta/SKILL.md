@@ -9,7 +9,8 @@ it is told stays on this computer, unless your person shares the project with th
 
 | Your person wants | Run |
 | --- | --- |
-| to know what waits for them | `pelta inbox` |
+| to know what waits for them, and how their pull requests stand | `pelta inbox` |
+| to know who else changes a file, and how | `pelta status <file>` |
 | to know where things were left, or to carry on | `pelta status`, or `pelta status all` for every project |
 | to know what got done | `pelta status week` |
 | something kept for later | `pelta later "<what>"`, with `--after <id>` when it waits for something listed |

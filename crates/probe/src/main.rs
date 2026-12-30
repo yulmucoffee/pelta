@@ -64,6 +64,8 @@ fn main() {
     probe.measure("before an edit, a new project", &hook, &edit, &unused);
     probe.measure("before an edit, a busy project", &hook, &edit, &used);
     probe.measure("before an edit, busy and shared", &hook, &edit, &shared);
+    open_pulls(&shared);
+    probe.measure("the same, 50 pull requests open", &hook, &edit, &shared);
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -191,6 +193,22 @@ impl Probe {
             .output();
         let output = output.expect("pelta runs");
         assert!(output.status.success(), "{output:?}");
+    }
+}
+
+/// As they are kept once GitHub said what is open: 20 files each, none of them the one changed.
+fn open_pulls(home: &Path) {
+    let pulls: Vec<Value> = (0..50)
+        .map(|number| {
+            let files: Vec<String> = (0..20)
+                .map(|file| format!("src/part{number}/file{file}.ts"))
+                .collect();
+            json!({"number": number, "by": "teammate", "is_of_the_project": true, "files": files})
+        })
+        .collect();
+    for desk in std::fs::read_dir(home.join("projects")).expect("there are records") {
+        let file = desk.expect("it can be read").path().join("open.json");
+        std::fs::write(file, json!({ "pulls": pulls }).to_string()).expect("it is written");
     }
 }
 

@@ -502,6 +502,12 @@ impl Others {
         work
     }
 
+    /// Whether a teammate shares what they do on this branch.
+    pub fn is_at_branch(&self, branch: &str) -> bool {
+        let work = self.under_way();
+        work.iter().any(|(_, work)| work.branch == branch)
+    }
+
     /// The teammates whose changes to this file are not in the main branch, who was first first.
     pub fn holders(&self, file: &str) -> Vec<(i64, String, &Shared)> {
         let mut holders: Vec<_> = self

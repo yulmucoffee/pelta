@@ -9,6 +9,7 @@ use super::hook::{self, changed_within, Hook};
 use super::issues;
 use super::journal::What;
 use super::ledger::Ledger;
+use super::open;
 use super::settle;
 use super::share;
 use super::work::State;
@@ -31,6 +32,7 @@ pub fn beside(id: &str, event: &str) {
     if at.moment == Moment::Started {
         desk::add_folder(cwd);
         desk::forget_sessions(FORGOTTEN);
+        open::begin(cwd);
     }
     if let Moment::Ran { took, .. } = at.moment {
         let hook = Hook {
@@ -46,6 +48,7 @@ pub fn beside(id: &str, event: &str) {
     }
     share::beside(&at.moment, &desks);
     issues::beside(&desks);
+    open::beside(&desks);
 }
 
 /// Files that a command changed without naming them, by a script of its own or a pattern. They are

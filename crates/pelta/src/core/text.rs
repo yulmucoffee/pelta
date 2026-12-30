@@ -26,6 +26,12 @@ pub fn one_line(text: &str, most: usize) -> String {
     line
 }
 
+/// Text of several lines, each without what a person would not see, cut after this many characters.
+pub fn seen(text: &str, most: usize) -> String {
+    let is_kept = |c: &char| is_seen(*c) || ['\n', '\t'].contains(c);
+    text.chars().filter(is_kept).take(most).collect()
+}
+
 /// Whether a person would see it. What they cannot see, a model still reads.
 fn is_seen(c: char) -> bool {
     !c.is_control()

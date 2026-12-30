@@ -22,6 +22,7 @@ pub mod journal;
 pub mod ledger;
 pub mod nearby;
 pub mod notes;
+pub mod open;
 pub mod person;
 pub mod pulls;
 pub mod say;
