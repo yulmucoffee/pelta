@@ -8,7 +8,7 @@ memory: what each is working on, where it left off, and what it learned.
 > priorities and GitHub issues.
 
 You keep using Claude Code, Codex and Grok as you do now. There is no account, no server, nothing running
-in the background, and no model that Pelta calls. It is one program of 1.6 MB.
+in the background, and no model that Pelta calls. It is one program of 1.7 MB.
 
 ## What changes for you
 
@@ -113,6 +113,9 @@ work is kept for 90 days, and so is a note that nobody needed.
 Say "share this project with my teammates". Your agent asks you first, and so does Pelta. Everyone who
 wants to be seen does the same once. From then on "what is Jaewoo doing?", "leave this to Jaewoo" and
 "do what was asked of me" work in your own agent.
+
+The page that "show me Pelta" opens draws their work beside yours, each person in a colour of their own.
+A switch on it leaves only yours.
 
 There is no server. What you share goes through the repository that you already share, where each person
 has one small file of their own outside the branches: `refs/pelta/state/<a random name>`. It starts no

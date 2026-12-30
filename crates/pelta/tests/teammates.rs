@@ -2,7 +2,8 @@
 #![cfg(all(feature = "test-clock", unix))]
 
 use serde_json::{json, Value};
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -1979,4 +1980,38 @@ fn a_session_is_woken_when_what_it_waits_for_is_there() {
         waiting.join().unwrap()
     });
     assert_eq!((ran.code, ran.err.as_str()), (0, ""));
+}
+
+#[test]
+fn the_page_draws_a_teammate_and_nothing_they_did_not_share() {
+    let world = World::new();
+    let (minsu, jaewoo) = (world.person("Minsu"), world.person("Jaewoo"));
+    minsu.shares();
+    jaewoo.shares();
+    let session = minsu.fixes_the_cart();
+    session.ends("The total was counted twice");
+    minsu.exchanges();
+    jaewoo.exchanges();
+
+    let address = jaewoo.says(&["show", "--print"]);
+    let (host, path) = address.trim()["http://".len()..].split_once('/').unwrap();
+    let mut events = TcpStream::connect(host).unwrap();
+    write!(events, "GET /{path}events HTTP/1.1\r\nHost: {host}\r\n\r\n").unwrap();
+    let mut lines = BufReader::new(events).lines().map_while(Result::ok);
+    let data = lines.find(|line| line.starts_with("data: ")).unwrap();
+    let page: Value = serde_json::from_str(&data["data: ".len()..]).unwrap();
+    let project = &page["projects"][0];
+    let task = &project["work"]["tasks"][0];
+    assert_eq!(
+        (&task["title"], &task["person"], &task["topic"]),
+        (
+            &json!("Fix the cart total"),
+            &json!("Minsu"),
+            &json!("cart")
+        ),
+        "{page}"
+    );
+    assert_eq!(project["told"]["mates"][0]["known"], "Minsu");
+    assert!(!data.contains("counted twice"), "{data}");
+    assert!(!data.contains("장바구니"), "{data}");
 }
