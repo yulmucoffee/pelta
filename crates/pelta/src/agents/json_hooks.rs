@@ -530,6 +530,15 @@ mod tests {
         }
     }
 
+    /// `main` may hold hooks that call what no release knows yet.
+    #[test]
+    fn the_plugin_is_installed_from_one_commit_and_not_from_main() {
+        let file =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.claude-plugin/marketplace.json");
+        let source = &read_file(&file).unwrap()["plugins"][0]["source"];
+        assert_eq!(source["sha"].as_str().map(str::len), Some(40), "{source}");
+    }
+
     fn moment(event: &str, input: &Value) -> Option<String> {
         read(event, input).map(|event| format!("{:?}", event.moment))
     }
