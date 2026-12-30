@@ -1482,6 +1482,38 @@ fn an_asked_agent_that_is_connected_takes_the_place_of_its_request() {
 }
 
 #[test]
+fn a_run_for_another_persons_request_is_told_nothing_and_leaves_no_mark() {
+    use serde_json::json;
+    let world = World::new();
+    world.pelta(&["status"]);
+    let anothers = [("PELTA_REQUEST", "t1")];
+    for (event, input) in [
+        (
+            "SessionStart",
+            json!({"session_id": "s1", "source": "startup"}),
+        ),
+        (
+            "PreToolUse",
+            json!({"session_id": "s1", "tool_name": "Bash", "tool_input": {"command": "codex exec hi; pelta resume"}}),
+        ),
+        ("Stop", json!({"session_id": "s1"})),
+    ] {
+        let ran = world.event("claude-code", event, 1000, input, &anothers);
+        assert_eq!((ran.code, ran.out.as_str()), (0, ""), "{event}");
+    }
+
+    let db = rusqlite::Connection::open(world.root.join("home").join("pelta.db")).unwrap();
+    for table in ["sessions", "runs", "marks"] {
+        let rows: i64 = db
+            .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(rows, 0, "{table}");
+    }
+}
+
+#[test]
 fn a_session_is_under_another_only_when_a_hook_recorded_that_one() {
     use serde_json::json;
     let world = World::new();
