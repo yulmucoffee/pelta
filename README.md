@@ -145,9 +145,9 @@ yes to GitHub's invitation and joins; if something is missing it names that one 
 line goes on from there. Your Pelta lets them in on its own while you work. A computer that has Pelta,
 or runs Windows, needs only the part from `join`: `pelta join 5f1c…e2 --hub <address>`.
 
-Only the GitHub account you named can use the line, besides people already in the team. If one line
-is used from two computers, `pelta status` tells you, and the check word it shows for a new teammate
-is the one their computer showed them.
+Only the GitHub account you named can use the line, besides people already in the team. In a team of
+three or more, compare the check word once: `pelta status` shows you the one a new teammate's
+computer showed them.
 
 Without `gh`, or with a repository that is not on GitHub: make an empty private repository that
 every teammate can read and write, and name it in the first invite with
