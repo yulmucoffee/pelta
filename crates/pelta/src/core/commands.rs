@@ -649,7 +649,13 @@ fn report(said: &What, after: &Ledger, whom: &str) -> Outcome {
             "on its own from now on: {}",
             names_of(named)
         )),
-        What::Unlearned(id) => done(format!("{id} is not told to anyone any more")),
+        What::Unlearned(id) => match joined::still_told(after, id) {
+            Some(place) => cannot(
+                &format!("{id} was given in {place}, and is still told there"),
+                &format!("cd into {place}, then the same command"),
+            ),
+            None => done(format!("{id} is not told to anyone any more")),
+        },
         What::Kept { id, to, after, .. } if to.is_empty() => done(match after.as_str() {
             "" => format!("kept for later as {id}"),
             other => format!("kept for later as {id}, after {other}"),

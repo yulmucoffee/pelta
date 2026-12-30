@@ -108,12 +108,11 @@ fn at_work(sessions: &[String], goal: &str) -> Result<Checkout, Outcome> {
         "" => is_changed_now(work),
         own => own == goal,
     };
-    let is_sure = all.len() < 2
-        || all.iter().all(|(_, work)| is_for_it(work))
+    let is_sure = all.iter().all(|(_, work)| is_for_it(work))
         || !all.iter().any(|(desk, _)| share::is_on(desk));
     if !is_sure {
         return Err(cannot(
-            "this could be for several projects, and teammates read what is said of one of them",
+            "this could be for another project than the one your person shares, where teammates would read it",
             "cd into the project it is for, then the same command",
         ));
     }
@@ -239,7 +238,9 @@ pub fn note(
         What::Parted(named) => part(&here, &named),
         What::Unlearned(id) => {
             for (one, there) in ledgers(&desk.ledger().joined()) {
-                let is_known = there.notes.iter().any(|note| note.id == id);
+                // One that was joined from here alone has not let this one in.
+                let is_known =
+                    there.is_one_with(&here) && there.notes.iter().any(|note| note.id == id);
                 if let Some(there) = Desk::named(&one.desk).filter(|_| is_known) {
                     there.add(&line(What::Unlearned(id.clone())))?;
                 }
@@ -373,6 +374,14 @@ pub fn brought(id: &str) -> Option<Result<What, Outcome>> {
 pub fn ledgers(beside: &[Beside]) -> impl Iterator<Item = (&Beside, Ledger)> {
     let some = beside.iter().take(MOST);
     some.filter_map(|one| Some((one, Desk::named(&one.desk)?.ledger())))
+}
+
+/// The repository beside this that has this note still.
+pub fn still_told(ledger: &Ledger, id: &str) -> Option<String> {
+    let beside = ledger.joined();
+    let mut all = ledgers(&beside);
+    let (one, _) = all.find(|(_, there)| there.notes.iter().any(|note| note.id == id))?;
+    Some(one.name.clone())
 }
 
 /// A rule that is of use elsewhere is not forgotten where it was given.

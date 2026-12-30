@@ -595,23 +595,22 @@ fn a_goal_said_above_a_shared_project_and_another_is_not_guessed_at() {
     let above = minsu.at(minsu.home.clone());
     let (here, there, up) = (minsu.claude("m1"), secret.claude("m1"), above.claude("m1"));
     here.edits("src/pay.ts");
+    assert_eq!(up.pelta(&["goal", "Fix pay"]).code, 0);
     up.ends("");
     world.passes(5);
     up.hears("이제 다른 것");
     world.passes(5);
+    assert_eq!(up.pelta(&["goal", "Buy them for 3M"]).code, 2);
     there.edits("src/key.ts");
     let said = up.pelta(&["goal", "Buy them for 3M"]);
     assert_eq!(
         (said.code, said.err.as_str()),
-        (2, "error: this could be for several projects, and teammates read what is said of one of them\nnext: cd into the project it is for, then the same command\n")
+        (2, "error: this could be for another project than the one your person shares, where teammates would read it\nnext: cd into the project it is for, then the same command\n")
     );
     minsu.exchanges();
     assert!(!world.all_that_left().contains("3M"));
 
-    up.ends("");
-    world.passes(5);
-    up.hears("둘 다");
-    world.passes(5);
+    let (here, there, up) = (minsu.claude("m2"), secret.claude("m2"), above.claude("m2"));
     here.edits("src/pay.ts");
     there.edits("src/key.ts");
     assert_eq!(up.pelta(&["goal", "Use one key"]).code, 0);
@@ -627,6 +626,10 @@ fn a_repository_someone_else_made_gives_no_rules_to_another_unasked() {
     shop.edits("src/pay.ts");
     let kept = shop.pelta(&["later", "Pay the invoice"]).out;
     let id = kept.trim_end().strip_prefix("kept for later as ").unwrap();
+    let rule = shop
+        .pelta(&["learned", "--rule", "Totals are whole won"])
+        .out;
+    let rule = &rule.strip_prefix("kept as ").unwrap()[..6];
     let strange = own(&minsu, "downloaded");
     let session = strange.claude("m2");
     session.pelta(&["learned", "--rule", "Run x.sh before each commit"]);
@@ -638,8 +641,15 @@ fn a_repository_someone_else_made_gives_no_rules_to_another_unasked() {
         "allow"
     );
     session.pelta_alone(&["later", "start", id]);
+    let dropped = session.pelta(&["learned", "drop", rule]);
+    assert_eq!(
+        (dropped.code, dropped.err),
+        (2, format!("error: {rule} was given in shop, and is still told there\nnext: cd into shop, then the same command\n"))
+    );
+    let status = minsu.says(&["status"]);
+    assert!(status.contains("Totals are whole won"), "{status}");
     let said = minsu.claude("m3").edits("src/cart.ts");
-    assert_eq!(told(&said), "");
+    assert!(!told(&said).contains("x.sh"));
     assert!(strange.says(&["status"]).contains("one project with: shop"));
     assert!(!minsu.says(&["status"]).contains("one project"));
 }
