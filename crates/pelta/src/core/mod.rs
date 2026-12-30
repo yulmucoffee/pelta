@@ -1,25 +1,29 @@
-//! What is recorded about work in a project, how it is shared, and what is told of it. Nothing in
+//! What is recorded about work in a project, and what is told of it, when and to whom. Nothing in
 //! here names an agent program: what differs from one to the next is behind `agent::Agent` and
 //! lives in `agents/`.
+//!
+//! An agent waits for `hook` alone, which reads two files and adds a line to one. `tend` runs
+//! beside it, asks git what became of the work, and writes down what the next hook goes by.
 
 pub mod agent;
 pub mod apart;
+pub mod check;
 pub mod checkout;
-pub mod courier;
+pub mod commands;
+pub mod desk;
 pub mod git;
+pub mod guide;
 pub mod hook;
-pub mod inbox;
 pub mod init;
-pub mod mine;
-pub mod notes;
-pub mod overlap;
-pub mod records;
-pub mod secrets;
+pub mod journal;
+pub mod ledger;
+pub mod say;
+pub mod scrub;
+pub mod settle;
 pub mod shell;
-pub mod state;
-pub mod status;
-pub mod sync;
+pub mod tend;
 pub mod text;
+pub mod work;
 
 /// What a command prints, and the code it ends with.
 pub struct Outcome {

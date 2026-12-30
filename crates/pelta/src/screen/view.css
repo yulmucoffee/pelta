@@ -79,7 +79,6 @@ header { display: flex; align-items: flex-start; gap: 24px; padding-bottom: 40px
 .year #lines, #heads { pointer-events: none; }
 #svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; clip-path: inset(-400px 0); fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 #svg .rest { stroke-dasharray: .1 6; }
-#svg .next { stroke-dasharray: 4 6; }
 #now, #head { position: absolute; top: -8px; bottom: 0; }
 #now { border-left: 1px solid var(--line); }
 #head { top: -14px; z-index: 1; border-left: 2px solid var(--ink); margin-left: -1px; }
@@ -101,29 +100,45 @@ header { display: flex; align-items: flex-start; gap: 24px; padding-bottom: 40px
 .logo { width: 16px; height: 16px; flex: none; background: center/contain no-repeat; }
 .logo.claude { background-image: url("logos/claude-code.svg"); }
 .logo.codex { background-image: url("logos/codex.svg"); }
+/* Its logo has no colour of its own, so it takes the text's. */
+.logo.grok { background: var(--ink); mask: url("logos/grok.svg") center/contain no-repeat; }
 .logo.antigravity { background-image: url("logos/antigravity.svg"); }
 .logo.other { box-shadow: inset 0 0 0 1.5px light-dark(#6b6b6b, #a3a3a3); border-radius: 5px; }
 .mark { position: absolute; display: grid; place-items: center; width: 24px; height: 24px; margin: -12px 0 0 -12px; border-radius: 50%; background: var(--paper); pointer-events: auto; }
+/* Another one behind it. */
+.mark.many::before { content: ''; position: absolute; left: 9px; top: 5px; width: 14px; height: 14px; border: 1.5px solid; border-radius: 50%; opacity: .45; }
+.mark.many svg { position: relative; border-radius: 50%; background: var(--paper); }
 #heads div { position: absolute; }
 #heads i { position: absolute; width: 8px; height: 8px; transform: translate(-50%, -50%); border-radius: 50%; background: var(--own); box-shadow: 0 0 0 2px var(--paper); }
 #heads .idle i { width: 10px; height: 10px; border: 2px solid var(--rest); background: var(--paper); }
-#heads span { position: absolute; left: 48px; transform: translateY(-50%); color: var(--dim); white-space: nowrap; }
+#heads b { position: absolute; left: 10px; width: 32px; border-top: 2px dashed var(--own); transform: translateY(-50%); }
+#heads .later i { display: none; }
+#heads button { pointer-events: auto; border-radius: 4px; text-align: left; position: absolute; left: 48px; transform: translateY(-50%); color: var(--dim); white-space: nowrap; }
 .more { position: absolute; left: 0; height: var(--tall); padding: 0 8px; color: var(--dim); white-space: nowrap; }
 #none { position: absolute; left: 8px; top: 20px; margin: 0; color: var(--dim); }
 #tip { position: absolute; z-index: 3; max-width: 420px; padding: 8px 12px; border-radius: 8px; background: var(--raised); box-shadow: var(--shadow); display: grid; gap: 2px; pointer-events: none; }
+#tip .text { font-weight: 560; white-space: pre-line; }
 #tip small { font-size: 13px; color: var(--dim); font-variant-numeric: tabular-nums; }
 #tip .who { display: flex; align-items: center; gap: 6px; color: var(--dim); }
 
-#log { padding: 48px 0 0 var(--left); }
-.entry { width: 100%; min-height: 40px; padding: 10px 0; display: flex; align-items: flex-start; column-gap: 16px; text-align: left; }
-.entry .when { flex: none; width: 116px; font-size: 13px; color: var(--dim); font-variant-numeric: tabular-nums; }
-.entry .who { flex: none; width: 188px; display: flex; align-items: center; gap: 6px; color: var(--dim); white-space: nowrap; }
+/* The columns start where the names, the titles and the lines above them do. */
+#handoff, #log, #notes { padding: 48px 0 0 8px; }
+.entry { width: 100%; min-height: 40px; padding: 10px 0; display: flex; align-items: flex-start; column-gap: 8px; text-align: left; }
+.entry .when { flex: none; width: calc(var(--who) - 8px); font-size: 13px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.entry .who { flex: none; width: calc(var(--left) - var(--who) - 16px); display: flex; align-items: center; gap: 6px; color: var(--dim); white-space: nowrap; }
 .entry .what { flex: 1; min-width: 0; display: flex; gap: 8px; }
 .entry .what svg { margin-top: 2px; }
 .entry .bullet { flex: none; width: 4px; height: 4px; margin: 8px 6px; border-radius: 50%; background: var(--rest); }
+div.entry { cursor: default; }
+.entry .kind { flex: none; color: var(--dim); }
 .entry .text { white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .entry .text.whole { display: block; }
-#log .more { position: static; margin-left: -8px; }
+#handoff { max-width: 80ch; color: var(--dim); }
+#handoff h2 { color: var(--ink); }
+#handoff p { margin: 0 0 8px; white-space: pre-line; overflow-wrap: anywhere; }
+#heads .blocked, #handoff .blocked, .row .blocked { color: var(--amber); }
+#heads .yours, .row .yours { color: var(--ink); }
+#log .more, #notes .more { position: static; margin-left: -8px; }
 
 #settings { max-width: 640px; padding-left: 8px; }
 .setting { display: grid; grid-template-columns: 160px minmax(0, 1fr) auto; column-gap: 16px; align-items: center; min-height: 44px; }
@@ -148,8 +163,7 @@ header { display: flex; align-items: flex-start; gap: 24px; padding-bottom: 40px
   .row { width: fit-content; max-width: 100%; height: 32px; margin-top: -16px; }
   .row .who { width: auto; }
   .row .what { text-shadow: 0 0 3px var(--paper), 0 0 3px var(--paper), 0 0 5px var(--paper), 0 0 5px var(--paper); }
-  .row small, #heads span { display: none; }
-  #log { padding-left: 8px; }
+  .row .what small, #heads button { display: none; }
   .entry { flex-wrap: wrap; }
   .entry .when, .entry .who { width: auto; }
   .entry .what { flex-basis: 100%; }

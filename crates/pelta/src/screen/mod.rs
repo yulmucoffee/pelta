@@ -1,19 +1,19 @@
 //! The screen a person opens: a page served to this computer only, for as long as it is open.
 //!
 //! `pelta show` starts a small server on its own and opens the browser at it. The server pushes
-//! what is recorded to the page whenever it changes, and ends by itself once the page is closed.
+//! what git and the agents tell to the page whenever it changes, and ends by itself once the page is closed.
 //!
 //! The page can change settings, so the address carries a secret made for this run. Another
 //! website cannot know it, and cannot reach the server under another name.
 
 mod repositories;
+mod told;
+mod topics;
 mod work;
 
-use crate::core::checkout::Checkout;
-use crate::core::mine::{self, Reader};
-use crate::core::records::{self, now, Records};
-use crate::core::{agent, apart, inbox, init, sync};
-use repositories::{Repositories, Repository};
+use crate::core::desk::{self, now};
+use crate::core::{agent, apart, init};
+use repositories::Repositories;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -21,7 +21,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 const PAGE: &str = include_str!("view.html");
 /// The page is one file: it names each part where it belongs, and gets the part in that place.
@@ -31,12 +31,13 @@ const PARTS: [(&str, &str); 4] = [
     (">lines.js<", include_str!("lines.js")),
     (">view.js<", include_str!("view.js")),
 ];
-const LOGOS: [(&str, &str); 3] = [
+const LOGOS: [(&str, &str); 4] = [
     (
         "logos/claude-code.svg",
         include_str!("logos/claude-code.svg"),
     ),
     ("logos/codex.svg", include_str!("logos/codex.svg")),
+    ("logos/grok.svg", include_str!("logos/grok.svg")),
     (
         "logos/antigravity.svg",
         include_str!("logos/antigravity.svg"),
@@ -56,7 +57,7 @@ pub fn start() -> Result<String, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut command = Command::new(exe);
     command
-        .arg("serve")
+        .args(["serve"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -107,7 +108,7 @@ struct Server {
     host: String,
     secret: String,
     pages: AtomicUsize,
-    /// Set when the person did something here: what it changed may be outside the records.
+    /// Set when the person did something here: what it changed may be in neither git nor the records.
     acted: AtomicBool,
     /// What the page shows, and a count that goes up each time it changes.
     shown: Mutex<(u64, Arc<String>)>,
@@ -122,7 +123,7 @@ pub fn serve() {
     let Ok(port) = listener.local_addr().map(|address| address.port()) else {
         return;
     };
-    let Ok(secret) = records::random(16) else {
+    let Ok(secret) = desk::random(16) else {
         return;
     };
     let server = Arc::new(Server {
@@ -147,9 +148,8 @@ pub fn serve() {
 }
 
 fn watch(server: &Server) {
-    let mut seen_version = None;
     let mut repositories = Repositories::default();
-    let mut found: Option<(Instant, Vec<Repository>)> = None;
+    let mut looked: Option<Instant> = None;
     let mut alone_since = Instant::now();
     let mut had_a_page = false;
     loop {
@@ -166,27 +166,15 @@ fn watch(server: &Server) {
             std::process::exit(0);
         }
 
-        let version = Some(changed_at());
-        let is_old = found
-            .as_ref()
-            .is_none_or(|(at, _)| at.elapsed() > REPOSITORIES_FOR);
+        let is_old = looked.is_none_or(|at| at.elapsed() > REPOSITORIES_FOR);
         if is_old {
-            let looked = repositories.look(&records::folders(), now());
-            found = Some((Instant::now(), looked));
-            for records in Records::all() {
-                let project = records.project();
-                if project.is_shared() && now() - project.synced >= sync::EVERY {
-                    sync::start(&records);
-                }
-            }
+            repositories.look(&desk::folders(), now());
+            looked = Some(Instant::now());
         }
+        let is_more = repositories.hear();
         let acted = server.acted.swap(false, Ordering::SeqCst);
-        if version != seen_version || is_old || acted {
-            seen_version = version;
-            let repositories = found
-                .as_ref()
-                .map(|(_, repositories)| repositories.as_slice());
-            let text = data(repositories.unwrap_or_default()).to_string();
+        if is_old || is_more || acted {
+            let text = data(&repositories).to_string();
             if let Ok(mut shown) = server.shown.lock() {
                 if *shown.1 != text {
                     *shown = (shown.0 + 1, Arc::new(text));
@@ -196,15 +184,6 @@ fn watch(server: &Server) {
         }
         std::thread::sleep(LOOK);
     }
-}
-
-/// When each project's records last changed.
-fn changed_at() -> Vec<Option<SystemTime>> {
-    Records::all()
-        .iter()
-        .flat_map(|records| ["project.json", "others.json"].map(|file| records.at.join(file)))
-        .map(|file| file.metadata().and_then(|meta| meta.modified()).ok())
-        .collect()
 }
 
 struct Request {
@@ -370,50 +349,17 @@ fn act(action: &str, body: &str) -> Result<String, String> {
     }
 }
 
-fn data(repositories: &[Repository]) -> Value {
-    let projects: Vec<Value> = repositories
-        .iter()
-        .map(|repository| {
-            let mut shown = json!({
-                "name": repository.name, "folder": repository.folder.to_string_lossy(),
-                "work": drawn(&repository.work),
-            });
-            let records =
-                Checkout::around(&repository.folder).and_then(|checkout| Records::of(&checkout));
-            if let (Some(shown), Some(records)) = (shown.as_object_mut(), records) {
-                shown.extend(going_on(&records));
-            }
-            shown
+fn data(repositories: &Repositories) -> Value {
+    let shown = repositories.shown();
+    let projects = shown.iter().map(|repository| {
+        json!({
+            "name": repository.name, "folder": repository.folder.to_string_lossy(),
+            "work": drawn(repository.work), "told": repository.told.drawn(),
         })
-        .collect();
-    json!({"version": env!("CARGO_PKG_VERSION"), "projects": projects, "links": links()})
-}
-
-/// What this person and the others are doing in a project, and what they ask of each other.
-fn going_on(records: &Records) -> serde_json::Map<String, Value> {
-    let (project, others) = (records.project(), records.others());
-    let mine: Vec<Value> = mine::work(&project, Reader::Me, now())
-        .into_iter()
-        .map(|(id, work)| {
-            let mut shown = json!(work);
-            shown["asked"] = json!(project.sessions.get(&id).map(|session| &session.asked));
-            shown
-        })
-        .collect();
-    let team: Vec<Value> = others
-        .people
-        .iter()
-        .filter(|(_, person)| !person.state.name.is_empty())
-        .map(|(id, person)| json!({"id": id, "name": person.state.name, "work": person.state.work}))
-        .collect();
-    serde_json::Map::from_iter([
-        ("shared".to_string(), json!(project.is_shared())),
-        ("read".to_string(), json!(others.read)),
-        ("trouble".to_string(), json!(others.trouble)),
-        ("mine".to_string(), json!(mine)),
-        ("team".to_string(), json!(team)),
-        ("inbox".to_string(), inbox::data(&project, &others)),
-    ])
+    });
+    json!({
+        "version": env!("CARGO_PKG_VERSION"), "projects": projects.collect::<Vec<_>>(), "links": links(),
+    })
 }
 
 fn drawn(work: &work::Work) -> Value {
@@ -421,18 +367,19 @@ fn drawn(work: &work::Work) -> Value {
         work::State::Open => "open",
         work::State::Merged => "merged",
         work::State::Direct => "direct",
+        work::State::Dropped => "dropped",
     };
     json!({
-        "lines": work.lines.iter().map(|line| json!({
-            "agent": line.agent, "title": line.title, "state": state(line.state),
-            "parts": line.parts, "from": line.from, "tasks": line.tasks,
+        "tasks": work.tasks.iter().map(|task| json!({
+            "agent": task.agent, "title": task.title, "topic": task.topic, "state": state(task.state),
+            "working": task.is_working, "parts": task.parts, "why": task.why, "of": task.job,
         })).collect::<Vec<_>>(),
         "log": work.log.iter().map(|entry| json!({
-            "at": entry.at, "line": entry.line, "agent": entry.agent,
+            "at": entry.at, "task": entry.task, "agent": entry.agent,
             "title": entry.title, "state": state(entry.state),
         })).collect::<Vec<_>>(),
         "releases": work.releases.iter().map(|release| json!({
-            "at": release.at, "line": release.line, "name": release.name,
+            "at": release.at, "task": release.task, "name": release.name,
         })).collect::<Vec<_>>(),
         "hours": work.hours, "weeks": work.weeks,
     })
@@ -455,6 +402,9 @@ mod tests {
         let page = page();
         assert!(!page.contains("logos/"));
         assert!(PARTS.iter().all(|(name, _)| !page.contains(name)));
-        assert_eq!(page.matches("url(\"data:image/svg+xml,%3Csvg").count(), 3);
+        assert_eq!(
+            page.matches("url(\"data:image/svg+xml,%3Csvg").count(),
+            LOGOS.len()
+        );
     }
 }

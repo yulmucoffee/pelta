@@ -1,6 +1,6 @@
 #!/bin/bash
 # How long the screen takes to show its first lines, with many repositories full of made-up history.
-# Needs python3, curl, and `cargo build --release -p pelta-cli`.
+# Needs python3, curl and `cargo build --release`.
 # usage: measure/screen/run.sh [repositories] [commits in each]
 set -eu
 count=${1:-40}
@@ -25,9 +25,8 @@ for i in range(count):
     print(f"M 644 inline file{i % 50}\ndata {len(str(i))}\n{i}")
 PY
 done
-mkdir "$PELTA_HOME"
 echo "{\"session_id\":\"trial\",\"cwd\":\"$work/code\",\"hook_event_name\":\"SessionStart\",\"source\":\"startup\"}" |
-  "$pelta" hook claude-code SessionStart > /dev/null
+  "$pelta" tend claude-code SessionStart > /dev/null
 
 for _ in 1 2 3; do
   start=$(python3 -c 'import time; print(time.time())')

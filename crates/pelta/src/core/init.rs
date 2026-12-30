@@ -1,7 +1,9 @@
 //! Connecting agents: puts Pelta's hooks where each agent keeps its own, and touches nothing else there.
 
 use super::agent::{self, Agent};
-use super::records;
+use super::checkout::Checkout;
+use super::desk;
+use super::guide;
 use std::path::PathBuf;
 
 #[derive(Default)]
@@ -23,11 +25,13 @@ pub fn init(choice: Choice) -> Result<String, String> {
         let path = match choice.file {
             Some(file) => PathBuf::from(file),
             None => {
-                let path = agent.file().ok_or(
-                    "cannot find your home folder\nnext: pelta init <agent> --file <its settings file>",
-                )?;
+                let (Some(path), Some(dir)) = (agent.file(), agent.folder()) else {
+                    return Err(
+                        "cannot find your home folder\nnext: pelta init <agent> --file <its settings file>".to_string(),
+                    );
+                };
                 // Without its folder the agent is not on this computer, and Pelta does not leave one behind.
-                if let Some(dir) = path.parent().filter(|dir| !dir.is_dir()) {
+                if !dir.is_dir() {
                     if !choice.connected {
                         lines.push(format!(
                             "{}: not found on this computer ({} is missing), so nothing was changed",
@@ -41,6 +45,11 @@ pub fn init(choice: Choice) -> Result<String, String> {
             }
         };
         if choice.connected && !agent.is_connected(&path) {
+            continue;
+        }
+        if choice.file.is_none() && !choice.remove && agent.has_the_plugin() {
+            agent.disconnect(&path)?;
+            lines.push(format!("{}: connected by its plugin", agent.title()));
             continue;
         }
         if choice.remove {
@@ -61,13 +70,32 @@ pub fn init(choice: Choice) -> Result<String, String> {
         ));
     }
     if !choice.remove {
-        let home = records::home().ok_or("this computer names no home folder to keep Pelta's records in\nnext: set PELTA_HOME to a folder that can be written, then `pelta init`")?;
-        records::make_folder(&home)?;
+        let home = desk::home().ok_or("this computer names no home folder to keep Pelta's records in\nnext: set PELTA_HOME to a folder that can be written, then `pelta init`")?;
+        desk::make_folder(&home)?;
     }
     if is_any_connected {
-        lines.push("next: start a new session in a project and tell your agent: Share this project with Pelta. Everyone who works in that repository does the same once.".to_string());
+        lines.push("next: start a new session and work as you always do".to_string());
     }
     Ok(lines.join("\n"))
+}
+
+/// For agents that have no hooks: four lines in the file they read, in the project around here.
+pub fn guide(remove: bool) -> Result<String, String> {
+    let here = std::env::current_dir().map_err(|e| e.to_string())?;
+    let checkout = Checkout::around(&here)
+        .ok_or("this folder is not in a git repository\nnext: cd into the project it is about")?;
+    let file = guide::file(&checkout.folder)?;
+    let is_changed = match remove {
+        true => guide::take_out(&file)?,
+        false => guide::put_in(&file)?,
+    };
+    let file = file.display();
+    Ok(match (remove, is_changed) {
+        (false, true) => format!("{file}: agents that read it now know of Pelta. Everyone who gets this repository gets these lines"),
+        (false, false) => format!("{file}: has the lines already"),
+        (true, true) => format!("removed Pelta's lines from {file}"),
+        (true, false) => format!("{file}: has no lines of Pelta's"),
+    })
 }
 
 fn chosen(only: Option<&str>) -> Result<Vec<&'static dyn Agent>, String> {
@@ -81,14 +109,10 @@ fn chosen(only: Option<&str>) -> Result<Vec<&'static dyn Agent>, String> {
 
 /// Whether this agent is on this computer, and whether Pelta's hooks are in its file.
 pub fn link(agent: &dyn Agent) -> &'static str {
-    match agent.file() {
-        Some(file) if file.parent().is_some_and(|dir| dir.is_dir()) => {
-            if agent.is_connected(&file) {
-                "connected"
-            } else {
-                "not connected"
-            }
-        }
-        _ => "not installed",
+    let is_here = agent.folder().is_some_and(|dir| dir.is_dir());
+    match agent.file().filter(|_| is_here) {
+        Some(file) if agent.is_connected(&file) || agent.has_the_plugin() => "connected",
+        Some(_) => "not connected",
+        None => "not installed",
     }
 }

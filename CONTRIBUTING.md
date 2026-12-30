@@ -24,15 +24,10 @@ an issue.
 
 ## A new agent
 
-Any program that can run a shell command can take part without a change to Pelta: it runs
-`pelta sync "<goal>"` as it begins a change, and `pelta status` to see the others. If you got one
-working this way, a pull request that adds it to the table in the README, with what you ran, helps
-the next person.
-
-An agent whose sessions Pelta should live in, the way it does in Claude Code and Codex, is one
-file in `crates/pelta/src/agents/` and one line in the list in `agents/mod.rs`. The file says where the
-agent keeps its hooks, and how its events read and answer. Nothing in `core/` changes for it. If
-something in `core/` had to, say in the pull request what the agent needed that the others did not.
+An agent is one file in `crates/pelta/src/agents/` and one line in the list in `agents/mod.rs`. The
+file says where the agent keeps its hooks, how its events read, and how it can be answered. Nothing
+in `core/` changes for it. If something in `core/` had to, say in the pull request what the agent
+needed that the others did not, and say what you ran with the real agent.
 
 ## A new feature
 

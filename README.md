@@ -1,178 +1,144 @@
 # Pelta
 
-See what everyone in a project is working on, from the coding agent you already use.
+Your coding agents work in the same project and know nothing of each other. Pelta gives them one
+memory: what each is working on, where it left off, and what it learned.
 
-You and a teammate each work with an agent of your own. You find out that you both changed the same
-file when the merge fails, and what the other is on by asking in a chat. With Pelta your agent knows:
-it tells you before the two of you clash, answers "how far is Jaewoo?", and passes a request along
-when you say so.
+> This page describes the version being built. What the installer gives you today is
+> [0.2.2](https://github.com/yulmucoffee/pelta/tree/v0.2.2), which works in another way.
 
-Pelta is one 1.3 MB program. No account, no server, no invitation. It goes through the Git repository
-you already share, and you keep using Claude Code or Codex as they are.
+You keep using Claude Code, Codex and Grok as you do now. There is no account, no server, nothing running
+in the background, and no model that Pelta calls. It is one program of 1.4 MB.
 
-## Try it
+## What changes for you
+
+**You change windows and go on.** Claude Code runs out of its limit halfway. You open Codex and say
+"carry on". When it reads or changes a file of that work, it is told:
+
+```text
+Pelta: this is part of work that Claude Code left off 10m ago.
+goal: Round refunds down to 10
+changed: src/pay.ts (1 not committed)
+last check: `npm test` failed
+its last words: The rounding is in. One test still fails.
+```
+
+**You say a rule once.** You told one agent that refunds are rounded down to 10, because the company
+that settles them does it so. It keeps that line. Another agent, next week, is told when it comes to
+those files, with whose word it is and when you said it.
+
+**What failed once is not found out again.** When a command failed and then passes, the agent is asked
+whether the reason was something the code does not show. If so it keeps one line, and another agent that
+meets the same error is told.
+
+**Two agents do not undo each other's work.** The second to come to a file hears who is at it and
+why, before it changes it.
+
+**You ask one agent to have another look.** "Have Codex check this" puts it to Codex, which tells you
+when you next speak to it. The answer comes back the same way. Pelta starts no agent by itself.
+
+Each of these is said once to a session, only when it bears on what the agent is doing. Nothing is
+added at the start of a session, but for the plugin's one paragraph on when to use it.
+
+## Install
 
 Tell the agent you already use:
 
 > Install Pelta: https://github.com/yulmucoffee/pelta
 
-Or install it yourself, on macOS or Linux:
+Or do it yourself, on macOS or Linux:
 
 ```sh
 curl -fsSL https://github.com/yulmucoffee/pelta/releases/latest/download/install.sh | sh
 ```
 
-Then, in a project, start a new session and say:
+It connects the agents that are on your computer. From version 0.2.3 on you can have it as
+a plugin in Claude Code and Codex instead:
 
-> Share this project with Pelta.
+```sh
+claude plugin install pelta --marketplace yulmucoffee/pelta
+codex plugin marketplace add yulmucoffee/pelta && codex plugin add pelta@pelta
+```
 
-Everyone who works in that repository does the same once. That is the whole setup.
+Then say "Install Pelta" to one of them, once: a plugin brings the hooks, and the program is fetched
+only when you agree. Codex runs a hook only after you allowed it: type
+`/hooks` in Codex once.
 
-## What you say
+## Ask your agent
 
-| You say | What happens |
+| You say | It runs |
 | --- | --- |
-| "How far is Jaewoo?" | Your agent tells you what Jaewoo's agents work on, on which branch, and how long ago that was. |
-| "What is in my inbox?", "What do I have to do?" | Requests from others, answers to yours, and what you left unfinished. |
-| "Ask Jaewoo to check the payment test on a Mac." | Jaewoo sees it in their own agent the next time they type something. |
-| "Do what they asked." | Your agent does it here, in this conversation, with your settings. The result goes back when it is done. |
-| Nothing | Before your agent changes a file that a teammate also changed, both of you hear of it. Once, in one line, and nothing is held back. |
+| "What is in my inbox?" | `pelta inbox`: answers, work that is blocked, work that waits for you to merge it, things kept for later |
+| "Where were we?" | `pelta status`, or `pelta status all` for every project |
+| "What got done this week?" | `pelta status week` |
+| "Keep that for later" | `pelta later "<what>"` |
+| "Show me Pelta" | `pelta show`, a page in your browser |
 
-Nobody's agent is ever started by someone else. A request is a few words, and it stays that until the
-person it was sent to says to do it.
+![The page: each project with a line for each topic over three days, and what waits for you at its end](docs/screen.png)
 
-## What the others see
+## What it writes down, and where
 
-Sharing is off until you turn it on, for each project by itself. Then everyone who can read the
-repository can see:
+Everything is in `~/.pelta`, readable by your account only. None of it leaves this computer.
 
-- your name, as Git has it, and which agent works
-- the branch, and the files changed there that are not in the main branch yet
-- what the change is for, in a line your agent writes
-- when, and what you ask of each other
-
-They never see what you type, what the agent answers or what is in the files. Before a line leaves,
-Pelta takes out what looks like a key, a password, an email address or a folder on your computer, and
-what looks like one in the project's own `.env` files. That catches the usual forms, not every secret there can be.
-
-In a public repository that would be everyone, so Pelta refuses there until you say you want it.
-`pelta sync off` stops it and takes down what was shared.
-
-## In the repository
-
-What is worth keeping belongs to the project, not to one computer. If you want, `pelta sync notes`
-adds two things for you to commit:
-
-- `PELTA.md`, one file for what was decided and learned here. Agents look there when it bears on
-  their work. It is never pushed into a conversation.
-- Four lines at the end of `AGENTS.md` that say so, for any agent, with Pelta or without. They go into
-  `CLAUDE.md` as well where Claude Code would read only that.
-
-What was already written there stays as it is.
-
-## How it works
-
-Each person has one Git ref of their own in the shared repository, `refs/pelta/state/<id>`, which
-holds one small JSON file. It is not a branch or a tag, so it is in nobody's branch list and an
-ordinary clone or fetch does not bring it. Nobody writes to another's, so nothing has to be merged.
-Your own clone gets no ref, no commit and no setting from Pelta.
-
-Your agent's hooks note what it changes, and a process of its own sends that on and reads what is
-new. No hook waits for the network: without one, you see what was read last and how old it is.
-
-Which files count as changed is Git's word: what is not committed, and what is committed but still
-different from the main branch. A change made from a shell counts, and work that was merged is over
-without anyone saying so.
-
-Whoever can write to the repository can also write to these refs, without the review your code goes
-through. So a name is what someone calls themselves, not proof. Pelta puts your own state back if
-someone changes it, and marks a known name that comes from a new computer.
-
-A request reaches your agent only when you ask to see it. Until then it is told that there is one, and
-you see the words. Once you say to do it, your agent works under the permissions of that session. If
-you have turned every question off there, only Pelta's words tell it not to follow a request too far.
-
-## See it
-
-> Show me Pelta.
-
-It runs `pelta show`, and a page opens in your browser: what waits for you at the top, and under it a
-line for each goal in your projects. Pelta draws the lines from git, from the commits already on this
-computer, in the repositories your agents ran in and those up to two folders below. It reads them
-while the page is open, changes nothing, and asks no model.
-
-The page is served to this computer only, at an address made for that one time, and the program
-behind it ends when you close the page.
-
-## Commands
-
-You do not have to learn these. Your agent does, from `pelta --help`.
-
-| Command | What it does |
+| | |
 | --- | --- |
-| `pelta inbox` | What waits for you, in every project you share. |
-| `pelta ask "<name>" "<what>"` | Asks a teammate for something. |
-| `pelta answer <id> "<result>"` | Says what came of a request, or takes your own back. |
-| `pelta status` | Who is working on what here. `pelta status all` says it for every project. |
-| `pelta sync "<goal>"` | Says what a change is for. `--blocked "<on what>"` adds what holds it up. |
-| `pelta sync` | Sends and reads now, not at the next turn. |
-| `pelta sync on`, `pelta sync off` | Shares this project, or stops. |
-| `pelta sync notes` | Adds the shared notes to the repository. |
-| `pelta show` | Opens the screen in your browser. |
-| `pelta init` | Connects your agents. The installer runs it once. `pelta init --remove` undoes it. |
+| A piece of work | Which agent, folder and branch, which files, when, and the goal in the agent's words |
+| Where it was left | The last check and whether it passed, and the first 300 characters of the agent's last answer |
+| A note | One line, the files it is about, and whether you said it or an agent found it out |
 
-In Claude Code these run without a question, except for `pelta sync on` and what changes your files or
-settings. Those are yours to decide, and Claude Code asks you. However sharing was turned on, the next
-time you type something you see a line that it is on, and how to turn it off.
+What you type is not kept. Values from the project's `.env` files, and what looks like a key or a
+password, are taken out of a line before it is written.
 
-Output is a few plain lines, the same shape every time. What others wrote starts with `> `, on one
-line, so none of it can pass for a word of Pelta's. Every error ends with a `next:` line that names the command
-to run. Exit codes: 0 done, 1 done here but not in the repository yet, 2 a mistake in the command.
+Whether work is finished is read from git: its change is in the main branch, or it is gone. Finished
+work is kept for 90 days, and so is a note that nobody needed.
 
-## Which agents
+## For agents
+
+```console
+$ pelta goal "Round refunds down to 10" --topic payments
+noted: Round refunds down to 10
+
+$ pelta learned --rule "Refunds are rounded down to 10, the settlement company does it so"
+kept as 59a23c. Your person's agents are told when it bears on what they do. `pelta learned drop 59a23c` takes it out
+
+$ pelta ask codex "Check the refund rounding, reproduce what you find"
+asked, as b08b90. Codex is told when your person next speaks to it, so do not wait for it
+```
+
+`pelta --help` lists the rest. Every error ends with a `next:` line that names what to run.
 
 | Agent | Connected through | Tried |
 | --- | --- | --- |
-| Claude Code | Its hooks | With made-up events in Pelta's own tests. A signed-in session is next. |
-| Codex | Its hooks. Type `/hooks` in Codex once to allow them. | The same. Codex cannot put a command to you from a hook, so it asks by its own rules. |
-| Any other that can run a command | `pelta sync "<goal>"` as it begins a change | Not yet |
+| Claude Code | a plugin, or its hooks | Yes, with real sessions: [measurements](docs/measurements.md#three-real-sessions) |
+| Codex | a plugin, or its hooks | Yes, signed in on a Mac, carrying on from Claude Code: [measurements](docs/measurements.md#codex) |
+| Grok | its hooks | Its program with a stand-in for the model |
 
-People who use different agents see each other all the same.
+An agent that has no hooks can still run the commands. `pelta init AGENTS.md` adds four lines to the
+project's `AGENTS.md` that tell it when. It then looks for itself: it is not told in the moment it
+changes a file. Everyone who has the repository gets these lines.
 
 ## What it costs
 
 | | |
 | --- | --- |
-| Added to each change an agent makes | 0.8 ms of Pelta's own work on top of starting a process (2.1 ms in all on Linux). |
-| Added to what the agent reads | Three lines at the start of a session, and what is new from others, once. |
-| Size | 1.3 MB, one file |
-| Running in the background | A process for a second or two, at most once a minute while your agent works in a shared project. |
+| Added to each change and each command | 0.5 ms of Pelta's own work on top of starting a process |
+| Added to what the agent reads | Nothing at the start, or about 100 tokens with the plugin. A few lines when there is something to say. |
+| Running in the background | Nothing. After a change a second process asks git what became of it, and ends. No agent waits for it. |
 
 How these were measured, and on what: [docs/measurements.md](docs/measurements.md).
-
-What Pelta keeps on your computer is in `~/.pelta`, readable by your account only: what each session
-changed and the first line of what you typed, for two weeks.
 
 ## Installing, for agents
 
 If your person asked you to install Pelta:
 
 1. Run `curl -fsSL https://github.com/yulmucoffee/pelta/releases/latest/download/install.sh | sh`.
-   It checks the download against its checksum, puts `pelta` in `~/.local/bin`, and runs `pelta init`,
-   which adds Pelta's hooks to the settings of Claude Code and Codex where they are on this computer.
-   Where Pelta was already installed it replaces the program and renews the hooks that are there.
+   It checks the download against its checksum, puts `pelta` in `~/.local/bin`, and connects the
+   agents that are on this computer.
 2. If `pelta` is not found afterwards, this shell started before the install: use `~/.local/bin/pelta`.
-3. Tell your person it is installed, that it starts with their next session, and that "Share this
-   project with Pelta" turns it on for a project. Do not turn it on for them.
+   If the plugin `pelta` is already in this agent, its skill says how to do this instead.
+3. Tell your person that it works from their next session, and what `pelta init` printed that is theirs
+   to do.
 
-To remove it: `pelta sync off` in each project you share, `pelta init --remove`, then delete
-`~/.local/bin/pelta` and `~/.pelta`.
-
-## From 0.2.2 or earlier
-
-Pelta used to have one agent ask another to run something, and that is gone: `pelta ask` now asks a
-person. `pelta wait`, `resume`, `runner` and `tree` are gone with it. What they kept (`pelta.db` and
-`runs` in `~/.pelta`) is no longer read, and can be deleted.
+To remove it: `pelta init --remove`, then delete `~/.local/bin/pelta` and `~/.pelta`.
 
 ## Build from source
 

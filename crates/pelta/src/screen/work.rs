@@ -1,9 +1,10 @@
-//! What the commits of a repository say about the work done in it, as lines. One line is one goal.
+//! What the commits of a repository say about the work done in it, and what its agents said of it.
 //!
-//! A task ends when it reaches the main branch. Tasks that overlap, or follow each other without a
-//! real pause, were one stretch of work toward one thing, so they make one line, named after the
-//! latest of them. A branch that was put away for a day and taken up again is a goal of its own.
+//! A task ends when it reaches the main branch, or when it was given up. The page draws the tasks of
+//! one topic on one line.
 
+use super::told::{self, Job, Stage, Told};
+use super::topics;
 use crate::core::agent;
 use crate::core::git;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -12,44 +13,46 @@ use std::path::Path;
 const MINUTE: i64 = 60;
 const HOUR: i64 = 60 * MINUTE;
 const DAY: i64 = 24 * HOUR;
-/// Lines go back three months. A little more is read, for what the first day started from.
-const LINES: i64 = 93 * DAY;
+/// Tasks go back three months, and a little more for what the first day began with.
+const TASKS: i64 = 93 * DAY;
 const YEAR: i64 = 366 * DAY;
-/// A longer pause between two commits is a rest, and work begun after one is another goal.
+/// A longer pause between two commits is a rest.
 const REST: i64 = 2 * HOUR;
-/// A branch left alone for longer than this was put away.
-const PUT_AWAY: i64 = DAY;
-/// Work that starts this soon after the commit it was cut from left there at once.
-const AT_ONCE: i64 = 4 * HOUR;
 /// How much of what a commit left behind has to be a branch's own for it to be that branch, landed.
 const SAME: f64 = 0.6;
 const LOG: usize = 200;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum State {
     /// On a branch that has not reached the main one.
+    #[default]
     Open,
     Merged,
     /// Committed to the main branch directly, so nothing says when the goal was reached.
     Direct,
+    /// Given up, or undone after it was merged.
+    Dropped,
 }
 
 #[derive(Debug, Clone)]
-pub struct Line {
-    pub agent: Option<&'static str>,
+pub struct Shown {
+    pub agent: Option<String>,
     pub title: String,
+    pub topic: String,
     pub state: State,
+    /// Whether an agent is at it now, where one said so.
+    pub is_working: Option<bool>,
     /// When there was work, oldest first. Between two of them there was a rest.
     pub parts: Vec<(i64, i64)>,
-    /// The line this work was started on, and when it left it.
-    pub from: Option<(usize, i64)>,
-    pub tasks: usize,
+    pub why: String,
+    /// What the agent said of it, by its id.
+    pub job: Option<String>,
 }
 
 #[derive(Debug, Clone)]
 pub struct Entry {
     pub at: i64,
-    pub line: usize,
+    pub task: usize,
     pub agent: Option<&'static str>,
     pub title: String,
     pub state: State,
@@ -58,13 +61,13 @@ pub struct Entry {
 #[derive(Debug, Clone)]
 pub struct Release {
     pub at: i64,
-    pub line: usize,
+    pub task: usize,
     pub name: String,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct Work {
-    pub lines: Vec<Line>,
+    pub tasks: Vec<Shown>,
     pub log: Vec<Entry>,
     pub releases: Vec<Release>,
     /// Commits by hour and agent over the last year.
@@ -107,41 +110,79 @@ impl Me {
     }
 }
 
+#[derive(Default, Clone)]
 struct Task {
     title: String,
     state: State,
-    agent: Option<&'static str>,
+    agent: Option<String>,
     /// Commit times, oldest first.
     at: Vec<i64>,
-    /// The commit its branch was cut from.
-    base: Option<String>,
     /// The commit that brought it to the main branch.
     landed: Option<String>,
-    log: Vec<(i64, Option<&'static str>, String)>,
+    commits: Vec<String>,
+    files: Vec<String>,
+    topic: Option<String>,
+    is_working: Option<bool>,
+    why: String,
+    job: Option<String>,
 }
 
 type Commits = HashMap<String, Commit>;
 
-/// `None` where git has nothing to say, such as a repository without a commit.
-pub fn read(folder: &Path, refs: &str, now: i64) -> Option<Work> {
-    let (name, email) = git::signature(folder);
-    let me = Me { name, email };
-    let commits = parse(&git::commits(folder, now - YEAR)?, &me);
-    if commits.is_empty() {
-        return None;
+/// What git says, kept so that hearing more from an agent does not mean asking git again.
+pub struct History {
+    tasks: Vec<Task>,
+    commits: Commits,
+    branches: Branches,
+    /// The hours and weeks of the year, which no agent adds to.
+    year: Work,
+    since: i64,
+}
+
+impl History {
+    /// `None` where git has nothing to say, such as a repository without a commit.
+    pub fn read(folder: &Path, refs: &str, now: i64) -> Option<History> {
+        let (name, email) = git::signature(folder);
+        let me = Me { name, email };
+        let mut commits = parse(&git::commits(folder, now - YEAR)?, &me);
+        let since = now - TASKS;
+        let branches = Branches::parse(refs);
+        let changes = git::changes(folder, since).unwrap_or_default();
+        let left = Leftovers::new(&changes);
+        let mut tasks = tasks(&commits, &branches, &left, since, || {
+            git::merges(folder, since).unwrap_or_default()
+        });
+        take_back(&mut tasks);
+        for task in &mut tasks {
+            task.files = left.files(&task.commits);
+        }
+        let year = over_the_year(&commits);
+        let used: HashSet<&String> = tasks.iter().flat_map(|task| &task.commits).collect();
+        commits.retain(|id, commit| commit.committed >= since || used.contains(id));
+        (year.last > 0).then_some(History {
+            tasks,
+            commits,
+            branches,
+            year,
+            since,
+        })
     }
-    let branches = Branches::parse(refs);
-    let tasks = tasks(
-        &commits,
-        &branches,
-        now - LINES,
-        || git::merges(folder, now - LINES).unwrap_or_default(),
-        || git::changes(folder, now - LINES).unwrap_or_default(),
-    );
-    let mut work = lines(tasks, &commits, now - LINES);
-    work.releases = releases(&work, &commits, &branches, now - LINES);
-    over_the_year(&mut work, &commits);
-    (work.last > 0).then_some(work)
+
+    /// The work as git and the agents together tell of it.
+    pub fn with(&self, told: &Told) -> Work {
+        let mut tasks = self.tasks.clone();
+        tell(&mut tasks, told, self.since);
+        let mut work = done(tasks, &self.commits, self.since);
+        let ends = work.tasks.iter().filter_map(|task| task.parts.last());
+        let last = ends.map(|(_, to)| *to).fold(self.year.last, i64::max);
+        work.releases = releases(&work, &self.commits, &self.branches, self.since);
+        Work {
+            hours: self.year.hours.clone(),
+            weeks: self.year.weeks.clone(),
+            last,
+            ..work
+        }
+    }
 }
 
 fn parse(text: &str, me: &Me) -> Commits {
@@ -177,7 +218,11 @@ fn signer(signatures: &str) -> Option<&'static str> {
     let signatures = signatures.to_ascii_lowercase();
     agent::all()
         .iter()
-        .find(|agent| signatures.contains(agent.signs_as()))
+        .find(|agent| {
+            agent
+                .signs_as()
+                .is_some_and(|mail| signatures.contains(mail))
+        })
         .map(|agent| agent.name())
 }
 
@@ -268,9 +313,9 @@ fn trunk<'a>(commits: &'a Commits, tips: &'a [String]) -> Vec<&'a str> {
 fn tasks(
     commits: &Commits,
     branches: &Branches,
+    left: &Leftovers,
     since: i64,
     merges: impl FnOnce() -> String,
-    changes: impl FnOnce() -> String,
 ) -> Vec<Task> {
     let trunk = trunk(commits, &branches.main);
     let recent = trunk.partition_point(|id| commits[*id].committed < since);
@@ -305,9 +350,6 @@ fn tasks(
         };
         if let Some(mut task) = task(commits, &own, state, title) {
             task.landed = Some(id.to_string());
-            if !is_merge {
-                task.log = vec![(commit.committed, task.agent, clean(&commit.subject))];
-            }
             tasks.push(task);
         }
     }
@@ -320,11 +362,6 @@ fn tasks(
         .map(|tip| reached(commits, tip, &mut seen))
         .filter(|own| !own.is_empty())
         .collect();
-    if open.is_empty() {
-        return tasks;
-    }
-    let text = changes();
-    let left = Leftovers::new(&text);
     for own in open {
         let Some(branch) = task(commits, &own, State::Open, None) else {
             continue;
@@ -332,13 +369,14 @@ fn tasks(
         let landed = tasks
             .iter_mut()
             .filter(|task| task.landed.is_some())
-            .find(|task| is_landing_of(commits, task, &own, &left));
+            .find(|task| is_landing_of(commits, task, &own, left));
         match landed {
             Some(task) => {
                 task.at.extend(branch.at);
                 task.at.sort_unstable();
-                task.base = branch.base;
-                task.agent = task.agent.or(branch.agent);
+                task.agent = task.agent.take().or(branch.agent);
+                // Its own commits say more of it than the one they became, which its files still need.
+                task.commits.extend(branch.commits);
             }
             None => tasks.push(branch),
         }
@@ -370,23 +408,15 @@ fn task(commits: &Commits, own: &[&str], state: State, title: Option<String>) ->
         .collect();
     at.sort_unstable();
     at.dedup();
-    let oldest = wrote
-        .first()
-        .map(|commit| commit.parents.first())
-        .unwrap_or_else(|| commits[first].parents.first());
     Some(Task {
         title: title
             .or_else(|| wrote.last().map(|commit| clean(&commit.subject)))
             .unwrap_or_else(|| clean(&commits[first].subject)),
         state,
-        agent: most(wrote.iter().map(|commit| commit.agent)),
+        agent: most(wrote.iter().map(|commit| commit.agent)).map(str::to_string),
         at,
-        base: oldest.cloned().filter(|id| !id.is_empty()),
-        landed: None,
-        log: wrote
-            .iter()
-            .map(|commit| (commit.committed, commit.agent, clean(&commit.subject)))
-            .collect(),
+        commits: mine.iter().map(|id| id.to_string()).collect(),
+        ..Task::default()
     })
 }
 
@@ -410,6 +440,15 @@ impl<'a> Leftovers<'a> {
             }
         }
         Leftovers { of }
+    }
+
+    fn files(&self, commits: &[String]) -> Vec<String> {
+        commits
+            .iter()
+            .filter_map(|id| self.of.get(id.as_str()))
+            .flatten()
+            .map(|(path, _)| path.to_string())
+            .collect()
     }
 }
 
@@ -509,109 +548,144 @@ fn most(agents: impl Iterator<Item = Option<&'static str>>) -> Option<&'static s
     counts.into_iter().max_by_key(|(_, n)| *n).map(|(a, _)| a)
 }
 
-fn lines(mut tasks: Vec<Task>, commits: &Commits, since: i64) -> Work {
+fn done(mut tasks: Vec<Task>, commits: &Commits, since: i64) -> Work {
     tasks.retain(|task| task.at.last().is_some_and(|last| *last >= since));
     tasks.sort_by_key(|task| task.at[0]);
-    let was_put_away = |task: &Task| task.at.windows(2).any(|pair| pair[1] - pair[0] > PUT_AWAY);
-
-    let mut groups: Vec<Vec<Task>> = Vec::new();
-    let mut stretch: Option<(usize, i64)> = None;
-    for task in tasks {
-        let (first, last) = (task.at[0], task.at[task.at.len() - 1]);
-        if was_put_away(&task) {
-            groups.push(vec![task]);
-            continue;
-        }
-        stretch = Some(match stretch {
-            Some((group, end)) if first - end <= REST => {
-                groups[group].push(task);
-                (group, end.max(last))
-            }
-            _ => {
-                groups.push(vec![task]);
-                (groups.len() - 1, last)
-            }
-        });
-    }
-
-    let mut landed_on: HashMap<&str, usize> = HashMap::new();
-    for (line, group) in groups.iter().enumerate() {
-        for task in group {
-            if let Some(id) = &task.landed {
-                landed_on.insert(id, line);
-            }
-        }
-    }
-    let ends: Vec<i64> = groups
+    let files: Vec<Vec<&str>> = tasks
         .iter()
-        .map(|group| group.iter().filter_map(|t| t.at.last()).max().copied())
-        .map(Option::unwrap_or_default)
+        .map(|task| task.files.iter().map(String::as_str).collect())
         .collect();
+    let folders = topics::folders(&files);
+
     let mut work = Work::default();
-    for (line, group) in groups.iter().enumerate() {
-        let mut at: Vec<i64> = group.iter().flat_map(|task| &task.at).copied().collect();
-        at.sort_unstable();
-        let latest = group
-            .iter()
-            .max_by_key(|task| task.at.last())
-            .expect("a group is made with a task in it");
-        let from = group[0].base.as_deref().and_then(|base| {
-            let source = *landed_on.get(base)?;
-            let cut = commits.get(base)?.committed;
-            left_at(
-                source != line,
-                cut,
-                at[0],
-                ends[source],
-                latest_state(&groups[source]),
-            )
-            .map(|at| (source, at))
-        });
-        work.lines.push(Line {
-            agent: most(group.iter().map(|task| task.agent)),
-            title: latest.title.clone(),
-            state: latest.state,
-            parts: parts(&at),
-            from,
-            tasks: group.len(),
-        });
-        for task in group {
-            for (at, agent, title) in &task.log {
-                if *at >= since {
-                    work.log.push(Entry {
-                        at: *at,
-                        line,
-                        agent: *agent,
-                        title: title.clone(),
-                        state: task.state,
-                    });
-                }
+    for (index, (task, folder)) in tasks.iter().zip(folders).enumerate() {
+        for id in &task.commits {
+            let commit = &commits[id];
+            // A squashed branch is told of by the commit it became, and a merged one by its own.
+            let is_told = match &task.landed {
+                Some(landed) if commits[landed].parents.len() < 2 => id == landed,
+                _ => commit.parents.len() < 2 || task.commits.len() == 1,
+            };
+            if commit.committed < since || !is_told {
+                continue;
             }
+            work.log.push(Entry {
+                at: commit.committed,
+                task: index,
+                agent: commit.agent,
+                title: clean(&commit.subject),
+                state: task.state,
+            });
         }
+        work.tasks.push(Shown {
+            agent: task.agent.clone(),
+            title: task.title.clone(),
+            topic: task.topic.clone().unwrap_or(folder),
+            state: task.state,
+            is_working: task.is_working,
+            parts: parts(&task.at),
+            why: task.why.clone(),
+            job: task.job.clone(),
+        });
     }
     work.log.sort_by_key(|entry| std::cmp::Reverse(entry.at));
     work.log.truncate(LOG);
     work
 }
 
-fn latest_state(group: &[Task]) -> State {
-    group
+/// A task that was undone later did not succeed, and the commit that undid it is not another one.
+fn take_back(tasks: &mut Vec<Task>) {
+    let undone: Vec<(usize, String)> = tasks
         .iter()
-        .max_by_key(|task| task.at.last())
-        .map(|task| task.state)
-        .unwrap_or(State::Open)
+        .enumerate()
+        .filter(|(_, task)| task.state != State::Open)
+        .filter_map(|(at, task)| {
+            let title = task.title.strip_prefix("Revert \"")?.strip_suffix('"')?;
+            Some((at, clean(title)))
+        })
+        .collect();
+    let mut gone = Vec::new();
+    for (at, title) in undone {
+        let before = tasks[at].at[0];
+        let found = tasks
+            .iter_mut()
+            .filter(|task| task.title == title && task.at[0] <= before)
+            .max_by_key(|task| task.at[0]);
+        if let Some(task) = found {
+            task.state = State::Dropped;
+            gone.push(at);
+        }
+    }
+    let mut at = 0;
+    tasks.retain(|_| {
+        at += 1;
+        !gone.contains(&(at - 1))
+    });
 }
 
-/// When a line left the one it was cut from. A goal that came long after a finished one starts on its own.
-fn left_at(is_other: bool, cut: i64, first: i64, source_end: i64, source: State) -> Option<i64> {
-    if !is_other || cut > first {
-        return None;
+/// Adds what the agents said of their work to what the commits say, and the work that has none.
+fn tell(tasks: &mut Vec<Task>, told: &Told, since: i64) {
+    let mut jobs: Vec<&Job> = told.work.iter().filter(|job| told::is_begun(job)).collect();
+    // Of several on one branch the page can name one: the latest that is not over.
+    jobs.sort_by_key(|job| (job.is_under_way(), job.at));
+    let mut of_commit: HashMap<String, usize> = HashMap::new();
+    for (at, task) in tasks.iter().enumerate() {
+        of_commit.extend(task.commits.iter().map(|id| (id.clone(), at)));
     }
-    if first - cut <= AT_ONCE {
-        return Some(cut);
+    for job in jobs {
+        // Before its first commit, the last one of its branch is still that of other work.
+        let is_open = |at: &&usize| tasks[**at].state == State::Open;
+        let landed = of_commit.get(&job.landed);
+        let known = landed.or_else(|| of_commit.get(&job.tip).filter(is_open));
+        match known.copied() {
+            Some(at) => {
+                let task = &mut tasks[at];
+                if task.state == State::Open {
+                    if !job.goal.is_empty() {
+                        task.title.clone_from(&job.goal);
+                    }
+                    match job.state {
+                        Stage::Done => task.state = State::Merged,
+                        Stage::Dropped => task.state = State::Dropped,
+                        _ => {}
+                    }
+                    task.at.extend([job.began, job.at]);
+                    task.at.sort_unstable();
+                }
+                say(task, job, told);
+            }
+            None if job.at < since => {}
+            None if job.state == Stage::Dropped
+                || (job.is_under_way() && !job.files.is_empty()) =>
+            {
+                let mut task = Task {
+                    title: told::title(job),
+                    state: match job.state {
+                        Stage::Dropped => State::Dropped,
+                        _ => State::Open,
+                    },
+                    at: vec![job.began, job.at],
+                    files: job.touched.keys().cloned().collect(),
+                    ..Task::default()
+                };
+                say(&mut task, job, told);
+                tasks.push(task);
+            }
+            None => {}
+        }
     }
-    let still_there = source != State::Merged || source_end >= first;
-    (still_there && first - source_end <= PUT_AWAY).then_some(first)
+}
+
+fn say(task: &mut Task, job: &Job, told: &Told) {
+    if !job.topic.is_empty() {
+        task.topic = Some(job.topic.clone());
+    }
+    if task.agent.is_none() && !job.agent.is_empty() {
+        task.agent = Some(job.agent.clone());
+    }
+    task.is_working = Some(job.state == Stage::Working);
+    task.why = told.why(job).to_string();
+    task.job = Some(job.id.clone());
 }
 
 fn parts(at: &[i64]) -> Vec<(i64, i64)> {
@@ -631,12 +705,13 @@ fn releases(work: &Work, commits: &Commits, branches: &Branches, since: i64) -> 
         .iter()
         .filter(|(_, _, at)| *at >= since)
         .filter_map(|(id, name, at)| {
-            // On the line of the goal that was the last to go into it.
+            // On the task that was the last to go into it.
             let when = commits.get(id)?.committed;
-            let line = (0..work.lines.len())
-                .filter(|line| work.lines[*line].parts[0].0 <= when)
-                .max_by_key(|line| {
-                    let parts = &work.lines[*line].parts;
+            let task = (0..work.tasks.len())
+                .filter(|task| work.tasks[*task].state != State::Open)
+                .filter(|task| work.tasks[*task].parts[0].0 <= when)
+                .max_by_key(|task| {
+                    let parts = &work.tasks[*task].parts;
                     parts
                         .iter()
                         .map(|(from, to)| if *to <= when { *to } else { when.min(*from) })
@@ -644,7 +719,7 @@ fn releases(work: &Work, commits: &Commits, branches: &Branches, since: i64) -> 
                 })?;
             Some(Release {
                 at: *at,
-                line,
+                task,
                 name: name.clone(),
             })
         })
@@ -653,7 +728,8 @@ fn releases(work: &Work, commits: &Commits, branches: &Branches, since: i64) -> 
     found
 }
 
-fn over_the_year(work: &mut Work, commits: &Commits) {
+fn over_the_year(commits: &Commits) -> Work {
+    let mut work = Work::default();
     let mut hours: BTreeMap<(i64, Option<&'static str>), usize> = BTreeMap::new();
     let mut weeks: BTreeMap<i64, (i64, &str, usize)> = BTreeMap::new();
     for commit in commits.values().filter(|commit| commit.who != Who::Other) {
@@ -678,11 +754,13 @@ fn over_the_year(work: &mut Work, commits: &Commits) {
         .rev()
         .map(|(at, title, n)| (at, clean(title), n))
         .collect();
+    work
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::work::{Kind, Note};
     use std::path::PathBuf;
     use std::process::Command;
 
@@ -722,7 +800,10 @@ mod tests {
         }
 
         fn commit(&self, ago: i64, subject: &str, with: Option<&str>) {
-            std::fs::write(self.0.join(format!("{ago}")), subject).unwrap();
+            // `folder/What was done` is a commit in that folder.
+            let (folder, subject) = subject.split_once('/').unwrap_or((".", subject));
+            std::fs::create_dir_all(self.0.join(folder)).unwrap();
+            std::fs::write(self.0.join(folder).join(format!("{ago}")), subject).unwrap();
             self.git(ago, &["add", "."]);
             let with = with.map(|agent| format!("Co-Authored-By: {agent}"));
             let mut args = vec!["commit", "-qm", subject];
@@ -749,9 +830,14 @@ mod tests {
         }
 
         fn read(&self) -> Work {
+            self.read_with(Told::default())
+        }
+
+        fn read_with(&self, told: Told) -> Work {
             self.git(0, &["config", "user.name", "Ada"]);
             self.git(0, &["config", "user.email", "ada@example.com"]);
-            read(&self.0, &git::refs(&self.0).unwrap(), NOW).unwrap()
+            let refs = git::refs(&self.0).unwrap();
+            History::read(&self.0, &refs, NOW).unwrap().with(&told)
         }
     }
 
@@ -761,65 +847,50 @@ mod tests {
         }
     }
 
-    /// Each line as `title, state, tasks, agent, parts in minutes before now, from`.
+    /// Each task as `title, topic, state, agent, parts in minutes before now`.
     fn drawn(work: &Work) -> Vec<String> {
         let ago = |at: i64| (NOW - at) / MINUTE;
-        work.lines
+        work.tasks
             .iter()
-            .map(|line| {
-                let parts: Vec<_> = line
+            .map(|task| {
+                let parts: Vec<_> = task
                     .parts
                     .iter()
                     .map(|(from, to)| format!("{}-{}", ago(*from), ago(*to)))
                     .collect();
                 format!(
-                    "{}, {:?}, {}, {}, {}{}",
-                    line.title,
-                    line.state,
-                    line.tasks,
-                    line.agent.unwrap_or("nobody"),
+                    "{}, {}, {:?}, {}, {}",
+                    task.title,
+                    task.topic,
+                    task.state,
+                    task.agent.as_deref().unwrap_or("nobody"),
                     parts.join(" "),
-                    line.from
-                        .map(|(source, at)| format!(", from {source} at {}", ago(at)))
-                        .unwrap_or_default()
                 )
             })
             .collect()
     }
 
     #[test]
-    fn tasks_that_follow_each_other_are_one_line_and_a_rest_begins_another() {
+    fn every_task_keeps_its_name_and_says_where_it_was() {
         let repo = Repo::new("follow");
-        repo.branch("cart", "Empty the cart", CLAUDE, &[900, 850]);
+        repo.branch("cart", "cart/Empty the cart", CLAUDE, &[900, 850]);
         repo.merge("cart", "Empty the cart", 840);
-        repo.branch("total", "Show the total", CLAUDE, &[800, 760]);
+        repo.branch("total", "cart/Show the total", CLAUDE, &[800, 760]);
         repo.merge("total", "Show the total", 750);
-        repo.branch("coupon", "Take a coupon", CODEX, &[600, 550, 300]);
+        repo.branch("coupon", "coupons/Take a coupon", CODEX, &[600, 550, 300]);
+        repo.branch("code", "coupons/Read a code", CODEX, &[200]);
         let work = repo.read();
         assert_eq!(
             drawn(&work),
             [
-                "Show the total, Merged, 2, claude, 900-750",
-                "Take a coupon, Open, 1, codex, 600-550 300-300, from 0 at 750",
+                "Empty the cart, cart, Merged, claude, 900-840",
+                "Show the total, cart, Merged, claude, 800-750",
+                "Take a coupon, coupons, Open, codex, 600-550 300-300",
+                "Read a code, coupons, Open, codex, 200-200",
             ]
         );
-        let log: Vec<_> = work.log.iter().map(|entry| entry.title.as_str()).collect();
-        assert_eq!(log[0], "Take a coupon");
-        assert_eq!(log.len(), 7);
-    }
-
-    #[test]
-    fn a_branch_taken_up_again_after_a_day_keeps_its_own_line() {
-        let repo = Repo::new("again");
-        repo.branch("old", "Move the store", CLAUDE, &[4000, 100]);
-        repo.branch("new", "Fix the door", CLAUDE, &[120, 90]);
-        assert_eq!(
-            drawn(&repo.read()),
-            [
-                "Move the store, Open, 1, claude, 4000-4000 100-100",
-                "Fix the door, Open, 1, claude, 120-90",
-            ]
-        );
+        assert_eq!(work.log[0].title, "Read a code");
+        assert_eq!(work.log.len(), 8);
     }
 
     #[test]
@@ -831,10 +902,87 @@ mod tests {
             340,
             &["commit", "-qm", "feat(site): Search every page (#12)"],
         );
+        let work = repo.read();
+        assert_eq!(
+            drawn(&work),
+            ["Search every page, , Merged, claude, 400-340"]
+        );
+        assert_eq!(work.log.len(), 1);
+    }
+
+    #[test]
+    fn work_that_was_undone_did_not_succeed() {
+        let repo = Repo::new("undone");
+        repo.commit(300, "Round the total (#3)", Some(CLAUDE));
+        repo.commit(200, "Revert \"Round the total (#3)\" (#4)", Some(CLAUDE));
         assert_eq!(
             drawn(&repo.read()),
-            ["Search every page, Merged, 1, claude, 400-340"]
+            ["Round the total, , Dropped, claude, 300-300"]
         );
+    }
+
+    #[test]
+    fn what_the_agent_said_names_the_work_and_adds_what_no_commit_shows() {
+        let repo = Repo::new("told");
+        repo.branch("fix", "wip", CLAUDE, &[90, 80]);
+        let refs = git::refs(&repo.0).unwrap();
+        let tip = |branch: &str| {
+            let mut lines = refs.lines();
+            let line = lines.find(|line| line.contains(branch)).unwrap();
+            line.split('\t').next().unwrap()
+        };
+        let (tip, main) = (tip("refs/heads/fix"), tip("refs/heads/main"));
+        let job = |goal: &str, topic: &str, state, ago: (i64, i64)| Job {
+            agent: "codex".to_string(),
+            goal: goal.to_string(),
+            topic: topic.to_string(),
+            state,
+            began: NOW - ago.0 * MINUTE,
+            at: NOW - ago.1 * MINUTE,
+            files: [("cart/a.rs".to_string(), NOW)].into(),
+            touched: [("cart/a.rs".to_string(), NOW)].into(),
+            ..Job::default()
+        };
+        let told = [
+            Job {
+                tip: tip.to_string(),
+                ..job("Round refunds down", "payments", Stage::Yours, (100, 70))
+            },
+            job("Sort the log", "log", Stage::Working, (60, 1)),
+            Job {
+                id: "retry".to_string(),
+                ..job("Retry at once", "payments", Stage::Dropped, (50, 40))
+            },
+            Job {
+                tip: main.to_string(),
+                ..job("", "", Stage::Yours, (30, 20))
+            },
+            job("Write the guide", "docs", Stage::Waiting, (0, 0)),
+            Job {
+                touched: Default::default(),
+                ..job("Never begun", "docs", Stage::Dropped, (10, 10))
+            },
+        ];
+        let work = repo.read_with(Told {
+            work: told.into(),
+            notes: vec![Note {
+                kind: Kind::DeadEnd,
+                work: "retry".to_string(),
+                line: "The provider refuses it".to_string(),
+                ..Note::default()
+            }],
+        });
+        assert_eq!(
+            drawn(&work),
+            [
+                "Round refunds down, payments, Open, claude, 100-70",
+                "Sort the log, log, Open, codex, 60-1",
+                "Retry at once, payments, Dropped, codex, 50-40",
+                "a.rs, cart, Open, codex, 30-20",
+            ]
+        );
+        assert_eq!(work.tasks[1].is_working, Some(true));
+        assert_eq!(work.tasks[2].why, "The provider refuses it");
     }
 
     #[test]
@@ -857,9 +1005,9 @@ mod tests {
         );
         repo.git(100, &["tag", "-a", "v1", "-m", "v1"]);
         let work = repo.read();
-        assert_eq!(drawn(&work), ["Write the guide, Direct, 1, codex, 200-200"]);
+        assert_eq!(drawn(&work), ["Write the guide, , Direct, codex, 200-200"]);
         assert_eq!(work.releases[0].name, "v1");
-        assert_eq!(work.releases[0].line, 0);
+        assert_eq!(work.releases[0].task, 0);
         assert_eq!(work.last, NOW - 200 * MINUTE);
     }
 

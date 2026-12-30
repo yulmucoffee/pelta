@@ -1,5 +1,6 @@
 #!/bin/sh
-# Installs the latest pelta into ~/.local/bin and connects your agents.
+# Installs pelta into ~/.local/bin and connects your agents: the latest one, or beside a release.txt
+# the one that names, if its checksum is the one written there.
 set -eu
 
 # Everything is inside one function that is called on the last line, so a download that was cut
@@ -17,11 +18,22 @@ main() {
 
   file="pelta-$target.tar.gz"
   base="https://github.com/$repo/releases/latest/download"
+  named=""
+  # Only a script that was run from its own folder has one. A download that is piped in has not, and
+  # the folder it runs in may be anyone's.
+  case "$0" in
+    */install.sh) [ -f "${0%/*}/release.txt" ] && named="${0%/*}/release.txt" ;;
+  esac
+  if [ -n "$named" ]; then base="https://github.com/$repo/releases/download/$(head -n 1 "$named")"; fi
   work="$(mktemp -d)"
   trap 'rm -rf "$work"' EXIT
 
   curl -fsSL "$base/$file" -o "$work/$file"
-  curl -fsSL "$base/checksums.txt" -o "$work/checksums.txt"
+  if [ -n "$named" ]; then
+    cp "$named" "$work/checksums.txt"
+  else
+    curl -fsSL "$base/checksums.txt" -o "$work/checksums.txt"
+  fi
   want="$(grep " $file\$" "$work/checksums.txt" | cut -d' ' -f1)"
   if command -v sha256sum >/dev/null 2>&1; then
     got="$(sha256sum "$work/$file" | cut -d' ' -f1)"
@@ -35,8 +47,11 @@ main() {
 
   mkdir -p "$dir"
   if [ -x "$dir/pelta" ]; then had="$("$dir/pelta" --version)"; else had=""; fi
-  tar -xzf "$work/$file" -C "$dir" pelta
-  chmod +x "$dir/pelta"
+  # Put in place in one step, since an agent may be running it right now.
+  tar -xzf "$work/$file" -C "$work" pelta
+  chmod +x "$work/pelta"
+  cp "$work/pelta" "$dir/.pelta.$$"
+  mv -f "$dir/.pelta.$$" "$dir/pelta"
   echo "installed $("$dir/pelta" --version) in $dir"
 
   case ":$PATH:" in

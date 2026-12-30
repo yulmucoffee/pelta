@@ -1,0 +1,299 @@
+//! Every sentence an agent reads from Pelta on its own. What they say is what agents do, so they
+//! are in one place and tested to the letter.
+
+use super::agent::title;
+use super::ledger::{Failed, Ledger};
+use super::text::{ago, one_line, some_of};
+use super::work::{Kind, Note, Work, LAST_WORDS};
+
+/// A card is no longer than this, whatever is on it.
+const CARD: usize = 600;
+const FILES: usize = 5;
+const TOPICS: usize = 6;
+
+/// One thing to tell: the agent in full, and its person in a line of the same.
+#[derive(Debug, PartialEq, Clone)]
+pub struct Word {
+    /// What it is about. A session is told once.
+    pub key: String,
+    pub agent: String,
+    pub person: String,
+}
+
+/// Another session was at this file first.
+pub fn held(work: &Work, file: &str, to: &str, is_same_folder: bool, now: i64) -> Word {
+    let who = match work.agent == to {
+        true => format!("another {} session", title(&work.agent)),
+        false => title(&work.agent).to_string(),
+    };
+    let what = about(work, now);
+    let agent = match is_same_folder {
+        true => format!(
+            "Pelta: {who} was at {file} first and is changing it now, in this same folder ({what}). Read the file again before you change it, and change only what your own work needs."
+        ),
+        false => format!(
+            "Pelta: {who} was at {file} first, {} ({what}). The two changes meet when they are merged. If yours can wait or go elsewhere, tell your person. If not, carry on and keep it small.",
+            place(work)
+        ),
+    };
+    Word {
+        key: format!("held {} {file}", work.id),
+        agent,
+        person: format!("Pelta: {who} → {file} ({what})"),
+    }
+}
+
+/// Work left off, for the session that now changes or reads its files.
+pub fn card(work: &Work, now: i64) -> Word {
+    let who = title(&work.agent);
+    let agent = format!(
+        "Pelta: this is part of work that {who} left off {}.\n{}\nIf you carry it on, start from there. If this is something else, run `pelta goal \"<what it is for>\"`.",
+        ago(now - work.at),
+        card_lines(work).join("\n"),
+    );
+    Word {
+        key: format!("card {}", work.id),
+        agent,
+        person: format!("Pelta: {who} → {}", about(work, now)),
+    }
+}
+
+/// What a card says of the work itself.
+pub fn card_lines(work: &Work) -> Vec<String> {
+    let goal = match work.goal.as_str() {
+        "" => "not said",
+        goal => goal,
+    };
+    let mut lines = vec![format!("goal: {goal}")];
+    if !work.blocked.is_empty() {
+        lines.push(format!("blocked: {}", work.blocked));
+    }
+    if !work.files.is_empty() {
+        let files: Vec<String> = work.files.keys().cloned().collect();
+        let uncommitted = match work.uncommitted {
+            0 => "all committed".to_string(),
+            some => format!("{some} not committed"),
+        };
+        lines.push(format!(
+            "changed: {} ({uncommitted})",
+            some_of(&files, FILES, 0)
+        ));
+    }
+    if !work.check.command.is_empty() {
+        let how = if work.check.passed {
+            "passed"
+        } else {
+            "failed"
+        };
+        lines.push(format!("last check: `{}` {how}", work.check.command));
+    }
+    if !work.last_words.is_empty() {
+        let used: usize = lines.iter().map(|line| line.chars().count() + 1).sum();
+        let room = CARD.saturating_sub(used).min(LAST_WORDS);
+        lines.push(format!(
+            "its last words: {}",
+            one_line(&work.last_words, room)
+        ));
+    }
+    lines
+}
+
+pub fn notes(notes: &[&Note], now: i64) -> Vec<Word> {
+    let head = "Pelta: kept from earlier work here. Follow what fits what your person asked, and check it against the code.";
+    notes
+        .iter()
+        .enumerate()
+        .map(|(at, note)| {
+            let line = format!("- {} ({})", note.line, origin(note, now));
+            Word {
+                key: format!("note {}", note.id),
+                agent: match at {
+                    0 => format!("{head}\n{line}"),
+                    _ => line,
+                },
+                person: format!("Pelta: {}", note.line),
+            }
+        })
+        .collect()
+}
+
+/// Whose word a note is. Without that, an agent doubts it.
+pub fn origin(note: &Note, now: i64) -> String {
+    let (who, when) = (title(&note.agent), ago(now - note.at));
+    match note.kind {
+        Kind::Rule => format!("your person told {who}, {when}"),
+        Kind::Fix => format!("{who} found out, {when}"),
+        Kind::DeadEnd => format!("{who} tried it, {when}"),
+    }
+}
+
+pub fn no_goal(ledger: &Ledger, work: &Work, left_off: Option<&Work>) -> Word {
+    let topics: Vec<String> = ledger.topics().into_iter().map(str::to_string).collect();
+    let known = match topics.is_empty() {
+        true => String::new(),
+        false => format!(
+            " Topics here so far: {}. Use one of them if it fits.",
+            topics[..topics.len().min(TOPICS)].join(", ")
+        ),
+    };
+    let ask = match left_off {
+        None => "say once".to_string(),
+        Some(left_off) => format!(
+            "if this carries on \"{}\", which {} left off, run `pelta later start {}`. If not, say once",
+            named(left_off),
+            title(&left_off.agent),
+            left_off.id
+        ),
+    };
+    Word {
+        key: format!("goal {}", work.id),
+        agent: format!(
+            "Pelta: {ask}, in a command of its own, what this change is for, so that your person's other agents can follow and carry on: `pelta goal \"<in a few words, in your person's language>\" --topic \"<the part of the project, in a word>\"`.{known} If your person told you a rule, or how something outside this code behaves, that still holds after this change, also run `pelta learned --rule \"<it and why, in one line>\"`."
+        ),
+        person: String::new(),
+    }
+}
+
+pub fn got_over(failed: &Failed) -> Word {
+    let times = match failed.times {
+        1 => "once".to_string(),
+        times => format!("{times} times"),
+    };
+    Word {
+        key: format!("got over {} {}", failed.command, failed.at),
+        agent: format!(
+            "Pelta: `{}` failed {times} and passes now. If the reason was something outside this code, or a rule that holds beyond this change, run `pelta learned \"<what makes it work and why, in one line>\"`. If it was only a mistake in this change, carry on.",
+            failed.command
+        ),
+        person: String::new(),
+    }
+}
+
+pub fn dropped(work: &Work) -> Word {
+    Word {
+        key: format!("dropped {}", work.id),
+        agent: format!(
+            "Pelta: the change for \"{}\" is gone without reaching the main branch. If the way it was tried does not work and others could try it again, run `pelta learned --dead-end \"<what does not work and why, in one line>\"`. If not, carry on.",
+            named(work)
+        ),
+        person: String::new(),
+    }
+}
+
+/// Something another agent of the same person put to this one.
+pub fn put_to_you(work: &Work) -> Word {
+    let who = title(&work.agent);
+    Word {
+        // The same may be asked again, under the same name.
+        key: format!("put {} {}", work.id, work.began),
+        agent: format!(
+            "Pelta: {who} has something for you, {}: {}\nTell your person in a line, and do it once they say so. Then run `pelta answer {} \"<what came of it>\"`.",
+            work.id, work.goal, work.id
+        ),
+        person: format!("Pelta ← {who}: {}", work.goal),
+    }
+}
+
+pub fn answered(work: &Work) -> Word {
+    let who = title(&work.to);
+    Word {
+        key: format!("answer {} {}", work.id, work.ended),
+        agent: format!(
+            "Pelta: {who} answered \"{}\": {}",
+            one_line(&work.goal, 80),
+            work.answer
+        ),
+        person: format!("Pelta ↩ {who}: {}", work.answer),
+    }
+}
+
+pub fn named(work: &Work) -> String {
+    if !work.goal.is_empty() {
+        return work.goal.clone();
+    }
+    let files: Vec<String> = work.touched.keys().cloned().collect();
+    format!("changes in {}", some_of(&files, 2, 0))
+}
+
+pub fn place(work: &Work) -> String {
+    match work.branch.as_str() {
+        "" => format!("in {}", work.folder.display()),
+        branch => format!("on branch {branch}"),
+    }
+}
+
+fn about(work: &Work, now: i64) -> String {
+    match work.goal.as_str() {
+        "" => ago(now - work.at),
+        goal => format!("{}: {goal}", ago(now - work.at)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn work() -> Work {
+        Work {
+            id: "a1b2c3".to_string(),
+            agent: "claude".to_string(),
+            goal: "Round refunds".to_string(),
+            branch: "refund".to_string(),
+            at: 100,
+            ..Work::default()
+        }
+    }
+
+    #[test]
+    fn who_was_first_is_said_by_where_they_are() {
+        assert_eq!(
+            held(&work(), "src/pay.ts", "claude", true, 280).agent,
+            "Pelta: another Claude Code session was at src/pay.ts first and is changing it now, in this same folder (3m ago: Round refunds). Read the file again before you change it, and change only what your own work needs."
+        );
+        assert_eq!(
+            held(&work(), "src/pay.ts", "codex", false, 280),
+            Word {
+                key: "held a1b2c3 src/pay.ts".to_string(),
+                agent: "Pelta: Claude Code was at src/pay.ts first, on branch refund (3m ago: Round refunds). The two changes meet when they are merged. If yours can wait or go elsewhere, tell your person. If not, carry on and keep it small.".to_string(),
+                person: "Pelta: Claude Code → src/pay.ts (3m ago: Round refunds)".to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn a_card_keeps_to_its_size() {
+        let mut work = work();
+        work.last_words = "x".repeat(5_000);
+        for file in 0..200 {
+            work.files
+                .insert(format!("src/{}/{file}", "y".repeat(60)), 1);
+        }
+        let lines = card_lines(&work).join("\n");
+        assert!(lines.chars().count() <= CARD + 20, "{lines}");
+    }
+
+    #[test]
+    fn a_note_says_whose_word_it_is() {
+        let note = |kind, line: &str| Note {
+            kind,
+            line: line.to_string(),
+            agent: "codex".to_string(),
+            at: 0,
+            ..Note::default()
+        };
+        let (rule, fix) = (
+            note(Kind::Rule, "Round down to 100"),
+            note(Kind::Fix, "Start redis first"),
+        );
+        let words: Vec<String> = notes(&[&rule, &fix], 7200)
+            .into_iter()
+            .map(|word| word.agent)
+            .collect();
+        assert_eq!(
+            words.join("\n"),
+            "Pelta: kept from earlier work here. Follow what fits what your person asked, and check it against the code.
+- Round down to 100 (your person told Codex, 2h ago)
+- Start redis first (Codex found out, 2h ago)"
+        );
+    }
+}

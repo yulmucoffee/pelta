@@ -1,14 +1,16 @@
 //! Claude Code.
 
-use super::json_hooks::{self, Can};
+use super::json_hooks::{self, Can, Hooks, EVERY_AGENT, TOLD_OF_FAILURES};
 use crate::core::agent::{Agent, Event, Reply};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 pub struct ClaudeCode;
 
-const ID: &str = "claude-code";
-const SESSION: &str = "PELTA_SESSION";
+const HOOKS: Hooks = Hooks {
+    id: "claude-code",
+    entries: &[EVERY_AGENT, TOLD_OF_FAILURES],
+};
 
 impl Agent for ClaudeCode {
     fn name(&self) -> &'static str {
@@ -18,53 +20,41 @@ impl Agent for ClaudeCode {
         "Claude Code"
     }
     fn id(&self) -> &'static str {
-        ID
+        HOOKS.id
     }
-    fn signs_as(&self) -> &'static str {
-        "noreply@anthropic.com"
+    fn signs_as(&self) -> Option<&'static str> {
+        Some("noreply@anthropic.com")
     }
-    fn names_its_session(&self) -> &'static [&'static str] {
-        &[SESSION, "CLAUDE_CODE_SESSION_ID"]
+    fn names_its_session(&self) -> &'static str {
+        "CLAUDE_CODE_SESSION_ID"
     }
     /// An app that starts Claude Code for you may give it its own config folder.
     fn file(&self) -> Option<PathBuf> {
         super::folder("CLAUDE_CONFIG_DIR", ".claude").map(|dir| dir.join("settings.json"))
     }
+    fn has_the_plugin(&self) -> bool {
+        self.file()
+            .is_some_and(|file| json_hooks::has_the_plugin(&file))
+    }
     fn connect(&self, file: &Path, exe: &str) -> Result<(), String> {
-        json_hooks::connect(file, ID, exe)
+        HOOKS.connect(file, exe)
     }
     fn disconnect(&self, file: &Path) -> Result<(), String> {
-        json_hooks::disconnect(file, ID)
+        HOOKS.disconnect(file)
     }
     fn is_connected(&self, file: &Path) -> bool {
-        json_hooks::is_connected(file, ID)
+        HOOKS.is_connected(file)
     }
     fn is_current(&self, file: &Path) -> bool {
-        json_hooks::is_current(file, ID)
+        HOOKS.is_current(file)
     }
     fn read<'a>(&self, event: &str, input: &'a Value) -> Option<Event<'a>> {
+        if super::grok::is_running_this_hook() || super::is_heard_already(self) {
+            return None;
+        }
         json_hooks::read(event, input)
     }
     fn say(&self, event: &str, reply: Reply) -> Option<Value> {
-        json_hooks::say(event, reply, Can::DecideOnCommands)
-    }
-    /// Claude Code reads this file before each command it runs.
-    fn remember(&self, session: &str) {
-        let Some(path) = std::env::var_os("CLAUDE_ENV_FILE") else {
-            return;
-        };
-        if session
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-        {
-            use std::io::Write;
-            if let Ok(mut file) = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(path)
-            {
-                let _ = writeln!(file, "export {SESSION}={session}");
-            }
-        }
+        json_hooks::say(event, reply, Can::LetCommandsRun)
     }
 }
