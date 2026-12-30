@@ -66,6 +66,8 @@ pub struct Issue {
 enum Told {
     Taken,
     Closed,
+    /// The work is done, and its issue was not this person's to close.
+    Left,
 }
 
 /// `#12` would begin a comment in a shell.
@@ -191,13 +193,15 @@ fn exchange_now(desk: &Desk, issues: &mut Issues) -> Result<(), String> {
         issues.me_since = now();
     }
     let ledger = desk.ledger();
-    for (work, told) in untold(&ledger, issues) {
+    for (work, mut told) in untold(&ledger, issues) {
         // One in a repository that this project has moved away from is left as it is.
-        if work.issue_in == hub.place {
-            match told {
-                Told::Taken => hub.take(work.issue, &issues.me)?,
-                Told::Closed => hub.close(work.issue, &issues.me)?,
+        let is_here = work.issue_in == hub.place;
+        if told == Told::Closed {
+            if !is_here || !hub.close(work.issue, &issues.me)? {
+                told = Told::Left;
             }
+        } else if is_here {
+            hub.take(work.issue, &issues.me)?;
         }
         issues.told.insert(name_in_full(work), told);
         issues.keep(desk)?;
@@ -378,18 +382,18 @@ impl Hub {
     }
 
     /// Leaves it to whoever has it now.
-    fn close(&self, number: u64, me: &str) -> Result<(), String> {
+    fn close(&self, number: u64, me: &str) -> Result<bool, String> {
         let is_mine = |issue: Value| {
             let who = issue["assignees"].as_array().into_iter().flatten();
             let mut who = who.filter_map(|who| who["login"].as_str());
             who.any(|who| who.eq_ignore_ascii_case(me))
         };
         if !self.look(number)?.is_some_and(is_mine) {
-            return Ok(());
+            return Ok(false);
         }
         let path = self.path(&format!("/issues/{number}"));
         let how = json!({ "state": "closed", "state_reason": "completed" });
-        self.asks("PATCH", &path, Some(&how)).map(|_| ())
+        self.asks("PATCH", &path, Some(&how)).map(|_| true)
     }
 
     /// The repository's own field for a priority, with the option that says this one.

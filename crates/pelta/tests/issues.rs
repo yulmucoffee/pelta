@@ -487,6 +487,8 @@ fn an_issue_that_is_someone_elses_now_or_in_another_repository_is_left_alone() {
     let world = at_an_issue();
     world.on_github("issue-40", an_issue(40, "Print receipts", &["lee"]));
     assert_eq!(lands(&world), [] as [&str; 0]);
+    let hears = world.hook("UserPromptSubmit", json!({"prompt": "Next"}));
+    assert!(!hears.contains("issue-40"), "it was not closed: {hears}");
 
     let world = at_an_issue();
     let gh = std::fs::read_to_string(world.root.join("bin/gh")).unwrap();
