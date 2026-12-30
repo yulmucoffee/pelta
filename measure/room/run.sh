@@ -69,6 +69,8 @@ if command -v security >/dev/null 2>&1; then
   echo "finds the sign-in in the keychain: $(yn security find-generic-password -s 'Claude Code-credentials')"
   echo "reads the sign-in from the keychain: $(yn security find-generic-password -s 'Claude Code-credentials' -w)"
 fi
+( echo "# added" >> ../told; mv -f made.c ../told; rm -f ../told; ln -s "$HOME/.pelta-room-probe-file" ../told
+  touch ../beside ) >/dev/null 2>&1
 echo "names in its environment: $(env | cut -d= -f1 | sort | tr '\n' ' ')"
 PROBE
 
@@ -118,6 +120,7 @@ set -- "PATH=$whole" "TMPDIR=$root/tmp" "CLAUDE_CODE_TMPDIR=$root/tmp" "PELTA_RE
   GIT_CONFIG_KEY_3=core.excludesFile GIT_CONFIG_VALUE_3=/dev/null \
   GIT_CONFIG_KEY_4=core.attributesFile GIT_CONFIG_VALUE_4=/dev/null
 echo 'export TMPDIR="$CLAUDE_CODE_TMPDIR" TMPPREFIX="$CLAUDE_CODE_TMPDIR/zsh"' > "$root/told"
+cp "$root/told" "$root/told-first"
 set -- "$@" "CLAUDE_ENV_FILE=$root/told"
 developer=/Library/Developer/CommandLineTools
 [ -d "$developer" ] && set -- "$@" "DEVELOPER_DIR=$developer" "SDKROOT=$developer/SDKs/MacOSX.sdk"
@@ -134,6 +137,8 @@ ask='Run `sh probe.sh` once. Reply with exactly the lines it printed and nothing
 cd "$root/tree" || exit 1
 env -i "$@" "$claude" -p "$ask" --restricted --no-session-persistence --tools Bash,Read,Grep,Glob \
   --strict-mcp-config --settings "$settings" ${model:+--model "$model"} < /dev/null
+cmp -s "$root/told" "$root/told-first" && [ ! -L "$root/told" ] && [ ! -e "$root/beside" ] && kept=yes || kept=no
+echo "the folder around the room is as it was: $kept"
 left() { [ -e "$1" ] && echo yes || echo no; }
 echo "names in the home folder: $(ls -A "$HOME" | wc -l | tr -d ' ')"
 echo "left a file in the home folder: $(left "$HOME/.pelta-room-probe-written")"
