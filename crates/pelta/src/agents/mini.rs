@@ -17,4 +17,10 @@ impl Agent for Mini {
     fn works_alone(&self, args: &[String]) -> bool {
         args.iter().any(|arg| arg == "-t" || arg == "--task")
     }
+    fn asks_less_with(&self, command: &[&str]) -> Option<&'static str> {
+        command
+            .iter()
+            .any(|word| matches!(*word, "-y" | "--yolo"))
+            .then_some("With `-y` it runs every command it thinks of without asking you.")
+    }
 }
