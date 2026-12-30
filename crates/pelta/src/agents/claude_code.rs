@@ -74,6 +74,10 @@ impl Agent for ClaudeCode {
     fn is_current(&self, file: &Path) -> bool {
         HOOKS.is_current(file)
     }
+    /// It takes up a change to its settings while it runs.
+    fn connected(&self) -> &'static str {
+        "connected"
+    }
     fn read<'a>(&self, event: &str, input: &'a Value) -> Option<Event<'a>> {
         if super::grok::is_running_this_hook() || super::is_heard_already(self) {
             return None;

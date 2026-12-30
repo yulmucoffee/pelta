@@ -3,6 +3,7 @@
 
 use super::desk::{self, now, Desk};
 use super::ledger::{Ledger, Reply};
+use super::person::NEW_COMPUTER;
 use super::say::{self, Word, NEWS};
 use super::text::{one_line, short_name};
 use super::wire::{Answer, Ask, Progress, Shared, Stage, State, NAME};
@@ -70,7 +71,7 @@ impl Person {
 
     pub fn called(&self) -> String {
         match self.is_new() {
-            true => format!("{} (on a new computer)", self.state.name),
+            true => format!("{}{NEW_COMPUTER}", self.state.name),
             false => self.state.name.clone(),
         }
     }

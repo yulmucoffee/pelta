@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 const BEGIN: &str = "<!-- pelta -->\n";
 const END: &str = "<!-- /pelta -->\n";
 const LINES: &str = "\
-- Agents here share what they work on through the command `pelta`. If it is not on this computer, or lines that begin with `Pelta:` reach you by themselves, leave these lines aside.
+- Agents here share what they work on through the command `pelta`. If lines that begin with `Pelta:` reach you by themselves, leave these lines aside.
+- Run `test -e ~/.pelta-not-wanted && echo not wanted || test -e ~/.pelta || echo not here`, in a command of its own. If it prints `not wanted`, your person does without Pelta: leave all these lines aside and say nothing of it. If it prints `not here`, leave the other lines here aside, do what your person asked, then ask them in one line whether to install Pelta, with which the people of this project see who is at what. If they want it, do what \"Installing, for agents\" in https://github.com/yulmucoffee/pelta says. If not, make that file. If you cannot tell, do not ask.
 - Before you change files, run `pelta status`: who is at what, what was left off and what was learned. Tell your person if someone is at the same files.
 - Once you know what your change is for, run `pelta goal \"<what it is for>\" --topic \"<the part of the project, in a word>\"`.
 - When your person tells you a rule, or how something outside this code behaves, that still holds after this change, run `pelta learned --rule \"<it and why, in one line>\"`.
