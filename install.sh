@@ -53,7 +53,8 @@ main() {
   esac
 
   if [ -n "$had" ]; then
-    echo "it replaces $had. Your agents stay connected. To connect one you installed since, run: pelta init"
+    echo "it replaces $had. To connect an agent you installed since, run: pelta init"
+    "$dir/pelta" init --connected
   else
     "$dir/pelta" init
   fi
