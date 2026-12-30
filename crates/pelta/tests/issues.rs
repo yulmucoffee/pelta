@@ -23,7 +23,7 @@ case "$5 $6" in
   "GET user") echo '{"login":"kim"}' ;;
   "GET repos/laf/shop/issues?state=open&assignee=kim&per_page=100") cat mine ;;
   "GET repos/laf/shop/issues?state=open&assignee=none&per_page=100") cat free ;;
-  "GET repos/laf/shop/issues/40") echo '{"number":40,"title":"Print receipts","state":"open"}' ;;
+  "GET repos/laf/shop/issues/"*) cat "issue-${6##*/}" 2>/dev/null || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; } ;;
   "GET orgs/laf/issue-fields") cat fields 2>/dev/null || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; } ;;
   "POST repos/laf/shop/issues") echo '{"number":12}' ;;
   POST*|PATCH*) echo '{}' ;;
@@ -65,7 +65,8 @@ impl World {
         world.git(&["config", "user.name", "Kim"]);
         world.git(&["config", "user.email", "kim@example.com"]);
         world.git(&["add", "."]);
-        world.git(&["commit", "-qm", "Start"]);
+        world.commits(&["-m", "Start"]);
+        world.passes(1);
         world.git(&["remote", "add", "origin", "https://github.com/laf/shop.git"]);
         world.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
         world
@@ -175,6 +176,12 @@ fn id_in(said: &str) -> String {
     id[..6].to_string()
 }
 
+/// One that is asked for by its number.
+fn an_issue(number: u64, title: &str, of: &[&str]) -> Value {
+    let of: Vec<Value> = of.iter().map(|login| json!({ "login": login })).collect();
+    json!({"number": number, "title": title, "state": "open", "assignees": of})
+}
+
 fn issue(number: u64, title: &str, who: &str) -> Value {
     json!({"number": number, "title": title, "author_association": who, "labels": []})
 }
@@ -243,6 +250,9 @@ fn an_issue_is_made_when_asked_for_taken_when_begun_and_closed_when_merged() {
     assert_eq!(world.says(&args), said);
     assert!(!world.was_asked(), "it has its issue");
 
+    let start = format!("pelta later start {id}");
+    assert_eq!(world.runs(&start), "", "GitHub is told, so it is asked");
+    world.on_github("issue-12", an_issue(12, "Round refunds", &["kim"]));
     world.says(&["later", "start", &id]);
     world.edits();
     assert_eq!(
@@ -310,17 +320,20 @@ fn issues_are_read_only_once_the_person_wants_them_and_strangers_are_left_out() 
         inbox.contains("> issue-5, in shop: Faster sign-in\n"),
         "{inbox}"
     );
+    world.on_github("issue-5", an_issue(5, "Faster sign-in", &[]));
     assert!(world.runs("pelta later start issue-5").contains("allow"));
+    let how = "Say in your own words what you do for it: `pelta goal \"<one line>\"`\nlinked to this issue on GitHub:\n";
     assert_eq!(
         world.says(&["later", "start", "issue-5"]),
-        "yours now:\n> Faster sign-in\n"
+        format!("yours now: issue-5. {how}> issue-5: Faster sign-in\n")
     );
     assert!(!world.says(&["status"]).contains("> issue-5"));
     assert_eq!(world.told().len(), 2);
 
+    world.on_github("issue-40", an_issue(40, "Print receipts", &[]));
     assert_eq!(
         world.says(&["later", "start", "issue-40"]),
-        "yours now:\n> Print receipts\n"
+        format!("yours now: issue-40. {how}> issue-40: Print receipts\n")
     );
     assert_eq!(
         world.says(&["later", "start", "issue-41"]),
@@ -348,4 +361,241 @@ fn without_a_way_to_github_the_task_is_kept_and_it_is_said_why() {
     assert!(world
         .says(&["later", "Sweep", "--issue", "new"])
         .ends_with("put on GitHub as issue-12\n"));
+}
+
+const CLOSED: &str =
+    r#"PATCH repos/laf/shop/issues/40 {"state":"closed","state_reason":"completed"}"#;
+
+/// At work on issue 40, which GitHub was told.
+fn at_an_issue() -> World {
+    let world = World::new();
+    world.on_github("issue-40", an_issue(40, "Print receipts", &["kim"]));
+    let said = world.says(&["later", "start", "issue-40"]);
+    assert!(said.starts_with("yours now"), "{said}");
+    world.edits();
+    world.ends();
+    assert_eq!(world.told().len(), 2);
+    world
+}
+
+impl World {
+    fn commits(&self, how: &[&str]) {
+        let at = format!("@{} +0000", self.now.load(Ordering::SeqCst));
+        let ran = Command::new("git")
+            .args(["commit", "-q"])
+            .args(how)
+            .current_dir(&self.shop)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_COMMITTER_DATE", &at)
+            .env("GIT_AUTHOR_DATE", &at)
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{ran:?}");
+    }
+
+    fn is_merged(&self) {
+        self.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    }
+
+    fn told_later(&self) -> Vec<String> {
+        for _ in 0..2 {
+            self.passes(700);
+            self.ends();
+        }
+        self.told()
+    }
+}
+
+#[test]
+fn what_leads_to_github_is_asked_until_the_person_wants_issues_here() {
+    let world = World::new();
+    world.on_github("issue-40", an_issue(40, "Print receipts", &[]));
+    let mut pull = an_issue(6, "A pull request", &[]);
+    pull["pull_request"] = json!({});
+    world.on_github("issue-6", pull);
+    for line in [
+        "pelta later start issue-40",
+        "pelta later 'Print' --issue 40",
+        "pelta later 'Print' --issue new",
+    ] {
+        assert_eq!(world.runs(line), "", "{line}");
+    }
+    assert!(world.runs("pelta later 'Print'").contains("allow"));
+    let refused = "error: no open issue here goes by issue-6\nnext: pelta status\n";
+    assert_eq!(world.says(&["later", "start", "issue-6"]), refused);
+    assert_eq!(world.says(&["later", "Look", "--issue", "6"]), refused);
+    assert!(!world.says(&["status"]).contains("Look"));
+    world.on_github("down", json!(1));
+    assert_eq!(
+        world.says(&["later", "Look", "--issue", "40"]),
+        "error: issue-40 cannot be looked up: gh: no way there\nnext: see that `gh auth status` says your person is signed in, then run the same command\n"
+    );
+}
+
+#[test]
+fn an_issue_is_closed_by_a_squash_of_its_change() {
+    let world = at_an_issue();
+    world.git(&["switch", "-qc", "work"]);
+    world.commits(&["-am", "Print"]);
+    world.ends();
+    world.passes(30);
+    world.git(&["switch", "-q", "main"]);
+    world.git(&["merge", "-q", "--squash", "work"]);
+    world.commits(&["-m", "Print (#41)"]);
+    world.is_merged();
+    world.git(&["switch", "-q", "work"]);
+    assert_eq!(world.told_later(), [CLOSED]);
+}
+
+#[test]
+fn an_issue_is_closed_by_a_change_that_was_committed_as_it_was_made() {
+    let world = World::new();
+    world.on_github("issue-40", an_issue(40, "Print receipts", &["kim"]));
+    world.says(&["later", "start", "issue-40"]);
+    let line = "sed -i 's/one/two/' pay.ts && git commit -qam Print && git push -q";
+    world.runs(line);
+    world.passes(1);
+    std::fs::write(world.shop.join("pay.ts"), "two\n").unwrap();
+    world.commits(&["-am", "Print"]);
+    world.is_merged();
+    let input = json!({"tool_name": "Bash", "tool_input": {"command": line}});
+    world.hook("PostToolUse", input);
+    let told = world.told();
+    assert!(told.len() == 3 && told[2] == CLOSED, "{told:?}");
+}
+
+#[test]
+fn an_issue_is_not_closed_by_what_someone_else_did_to_its_files() {
+    let world = at_an_issue();
+    world.git(&["checkout", "-q", "pay.ts"]);
+    world.git(&["switch", "-qc", "theirs"]);
+    std::fs::write(world.shop.join("pay.ts"), "unrelated\n").unwrap();
+    world.passes(30);
+    world.commits(&["-am", "Unrelated"]);
+    world.is_merged();
+    world.git(&["switch", "-q", "main"]);
+    assert_eq!(world.told_later(), [] as [&str; 0]);
+}
+
+#[test]
+fn an_issue_that_is_someone_elses_now_or_in_another_repository_is_left_alone() {
+    let lands = |world: &World| {
+        world.commits(&["-am", "Print"]);
+        world.is_merged();
+        world.told_later()
+    };
+    let world = at_an_issue();
+    world.on_github("issue-40", an_issue(40, "Print receipts", &["lee"]));
+    assert_eq!(lands(&world), [] as [&str; 0]);
+
+    let world = at_an_issue();
+    let gh = std::fs::read_to_string(world.root.join("bin/gh")).unwrap();
+    std::fs::write(
+        world.root.join("bin/gh"),
+        gh.replace("laf/shop", "laf/till"),
+    )
+    .unwrap();
+    world.git(&[
+        "remote",
+        "set-url",
+        "origin",
+        "https://github.com/laf/till.git",
+    ]);
+    assert_eq!(lands(&world), [] as [&str; 0]);
+
+    assert_eq!(lands(&at_an_issue()), [CLOSED], "else it is closed");
+}
+
+/// Someone who shares the project with this person, through a program that stands in for ssh.
+impl World {
+    fn shares(&self) {
+        let ssh = self.root.join("bin/ssh-here");
+        let script =
+            "#!/bin/sh\nfor last; do :; done\nexec ${last%% *} \"$(dirname \"$0\")/../hub.git\"\n";
+        std::fs::write(&ssh, script).unwrap();
+        std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        self.git(&["init", "-q", "--bare", "../hub.git"]);
+        let address = "git@github.com:laf/shop.git";
+        self.git(&["remote", "set-url", "origin", address]);
+        self.git(&["config", "core.sshCommand", ssh.to_str().unwrap()]);
+        self.git(&["config", "ssh.variant", "simple"]);
+        let said = self.says(&["share", "on", "--even-if-public", "--agreed"]);
+        assert!(said.starts_with("on: "), "{said}");
+    }
+
+    fn in_hub(&self, args: &[&str], input: &str) -> String {
+        let mut child = Command::new("git")
+            .args(["-c", "user.name=x", "-c", "user.email=x@example.com"])
+            .args(args)
+            .current_dir(self.root.join("hub.git"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(input.as_bytes()).unwrap();
+        drop(stdin);
+        let out = child.wait_with_output().unwrap().stdout;
+        String::from_utf8(out).unwrap().trim().to_string()
+    }
+
+    /// Jaewoo asks for this, and Pelta hears of it.
+    fn is_asked(&self, ask: Value) {
+        let state = json!({"pelta": 1, "name": "Jaewoo", "asks": [ask]}).to_string();
+        let blob = self.in_hub(&["hash-object", "-w", "--stdin"], &state);
+        let tree = self.in_hub(&["mktree"], &format!("100644 blob {blob}\tstate.json\n"));
+        let commit = self.in_hub(&["commit-tree", &tree, "-m", "x"], "");
+        let place = "refs/pelta/state/0000000000000001";
+        self.in_hub(&["update-ref", place, &commit], "");
+        self.passes(60);
+        self.says(&["inbox"]);
+    }
+
+    /// The number of the one request in the inbox.
+    fn number(&self) -> String {
+        let inbox = self.says(&["inbox"]);
+        let line = inbox.lines().find(|line| line.contains(" from Jaewoo"));
+        let line = line.unwrap_or_else(|| panic!("{inbox}"));
+        line.split(' ').nth(1).unwrap().to_string()
+    }
+}
+
+#[test]
+fn a_request_brings_only_the_issue_it_had_when_it_was_taken_on() {
+    let world = World::new();
+    world.shares();
+    world.on_github("issue-7", an_issue(7, "Receipts", &["kim"]));
+    world.on_github("issue-40", an_issue(40, "Something else", &["kim"]));
+    let at = world.now.load(Ordering::SeqCst);
+    let ask = |issue: u64| json!({"id": "a1b2c3", "to": ["anyone"], "what": "Print receipts", "at": at, "issue": issue});
+
+    world.is_asked(ask(0));
+    let first = world.number();
+    let start = format!("pelta later start {first}");
+    assert!(world.runs(&start).contains("allow"));
+    world.says(&["later", "start", &first]);
+    world.is_asked(ask(40));
+    world.edits();
+    world.ends();
+    assert_eq!(world.told(), [] as [&str; 0]);
+    let with_an_issue = world.number();
+    assert_ne!(first, with_an_issue, "it is another request");
+
+    world.is_asked(ask(7));
+    let number = world.number();
+    let start = format!("pelta later start {number}");
+    assert_eq!(world.runs(&start), "", "GitHub is told, so it is asked");
+    let said = world.says(&["later", "start", &number]);
+    assert!(
+        said.ends_with("\nlinked to this issue on GitHub:\n> issue-7: Receipts\n"),
+        "{said}"
+    );
+    world.is_asked(ask(40));
+    world.edits();
+    world.ends();
+    let told = world.told();
+    assert!(
+        told.len() == 2 && told.iter().all(|line| line.contains("/issues/7")),
+        "{told:?}"
+    );
 }

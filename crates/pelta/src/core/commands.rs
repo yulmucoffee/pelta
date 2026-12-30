@@ -4,7 +4,7 @@
 use super::agent::{self, title};
 use super::checkout::Checkout;
 use super::desk::{now, Desk};
-use super::issues::{self, Issues};
+use super::issues::{self, Found, Issues};
 use super::journal::{Line, What};
 use super::ledger::Ledger;
 use super::say;
@@ -25,6 +25,7 @@ const WEEK: i64 = 7 * DAY;
 const MOST: usize = 10;
 const FILES: usize = 5;
 const TOPICS: usize = 6;
+const ISSUE: &str = "--issue";
 const NEW: &str = "new";
 /// How long a command waits for the exchange that carries what it said.
 const UNTIL_SENT: Duration = Duration::from_secs(30);
@@ -96,32 +97,40 @@ fn learned(args: &[&str]) -> Result<What, Outcome> {
     })
 }
 
-/// What the person said of a task besides the task itself.
-#[derive(Default)]
-struct Terms {
-    priority: Priority,
-    issue: u64,
+/// Which issue the person wants for a task.
+#[derive(Clone, Copy)]
+enum Wanted {
+    New,
+    Number(u64),
 }
 
-impl Terms {
-    fn read(priority: Option<&str>, issue: Option<&str>) -> Option<Terms> {
-        Some(Terms {
-            priority: match priority {
-                Some(word) => Priority::named(word)?,
-                None => Priority::Unsaid,
-            },
-            issue: match issue {
-                // It has a number once it is made.
-                None | Some(NEW) => 0,
-                Some(number) => number.parse().ok().filter(|number| *number > 0)?,
-            },
-        })
+fn wanted(issue: &str) -> Option<Wanted> {
+    if issue == NEW {
+        return Some(Wanted::New);
     }
+    let number = issue.parse().ok().filter(|number| *number > 0)?;
+    Some(Wanted::Number(number))
 }
 
-/// Whether this puts something where others read it that Pelta does not reach by itself.
-pub fn makes_an_issue(args: &[&str]) -> bool {
-    args.windows(2).any(|two| two == ["--issue", NEW])
+fn wanted_in(args: &[&str]) -> Option<Wanted> {
+    let mut pairs = args.windows(2).filter(|two| two[0] == ISSUE);
+    pairs.next_back().and_then(|two| wanted(two[1]))
+}
+
+/// Whether this links a task to an issue, of which GitHub is then told in the person's name.
+pub fn wants_an_issue(args: &[&str]) -> bool {
+    matches!(args, ["later" | "ask", ..]) && args.contains(&ISSUE)
+}
+
+/// How soon the person wants a task. `None` where that or the issue is not one there can be.
+fn priority_of(priority: Option<&str>, issue: Option<&str>) -> Option<Priority> {
+    if let Some(issue) = issue {
+        wanted(issue)?;
+    }
+    match priority {
+        Some(word) => Priority::named(word),
+        None => Some(Priority::Unsaid),
+    }
 }
 
 fn later(args: &[&str]) -> Result<What, Outcome> {
@@ -130,7 +139,6 @@ fn later(args: &[&str]) -> Result<What, Outcome> {
             let issue = issues::number(name).unwrap_or_default();
             return Ok(What::Picked {
                 id: issues::id_of_work(issue),
-                title: String::new(),
                 issue,
             });
         }
@@ -146,9 +154,9 @@ fn later(args: &[&str]) -> Result<What, Outcome> {
             "pelta later \"<what>\" [--after <id>] [--priority urgent|low] [--issue new|<number>], or `pelta later start <id>`, or `pelta later drop <id>`",
         )
     };
-    match parts(args, ["--after", "--priority", "--issue"]) {
+    match parts(args, ["--after", "--priority", ISSUE]) {
         Some((what, [after, priority, issue])) if !what.is_empty() && after.is_none_or(is_id) => {
-            let terms = Terms::read(priority, issue).ok_or_else(wrong)?;
+            let priority = priority_of(priority, issue).ok_or_else(wrong)?;
             let goal = one_line(&what, GOAL);
             Ok(What::Kept {
                 id: id_of(&["later", &goal]),
@@ -157,8 +165,7 @@ fn later(args: &[&str]) -> Result<What, Outcome> {
                 to: String::new(),
                 person: Vec::new(),
                 hands_over: String::new(),
-                priority: terms.priority,
-                issue: terms.issue,
+                priority,
             })
         }
         _ => Err(wrong()),
@@ -170,11 +177,11 @@ fn ask(args: &[&str]) -> Result<What, Outcome> {
     let [who, words @ ..] = args else {
         return Err(wrong());
     };
-    let Some((words, [with, priority, issue])) = parts(words, ["--with", "--priority", "--issue"])
+    let Some((words, [with, priority, issue])) = parts(words, ["--with", "--priority", ISSUE])
     else {
         return Err(wrong());
     };
-    let terms = Terms::read(priority, issue).ok_or_else(wrong)?;
+    let priority = priority_of(priority, issue).ok_or_else(wrong)?;
     let goal = one_line(&words, LINE);
     if goal.is_empty() || with.is_some_and(|id| !is_id(id)) {
         return Err(wrong());
@@ -195,8 +202,7 @@ fn ask(args: &[&str]) -> Result<What, Outcome> {
         to,
         person: Vec::new(),
         hands_over: with.unwrap_or_default().to_string(),
-        priority: terms.priority,
-        issue: terms.issue,
+        priority,
     })
 }
 
@@ -231,7 +237,6 @@ pub fn addressed(checkout: &Checkout, said: What) -> Result<(Desk, What), Outcom
             hands_over,
             after,
             priority,
-            issue,
             ..
         } if !to.is_empty() && agent::named(&to).is_none() => {
             let is_for_anyone = to.to_lowercase() == team::TEAM;
@@ -265,31 +270,17 @@ pub fn addressed(checkout: &Checkout, said: What) -> Result<(Desk, What), Outcom
                 person,
                 hands_over,
                 priority,
-                issue,
             };
             Ok((desk, said))
         }
-        What::Picked { id, title, issue } => {
+        What::Picked { id, issue } => {
             let ledger = desk.ledger();
             let of_it = |work: &&Work| work.issue == issue && !work.state.is_over();
-            let linked = ledger.work.iter().find(of_it);
-            if let Some(work) = linked.filter(|work| work.id != id) {
-                return Ok((desk, What::Taken(work.id.clone())));
-            }
-            let known = Issues::of(&desk)
-                .find(issue)
-                .map(|known| known.title.clone());
-            let title = linked
-                .map(|work| work.goal.clone())
-                .or(known)
-                .unwrap_or(title);
-            match title.is_empty() {
-                true => Err(cannot(
-                    &format!("no open issue here goes by {}", issues::name(issue)),
-                    "pelta status",
-                )),
-                false => Ok((desk, What::Picked { id, title, issue })),
-            }
+            let said = match ledger.work.iter().find(of_it) {
+                Some(work) => What::Taken(work.id.clone()),
+                None => What::Picked { id, issue },
+            };
+            Ok((desk, said))
         }
         What::Answered { ref id, .. } if team::is_number(id) => {
             let desk = team::desk_asked(id)?;
@@ -303,10 +294,16 @@ pub fn addressed(checkout: &Checkout, said: What) -> Result<(Desk, What), Outcom
             }
         }
         What::Taken(ref id) if team::is_number(id) => match team::desk_asked(id)? == desk {
-            true => match who_was_first(&desk, id) {
-                Some(outcome) => Err(outcome),
-                None => Ok((desk, said)),
-            },
+            true => {
+                let is_mine = desk.ledger().replies.contains_key(id);
+                match others_at(&desk, id).filter(|_| !is_mine) {
+                    Some(who) => Err(cannot(
+                        &format!("someone already took that on:\n> {who}"),
+                        "tell your person, and leave it to them",
+                    )),
+                    None => Ok((desk, said)),
+                }
+            }
             false => Err(cannot(
                 &format!("{id} was asked in another project"),
                 "cd into the project that `pelta inbox` names with it",
@@ -327,13 +324,10 @@ pub fn addressed(checkout: &Checkout, said: What) -> Result<(Desk, What), Outcom
     }
 }
 
-/// What to say when someone else has what was put to anyone.
-fn who_was_first(desk: &Desk, number: &str) -> Option<Outcome> {
-    let who = Others::of(desk)?.who_was_first(number, &desk.ledger())?;
-    Some(cannot(
-        &format!("someone was first to take that on:\n> {who}"),
-        "tell your person, and leave it to them",
-    ))
+/// Who else is at what was put to anyone.
+fn others_at(desk: &Desk, number: &str) -> Option<String> {
+    let who = Others::of(desk)?.others_at(number);
+    (!who.is_empty()).then(|| who.join("\n> "))
 }
 
 /// Adds what was said to the journal of its project.
@@ -356,7 +350,7 @@ pub fn note(
 }
 
 /// Whether this goes to a teammate, and so off this computer.
-fn is_for_teammates(said: &What, ledger: &Ledger) -> bool {
+pub fn is_for_teammates(said: &What, ledger: &Ledger) -> bool {
     match said {
         What::Kept { person, .. } => !person.is_empty(),
         What::Answered { id, .. } | What::Taken(id) if team::is_number(id) => true,
@@ -367,15 +361,16 @@ fn is_for_teammates(said: &What, ledger: &Ledger) -> bool {
     }
 }
 
-/// Whether teammates or GitHub hear of this.
-pub fn leaves_this_computer(said: &What, ledger: &Ledger) -> bool {
-    let has_an_issue = match said {
-        What::Kept { issue, .. } => *issue != 0,
+/// Whether this begins something that has an issue, or that a teammate says has one.
+pub fn begins_an_issue(said: &What, desk: &Desk) -> bool {
+    match said {
         What::Picked { .. } => true,
-        What::Taken(id) => ledger.find(id).is_some_and(|work| work.issue != 0),
+        What::Taken(id) if team::is_number(id) => {
+            Others::of(desk).is_some_and(|others| others.issue_of(id) != 0)
+        }
+        What::Taken(id) => desk.ledger().find(id).is_some_and(|work| work.issue != 0),
         _ => false,
-    };
-    has_an_issue || is_for_teammates(said, ledger)
+    }
 }
 
 pub fn say(cwd: &Path, args: &[&str]) -> Outcome {
@@ -387,20 +382,18 @@ pub fn say(cwd: &Path, args: &[&str]) -> Outcome {
     let Some(checkout) = Checkout::around(cwd) else {
         return not_here();
     };
-    let said = match said {
-        // One the person names need not be among those that are read.
-        What::Picked { id, issue, .. } => What::Picked {
-            title: Desk::of(&checkout)
-                .filter(|desk| Issues::of(desk).find(issue).is_none())
-                .and_then(|desk| issues::title(&desk, issue).ok())
-                .unwrap_or_default(),
-            id,
-            issue,
-        },
-        said => said,
-    };
     let (desk, said) = match addressed(&checkout, said) {
         Ok(addressed) => addressed,
+        Err(outcome) => return outcome,
+    };
+    let to_find = match (&said, wanted_in(args)) {
+        (What::Picked { issue, .. }, _) => Some(*issue),
+        (_, Some(Wanted::Number(issue))) => Some(issue),
+        _ => None,
+    };
+    // Looked up before anything is written down. The number may be a pull request's, or nobody's.
+    let found = match to_find.map(|number| open_issue(&desk, number)).transpose() {
+        Ok(found) => found,
         Err(outcome) => return outcome,
     };
     // The hook of whoever runs this has just written, and an agent that waits for another has not.
@@ -420,19 +413,24 @@ pub fn say(cwd: &Path, args: &[&str]) -> Outcome {
             return cannot(&error, "run the same command outside the sandbox");
         }
     }
-    let mut on_github = String::new();
-    if let (true, What::Kept { id, .. }) = (makes_an_issue(args), &said) {
-        on_github = match make_an_issue(&desk, id, |said| {
-            note(&desk, &checkout, agent, &session, said)
-        }) {
+    let note = |said| note(&desk, &checkout, agent, &session, said);
+    let mut more = match (&said, wanted_in(args), found) {
+        (What::Kept { id, .. }, Some(Wanted::New), _) => match make_an_issue(&desk, id, note) {
             Ok(issue) => format!("\nput on GitHub as {}", issues::name(issue)),
             Err(why) => format!("\nit is not on GitHub: {why}\nnext: tell your person. The same command tries it again"),
-        };
+        },
+        (What::Kept { id, .. } | What::Picked { id, .. }, _, Some(found)) => link(id, &found, note),
+        (What::Taken(number), ..) if team::is_number(number) => {
+            link_as_asked(&desk, number, &now_known, note)
+        }
+        _ => String::new(),
+    };
+    if !more.is_empty() {
         now_known = desk.ledger();
     }
     if !is_for_teammates(&said, &before) {
         let mut outcome = report(&said, &now_known, share::is_on(&desk));
-        outcome.text.push_str(&on_github);
+        outcome.text.push_str(&more);
         return outcome;
     }
     if matches!(&said, What::Kept { hands_over, .. } if !hands_over.is_empty()) {
@@ -440,12 +438,14 @@ pub fn say(cwd: &Path, args: &[&str]) -> Outcome {
     }
     let went = share::exchange(&desk, UNTIL_SENT);
     if let What::Taken(id) = &said {
-        if let Some(outcome) = who_was_first(&desk, id) {
-            return outcome;
+        if let Some(who) = others_at(&desk, id) {
+            more.push_str(&format!(
+                "\nsomeone else took it on too. Tell your person, so that only one of you does it:\n> {who}"
+            ));
         }
     }
     let mut outcome = report(&said, &now_known, true);
-    outcome.text.push_str(&on_github);
+    outcome.text.push_str(&more);
     if let Err(why) = went {
         outcome.text.push_str(&format!(
             "\nit has not gone up yet, and is tried again by itself: {why}"
@@ -465,12 +465,65 @@ fn make_an_issue(
     if work.issue != 0 {
         return Ok(work.issue);
     }
-    let issue = issues::make(desk, &work.goal, work.priority)?;
-    note(What::Linked {
+    let made = issues::make(desk, &work.goal, work.priority)?;
+    note(linked(id, &made))?;
+    Ok(made.number)
+}
+
+fn open_issue(desk: &Desk, number: u64) -> Result<Found, Outcome> {
+    let name = issues::name(number);
+    match issues::look(desk, number) {
+        Ok(Some(found)) => Ok(found),
+        Ok(None) => Err(cannot(
+            &format!("no open issue here goes by {name}"),
+            "pelta status",
+        )),
+        Err(why) => Err(cannot(
+            &format!("{name} cannot be looked up: {why}"),
+            "see that `gh auth status` says your person is signed in, then run the same command",
+        )),
+    }
+}
+
+fn linked(id: &str, found: &Found) -> What {
+    What::Linked {
         id: id.to_string(),
-        issue,
-    })?;
-    Ok(issue)
+        issue: found.number,
+        place: found.place.clone(),
+    }
+}
+
+fn link(id: &str, found: &Found, note: impl FnOnce(What) -> Result<(), String>) -> String {
+    let name = issues::name(found.number);
+    match note(linked(id, found)) {
+        Ok(()) => format!(
+            "\nlinked to this issue on GitHub:\n> {name}: {}",
+            found.title
+        ),
+        Err(why) => format!("\nit is not linked to {name}: {why}"),
+    }
+}
+
+/// Only what the request names now, as the person sees it. Naming another issue later makes it
+/// another request.
+fn link_as_asked(
+    desk: &Desk,
+    number: &str,
+    ledger: &Ledger,
+    note: impl FnOnce(What) -> Result<(), String>,
+) -> String {
+    let issue = Others::of(desk).map_or(0, |others| others.issue_of(number));
+    let work = ledger.replies.get(number);
+    let work = work.and_then(|reply| ledger.find(&reply.work));
+    let Some(work) = work.filter(|work| issue != 0 && work.issue == 0) else {
+        return String::new();
+    };
+    let name = issues::name(issue);
+    match issues::look(desk, issue) {
+        Ok(Some(found)) => link(&work.id, &found, note),
+        Ok(None) => format!("\nit is not linked to {name}, which is no open issue here"),
+        Err(why) => format!("\nit is not linked to {name}: {why}"),
+    }
 }
 
 /// Whether the issues of this project are read, which is the person's to say.
@@ -560,7 +613,7 @@ fn report(said: &What, after: &Ledger, is_shared: bool) -> Outcome {
             ..
         } if !person.is_empty() => {
             let whom = match person[..] == [ANYONE] {
-                true => "Everyone who shares this project sees it, and the first to take it on has it. Who that is",
+                true => "Everyone who shares this project sees it until someone takes it on. Who that is",
                 false => "They hear of it when they next speak to their agent. That they are at it",
             };
             let mut lines = vec![
@@ -576,7 +629,10 @@ fn report(said: &What, after: &Ledger, is_shared: bool) -> Outcome {
             title(to)
         )),
         What::Answered { id, .. } if team::is_number(id) => done(format!("answered {id}")),
-        What::Picked { title, .. } => done(format!("yours now:\n> {title}")),
+        What::Picked { issue, .. } => done(format!(
+            "yours now: {}. Say in your own words what you do for it: `pelta goal \"<one line>\"`",
+            issues::name(*issue)
+        )),
         What::Taken(id) if team::is_number(id) => done(format!(
             "yours now, and whoever asked sees that. Once it is done or turned down: `pelta answer {id} \"<what came of it>\"`"
         )),

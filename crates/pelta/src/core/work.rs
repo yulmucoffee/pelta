@@ -102,6 +102,10 @@ pub struct Work {
     /// The last commit of its branch, and the commit that brought it to the main branch.
     pub tip: String,
     pub landed: String,
+    /// The last commit that held its changes outside the main branch.
+    pub made: String,
+    /// What landed is what was made here, and not someone else's change of the same files.
+    pub is_its_own: bool,
     pub check: Check,
     /// How the agent's last answer began. It never leaves this computer.
     pub last_words: String,
@@ -115,8 +119,9 @@ pub struct Work {
     pub hands_over: String,
     pub answer: String,
     pub priority: Priority,
-    /// The number of its issue on GitHub, or 0.
+    /// The number of its issue on GitHub, or 0, and the repository the issue is in.
     pub issue: u64,
+    pub issue_in: String,
 }
 
 /// The last command that shows whether the work holds, such as its tests.

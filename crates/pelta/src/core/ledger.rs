@@ -1,6 +1,7 @@
 //! What the journal of a project adds up to: the work, who is at it, and what was learned. Only
 //! rules that need no git are here, so a hook can bring an older ledger up to this moment itself.
 
+use super::issues;
 use super::journal::{Line, What};
 use super::team::is_number;
 use super::wire::Progress;
@@ -250,15 +251,11 @@ impl Ledger {
                 person,
                 hands_over,
                 priority,
-                issue,
             } => {
                 let again = |work: &&mut Work| work.id == *id && !work.state.is_over();
                 if let Some(work) = self.work.iter_mut().find(again) {
                     if !priority.is_unsaid() {
                         work.priority = *priority;
-                    }
-                    if *issue != 0 {
-                        work.issue = *issue;
                     }
                 } else if is_id(id) {
                     self.work.retain(|work| work.id != *id);
@@ -274,7 +271,6 @@ impl Ledger {
                         person: person.clone(),
                         hands_over: hands_over.clone(),
                         priority: *priority,
-                        issue: *issue,
                         state,
                         folder: line.folder.clone(),
                         agent: line.agent.clone(),
@@ -303,23 +299,27 @@ impl Ledger {
                     session.took_over = None;
                 }
             }
-            What::Picked { id, title, issue } => {
+            What::Picked { id, issue } => {
                 if self.find(id).is_none_or(|work| work.state.is_over()) && is_id(id) {
                     self.work.retain(|work| work.id != *id);
                     self.work.push(Work {
                         id: id.clone(),
-                        goal: title.clone(),
-                        issue: *issue,
+                        // Its title is a stranger's words. The agent says in its own what it is for.
+                        goal: issues::name(*issue),
                         state: State::Later,
                         began: line.at,
                         ..Work::default()
                     });
                 }
                 self.take(line, id);
+                if let Some(session) = self.sessions.get_mut(&line.session) {
+                    session.took_over = None;
+                }
             }
-            What::Linked { id, issue } => {
+            What::Linked { id, issue, place } => {
                 if let Some(work) = self.work.iter_mut().find(|work| work.id == *id) {
                     work.issue = *issue;
+                    work.issue_in.clone_from(place);
                 }
             }
             What::Answered { id, answer, .. } if is_number(id) => {
@@ -665,7 +665,6 @@ mod tests {
             person: Vec::new(),
             hands_over: String::new(),
             priority: Priority::Unsaid,
-            issue: 0,
         };
         let learned = What::Learned {
             id: "aaaaaa".to_string(),

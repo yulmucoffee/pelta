@@ -670,21 +670,6 @@ fn take_in(desk: &Desk, others: &mut Others) -> Result<(), String> {
             })?;
         }
     }
-    // Whoever does what was asked tells GitHub of its issue.
-    for asked in others.asked(&ledger.replies) {
-        let reply = ledger.replies.get(&asked.number());
-        let work = reply.and_then(|reply| ledger.find(&reply.work));
-        if let Some(work) = work.filter(|work| work.issue == 0 && asked.ask.issue != 0) {
-            desk.add(&Line {
-                at: now(),
-                what: What::Linked {
-                    id: work.id.clone(),
-                    issue: asked.ask.issue,
-                },
-                ..Line::default()
-            })?;
-        }
-    }
     others.number_what_came(&desk.ledger());
     Ok(())
 }

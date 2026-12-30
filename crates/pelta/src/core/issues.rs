@@ -50,7 +50,7 @@ pub struct Issues {
     /// Those nobody is at, opened by people of the project.
     pub free: Vec<Issue>,
     /// How far GitHub was told of the issues that work here is linked to.
-    told: BTreeMap<u64, Told>,
+    told: BTreeMap<String, Told>,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
@@ -95,11 +95,6 @@ impl Issues {
 
     fn is_read(&self, desk: &Desk) -> bool {
         self.wanted.unwrap_or_else(|| share::is_on(desk))
-    }
-
-    pub fn find(&self, number: u64) -> Option<&Issue> {
-        let mut all = self.mine.iter().chain(&self.free);
-        all.find(|issue| issue.number == number)
     }
 
     /// Without those that work here or a teammate's request is linked to: they are told of as that.
@@ -177,16 +172,11 @@ fn exchange_now(desk: &Desk, issues: &mut Issues) -> Result<(), String> {
     issues.tried = now();
     let hub = Hub::of(desk)?;
     if issues.place != hub.place {
-        // The numbers told of are those of another repository.
-        let told = match issues.place.is_empty() {
-            true => std::mem::take(&mut issues.told),
-            false => BTreeMap::new(),
-        };
         *issues = Issues {
             wanted: issues.wanted,
             place: hub.place.clone(),
             tried: issues.tried,
-            told,
+            told: std::mem::take(&mut issues.told),
             ..Issues::default()
         };
     }
@@ -195,12 +185,15 @@ fn exchange_now(desk: &Desk, issues: &mut Issues) -> Result<(), String> {
         issues.me_since = now();
     }
     let ledger = desk.ledger();
-    for (number, told) in untold(&ledger, issues) {
-        match told {
-            Told::Taken => hub.take(number, &issues.me)?,
-            Told::Closed => hub.close(number)?,
+    for (work, told) in untold(&ledger, issues) {
+        // One in a repository that this project has moved away from is left as it is.
+        if work.issue_in == hub.place {
+            match told {
+                Told::Taken => hub.take(work.issue, &issues.me)?,
+                Told::Closed => hub.close(work.issue, &issues.me)?,
+            }
         }
-        issues.told.insert(number, told);
+        issues.told.insert(name_in_full(work), told);
         issues.keep(desk)?;
     }
     if issues.is_read(desk) {
@@ -210,36 +203,52 @@ fn exchange_now(desk: &Desk, issues: &mut Issues) -> Result<(), String> {
     Ok(())
 }
 
+/// The same number in another repository is another issue.
+fn name_in_full(work: &Work) -> String {
+    format!("{}#{}", work.issue_in, work.issue)
+}
+
 /// What became of linked work that GitHub was not told.
-fn untold(ledger: &Ledger, issues: &Issues) -> Vec<(u64, Told)> {
-    let news = |work: &Work| {
+fn untold<'a>(ledger: &'a Ledger, issues: &Issues) -> Vec<(&'a Work, Told)> {
+    let news = |work: &'a Work| {
         let now = match work.state {
             State::Working | State::Yours => Told::Taken,
-            // An answer may be a no. Only a change in the main branch is the end of it.
-            State::Done if !work.landed.is_empty() => Told::Closed,
+            // An answer may be a no, and a change of the same files someone else's.
+            State::Done if work.is_its_own => Told::Closed,
             _ => return None,
         };
-        let before = issues.told.get(&work.issue);
+        let before = issues.told.get(&name_in_full(work));
         before
             .is_none_or(|before| *before < now)
-            .then_some((work.issue, now))
+            .then_some((work, now))
     };
     let linked = ledger.work.iter().filter(|work| work.issue != 0);
     linked.filter_map(news).collect()
 }
 
-pub fn title(desk: &Desk, number: u64) -> Result<String, String> {
-    let hub = Hub::of(desk)?;
-    let issue = hub.asks("GET", &hub.path(&format!("/issues/{number}")), None)?;
-    let is_open = issue["state"] == "open" && issue.get("pull_request").is_none();
-    read(&issue)
-        .filter(|_| is_open)
-        .map(|issue| issue.title)
-        .ok_or_else(|| "it is not an open issue".to_string())
+/// An open issue, and the repository it is in.
+pub struct Found {
+    pub number: u64,
+    pub title: String,
+    pub place: String,
 }
 
-/// Makes an issue of something kept for later or put to someone, and returns its number.
-pub fn make(desk: &Desk, title: &str, priority: Priority) -> Result<u64, String> {
+/// `None` where no open issue goes by that number.
+pub fn look(desk: &Desk, number: u64) -> Result<Option<Found>, String> {
+    let hub = Hub::of(desk)?;
+    let issue = match hub.look(number) {
+        Err(why) if why.contains("HTTP 404") => None,
+        issue => issue?,
+    };
+    Ok(issue.as_ref().and_then(read).map(|issue| Found {
+        number,
+        title: issue.title,
+        place: hub.place,
+    }))
+}
+
+/// Makes an issue of something kept for later or put to someone.
+pub fn make(desk: &Desk, title: &str, priority: Priority) -> Result<Found, String> {
     let hub = Hub::of(desk)?;
     let mut issue = json!({ "title": title });
     if let Some(name) = in_words(priority) {
@@ -249,9 +258,14 @@ pub fn make(desk: &Desk, title: &str, priority: Priority) -> Result<u64, String>
         }
     }
     let made = hub.asks("POST", &hub.path("/issues"), Some(&issue))?;
-    made["number"]
+    let number = made["number"]
         .as_u64()
-        .ok_or_else(|| "GitHub did not say which issue it made".to_string())
+        .ok_or("GitHub did not say which issue it made")?;
+    Ok(Found {
+        number,
+        title: title.to_string(),
+        place: hub.place,
+    })
 }
 
 fn in_words(priority: Priority) -> Option<&'static str> {
@@ -273,6 +287,7 @@ impl Hub {
     fn of(desk: &Desk) -> Result<Hub, String> {
         let ledger = desk.ledger();
         let mut folders = ledger.work.iter().rev().map(|work| &work.folder);
+        desk::make_folder(&desk.at)?;
         let checkout = folders
             .find_map(|folder| Checkout::around(folder).filter(|_| folder.is_dir()))
             .or_else(|| Checkout::around(&share::folder(desk)?))
@@ -335,7 +350,17 @@ impl Hub {
             .collect())
     }
 
+    /// The issue, unless it is closed or a pull request, which goes by a number of the same row.
+    fn look(&self, number: u64) -> Result<Option<Value>, String> {
+        let issue = self.asks("GET", &self.path(&format!("/issues/{number}")), None)?;
+        let is_open = issue["state"] == "open" && issue.get("pull_request").is_none();
+        Ok(is_open.then_some(issue))
+    }
+
     fn take(&self, number: u64, me: &str) -> Result<(), String> {
+        if self.look(number)?.is_none() {
+            return Ok(());
+        }
         let path = self.path(&format!("/issues/{number}"));
         let who = json!({ "assignees": [me] });
         self.asks("POST", &format!("{path}/assignees"), Some(&who))?;
@@ -344,7 +369,16 @@ impl Hub {
         Ok(())
     }
 
-    fn close(&self, number: u64) -> Result<(), String> {
+    /// Leaves it to whoever has it now.
+    fn close(&self, number: u64, me: &str) -> Result<(), String> {
+        let is_mine = |issue: Value| {
+            let who = issue["assignees"].as_array().into_iter().flatten();
+            let mut who = who.filter_map(|who| who["login"].as_str());
+            who.any(|who| who.eq_ignore_ascii_case(me))
+        };
+        if !self.look(number)?.is_some_and(is_mine) {
+            return Ok(());
+        }
         let path = self.path(&format!("/issues/{number}"));
         let how = json!({ "state": "closed", "state_reason": "completed" });
         self.asks("PATCH", &path, Some(&how)).map(|_| ())
@@ -454,31 +488,33 @@ mod tests {
 
     #[test]
     fn github_is_told_when_work_begins_and_when_it_is_in_the_main_branch() {
-        let work = |issue, state, landed: &str| Work {
+        let work = |issue, state, is_its_own| Work {
             issue,
             state,
-            landed: landed.into(),
+            is_its_own,
+            issue_in: "laf/shop".to_string(),
             ..Work::default()
         };
         let ledger = Ledger {
             work: vec![
-                work(0, State::Working, ""),
-                work(1, State::Working, ""),
-                work(2, State::Yours, ""),
-                work(3, State::Done, "abc"),
-                work(4, State::Done, ""),
-                work(5, State::Later, ""),
-                work(6, State::Dropped, ""),
+                work(0, State::Working, false),
+                work(1, State::Working, false),
+                work(2, State::Yours, false),
+                work(3, State::Done, true),
+                work(4, State::Done, false),
+                work(5, State::Later, false),
+                work(6, State::Dropped, false),
             ],
             ..Ledger::default()
         };
         let issues = Issues {
-            told: BTreeMap::from([(1, Told::Taken), (3, Told::Taken)]),
+            told: ["laf/shop#1", "laf/till#2", "laf/shop#3"]
+                .map(|name| (name.to_string(), Told::Taken))
+                .into(),
             ..Issues::default()
         };
-        assert_eq!(
-            untold(&ledger, &issues),
-            [(2, Told::Taken), (3, Told::Closed)]
-        );
+        let news = untold(&ledger, &issues).into_iter();
+        let news: Vec<_> = news.map(|(work, told)| (work.issue, told)).collect();
+        assert_eq!(news, [(2, Told::Taken), (3, Told::Closed)]);
     }
 }

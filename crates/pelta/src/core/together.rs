@@ -35,7 +35,11 @@ fn request(asked: &Asked, place: &str) -> (u8, String) {
     let at = now();
     let (turn, why) = turn(asked.ask.priority, asked.ask.waiting);
     let taken = asked.taken.map_or(String::new(), |since| {
-        format!(", taken on {}", ago(at - since))
+        let too = match asked.others_at_it.is_empty() {
+            true => String::new(),
+            false => format!(", and by {} too", asked.others_at_it.join(" and ")),
+        };
+        format!(", taken on {}{too}", ago(at - since))
     });
     let issue = match asked.ask.issue {
         0 => String::new(),

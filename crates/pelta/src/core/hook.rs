@@ -454,7 +454,7 @@ impl Hook<'_> {
             return false;
         };
         let is_ours: Vec<_> = commands.iter().map(|command| said_in(command)).collect();
-        let is_all_ours = is_ours.iter().all(Option::is_some) && !line.contains('|');
+        let mut is_all_ours = is_ours.iter().all(Option::is_some) && !line.contains('|');
         let Some(checkout) = Checkout::around(self.cwd) else {
             return is_all_ours;
         };
@@ -462,8 +462,14 @@ impl Hook<'_> {
             let Ok((desk, said)) = commands::addressed(&checkout, said) else {
                 continue;
             };
-            // What others would get is not taken back by refusing the line afterwards.
-            if is_all_ours || !commands::leaves_this_computer(&said, &desk.ledger()) {
+            // GitHub is told in the person's name, so they are asked unless they said it for all of
+            // this project. The command itself writes down what comes of it.
+            if commands::begins_an_issue(&said, &desk) {
+                is_all_ours &= Issues::of(&desk).wanted == Some(true);
+                continue;
+            }
+            // What a teammate would get is not taken back by refusing the line afterwards.
+            if is_all_ours || !commands::is_for_teammates(&said, &desk.ledger()) {
                 let me = self.agent.name();
                 let _ = commands::note(&desk, &checkout, me, self.session, said);
             }
@@ -483,7 +489,7 @@ fn said_in(command: &str) -> Option<Option<What>> {
     };
     let argv = shell::plain(&command).filter(|argv| is_this_program(&argv[0]))?;
     let args: Vec<&str> = argv[1..].iter().map(String::as_str).collect();
-    if commands::makes_an_issue(&args) {
+    if commands::wants_an_issue(&args) {
         return None;
     }
     match commands::read(&args) {

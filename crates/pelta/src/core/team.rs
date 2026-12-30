@@ -77,13 +77,8 @@ pub struct Asked<'a> {
     pub ask: &'a Ask,
     /// When this person's agent took it on.
     pub taken: Option<i64>,
-}
-
-/// Who of a team was first. Every computer comes to the same one, whatever it read last.
-type Turn<'a> = (bool, i64, &'a str);
-
-fn turn_of<'a>(id: &'a str, stage: Progress, at: i64) -> Turn<'a> {
-    (stage != Progress::Answered, at, id)
+    /// Whoever else took on what was put to anyone.
+    pub others_at_it: Vec<String>,
 }
 
 impl Asked<'_> {
@@ -95,7 +90,7 @@ impl Asked<'_> {
 }
 
 pub fn number(by: &str, ask: &Ask) -> String {
-    let mut number = short_name(&format!("{by} {} {}", ask.id, ask.at));
+    let mut number = short_name(&format!("{by} {} {} {}", ask.id, ask.at, ask.issue));
     number.truncate(NUMBER);
     number
 }
@@ -165,32 +160,49 @@ impl Others {
                 name: person.called(),
                 ask,
                 taken: None,
+                others_at_it: Vec::new(),
             })
         })
     }
 
-    /// The teammate who has what was put to anyone, unless it is this person or nobody.
-    fn taken_by_another(&self, asked: &Asked, reply: Option<&Reply>) -> Option<&Person> {
-        if !asked.ask.is_for_anyone() {
-            return None;
-        }
-        let claims = self.people.iter().flat_map(|(id, person)| {
+    /// The other teammates who say that they have what was put to anyone, whoever was first first.
+    fn at_it(&self, by: &str, id: &str, asked: i64) -> Vec<String> {
+        let mut all: Vec<(i64, String)> = Vec::new();
+        for person in self.people.values() {
             let answers = person.state.answers.iter().filter(|answer| {
-                let is_of_it = answer.id == asked.ask.id && answer.asked == asked.ask.at;
-                is_of_it && answer.to == asked.by && answer.stage != Progress::Seen
+                let is_of_it = answer.to == by && answer.id == id && answer.asked == asked;
+                is_of_it && answer.stage != Progress::Seen
             });
-            answers.map(move |answer| (turn_of(id, answer.stage, answer.at), person))
-        });
-        let (turn, first) = claims.min_by_key(|(turn, _)| *turn)?;
-        let mine = reply.map(|reply| turn_of(&self.me, reply.stage, reply.at));
-        mine.is_none_or(|mine| turn < mine).then_some(first)
+            all.extend(answers.map(|answer| {
+                // Nobody takes on what was not asked yet.
+                let is_likely = answer.at >= asked;
+                (
+                    if is_likely { answer.at } else { i64::MAX },
+                    person.called(),
+                )
+            }));
+        }
+        all.sort();
+        all.into_iter().map(|(_, name)| name).collect()
     }
 
-    /// The name of that teammate, by the number of the request.
-    pub fn who_was_first(&self, number: &str, ledger: &Ledger) -> Option<String> {
-        let asked = self.all_asked().find(|asked| asked.number() == number)?;
-        let first = self.taken_by_another(&asked, ledger.replies.get(number))?;
-        Some(first.called())
+    fn at_what(&self, asked: &Asked) -> Vec<String> {
+        match asked.ask.is_for_anyone() {
+            true => self.at_it(asked.by, &asked.ask.id, asked.ask.at),
+            false => Vec::new(),
+        }
+    }
+
+    /// The names of those teammates, by the number of the request.
+    pub fn others_at(&self, number: &str) -> Vec<String> {
+        let asked = self.all_asked().find(|asked| asked.number() == number);
+        asked.map_or_else(Vec::new, |asked| self.at_what(&asked))
+    }
+
+    /// The issue that this request names, or 0.
+    pub fn issue_of(&self, number: &str) -> u64 {
+        let asked = self.all_asked().find(|asked| asked.number() == number);
+        asked.map_or(0, |asked| asked.ask.issue)
     }
 
     /// Whether this was put to anyone and this person did not take it on.
@@ -205,23 +217,18 @@ impl Others {
             .all_asked()
             .filter(|asked| asked.ask.is_for_anyone() && now() - asked.ask.at < UNANSWERED)
             .filter(|asked| !replies.contains_key(&asked.number()))
-            .filter(|asked| self.taken_by_another(asked, None).is_none())
+            .filter(|asked| self.at_what(asked).is_empty())
             .collect();
         open.sort_by_key(|asked| asked.ask.at);
         open
     }
 
-    /// What this person took on when someone else just had, with who that is.
-    fn overtaken(&self, replies: &BTreeMap<String, Reply>) -> Vec<(String, Asked<'_>)> {
-        let mut all = Vec::new();
-        for asked in self.all_asked() {
-            let reply = replies.get(&asked.number());
-            let is_at_it = reply.is_some_and(|reply| reply.stage == Progress::Taken);
-            if let Some(first) = self.taken_by_another(&asked, reply).filter(|_| is_at_it) {
-                all.push((first.called(), asked));
-            }
-        }
-        all
+    /// What this person took on and someone else did too, with who that is.
+    fn taken_twice(&self, replies: &BTreeMap<String, Reply>) -> Vec<(String, Asked<'_>)> {
+        let mine = self.asked(replies).into_iter();
+        mine.filter(|asked| asked.taken.is_some() && !asked.others_at_it.is_empty())
+            .map(|asked| (asked.others_at_it.join(" and "), asked))
+            .collect()
     }
 
     /// Whether teammates are told of this issue as something one of them asks.
@@ -234,15 +241,12 @@ impl Others {
         let mut asked: Vec<Asked> = self
             .all_asked()
             .filter(|asked| now() - asked.ask.at < UNANSWERED)
-            .filter(|asked| {
-                let reply = replies.get(&asked.number());
-                let is_theirs = !asked.ask.is_for_anyone() || reply.is_some();
-                is_theirs && self.taken_by_another(asked, reply).is_none()
-            })
+            .filter(|asked| !asked.ask.is_for_anyone() || replies.contains_key(&asked.number()))
             .filter_map(|asked| match replies.get(&asked.number()) {
                 Some(reply) if reply.stage == Progress::Answered => None,
                 reply => Some(Asked {
                     taken: reply.map(|reply| reply.at),
+                    others_at_it: self.at_what(&asked),
                     ..asked
                 }),
             })
@@ -296,7 +300,11 @@ impl Others {
         });
         let (_, person, answer) =
             answers.max_by_key(|(id, _, answer)| (answer.stage, Reverse((answer.at, *id))))?;
-        Some((person.called(), answer))
+        let who = match work.is_for_anyone() && answer.stage == Progress::Taken {
+            true => self.at_it(&self.me, &work.id, work.began).join(" and "),
+            false => person.called(),
+        };
+        Some((who, answer))
     }
 
     /// Numbers what came since the last time, and lets go of what is not there any more.
@@ -312,8 +320,8 @@ impl Others {
             self.urgent(ledger)
                 .map(|asked| key_of_request(&asked.number())),
         );
-        let overtaken = self.overtaken(&ledger.replies);
-        there.extend(overtaken.iter().map(|(_, asked)| key_of_loss(asked)));
+        let twice = self.taken_twice(&ledger.replies);
+        there.extend(twice.iter().map(|(_, asked)| key_of_second(asked)));
         self.heard = self.heard_in(ledger);
         self.arrived.retain(|key, _| there.contains(key));
         let mut last = self.arrived.values().copied().max().unwrap_or_default();
@@ -354,21 +362,21 @@ impl Others {
             .filter(|(_, work)| is_new(&key_of_start(work)))
             .map(|(who, work)| (who, work.goal.as_str()))
             .collect();
-        let overtaken: Vec<(String, &str)> = self
-            .overtaken(&ledger.replies)
+        let twice: Vec<(String, &str)> = self
+            .taken_twice(&ledger.replies)
             .into_iter()
-            .filter(|(_, asked)| is_new(&key_of_loss(asked)))
+            .filter(|(_, asked)| is_new(&key_of_second(asked)))
             .map(|(who, asked)| (who, asked.ask.what.as_str()))
             .collect();
         let last = self.arrived.values().copied().max()?;
-        (requests.len() + answers.len() + started.len() + overtaken.len() > 0).then(|| {
+        (requests.len() + answers.len() + started.len() + twice.len() > 0).then(|| {
             say::news(
                 format!("{NEWS}{last}"),
                 &one_line(&self.project, NAME),
                 &requests,
                 &answers,
                 &started,
-                &overtaken,
+                &twice,
             )
         })
     }
@@ -519,8 +527,8 @@ fn key_of_request(number: &str) -> String {
     format!("ask {number}")
 }
 
-fn key_of_loss(asked: &Asked) -> String {
-    format!("first {}", asked.number())
+fn key_of_second(asked: &Asked) -> String {
+    format!("twice {}", asked.number())
 }
 
 fn key_of_start(work: &Work) -> String {

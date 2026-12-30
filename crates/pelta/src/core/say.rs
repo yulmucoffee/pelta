@@ -243,7 +243,7 @@ pub fn news(
     requests: &[(String, &str)],
     answers: &[(String, &str)],
     started: &[(String, &str)],
-    overtaken: &[(String, &str)],
+    twice: &[(String, &str)],
 ) -> Word {
     let count = |of: usize, what: &str| match of {
         0 => None,
@@ -257,17 +257,17 @@ pub fn news(
             "{some} requests of your person's own are being worked on"
         )),
     };
-    let overtaken_by = match overtaken.len() {
+    let at_it_too = match twice.len() {
         0 => None,
         some => Some(format!(
-            "{some} that they took on and someone else took on first"
+            "{some} that they took on and someone else took on too"
         )),
     };
     let all: Vec<String> = [
         count(requests.len(), "request"),
         count(answers.len(), "answer"),
         taken_on,
-        overtaken_by,
+        at_it_too,
     ]
     .into_iter()
     .flatten()
@@ -278,7 +278,7 @@ pub fn news(
     let mut lines: Vec<String> = requests.iter().map(|one| line("←", one)).collect();
     lines.extend(answers.iter().map(|one| line("↩", one)));
     lines.extend(started.iter().map(|one| line("▸", one)));
-    lines.extend(overtaken.iter().map(|one| line("▸", one)));
+    lines.extend(twice.iter().map(|one| line("▸", one)));
     let more = lines.len().saturating_sub(MOST_NEWS);
     if more > 0 {
         lines.truncate(MOST_NEWS);
@@ -326,7 +326,7 @@ pub fn nobody_is_at(all: usize) -> Word {
     };
     Word {
         key: "nobody is at it".to_string(),
-        agent: format!("Pelta: {what} asked for here, by teammates or as an issue of your person's, with nobody at it yet. If this change does one, find it with `pelta inbox` and run `pelta later start <id>` before you go on, so that they see it. If not, leave it."),
+        agent: format!("Pelta: {what} asked for here, by teammates or as an issue of your person's, with nobody at it yet. See with `pelta inbox` now whether your person spoke of one of them, as in \"I'll do that one\". If so, run `pelta later start <id>` before you go on, so that others see it. If this change only happens to cover one, do not take it on or answer it: ask your person at the end, in one line, whether it is theirs."),
         person: String::new(),
     }
 }

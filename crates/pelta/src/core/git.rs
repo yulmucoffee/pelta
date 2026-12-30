@@ -315,6 +315,42 @@ pub fn landed(cwd: &Path, branch: &str, since: i64, files: &[&str]) -> Option<(S
     Some((commit.to_string(), at.parse().ok()?))
 }
 
+/// The last commit made here on this branch since a time that changed any of these files.
+pub fn made_since(cwd: &Path, branch: &str, since: i64, files: &[&str]) -> Option<String> {
+    const MOST: &str = "-50";
+    const EACH: &str = "--format=%H %gd %gs";
+    let branch = format!("refs/heads/{branch}");
+    let moves = text(
+        cwd,
+        &["log", "-g", MOST, "--date=unix", EACH, &branch, "--"],
+    )?;
+    // Each is a commit, the name of the branch with the time of the move, and how it came.
+    let made = moves.lines().filter_map(|line| {
+        let (commit, rest) = line.split_once(' ')?;
+        let (when, how) = rest.split_once("@{")?.1.split_once("} ")?;
+        let is_since = when.parse::<i64>().is_ok_and(|when| when >= since);
+        (is_since && how.starts_with("commit")).then_some(commit)
+    });
+    let changes_them = |commit: &str| {
+        let mut args = vec!["--literal-pathspecs", "diff-tree", "--root", "-r"];
+        args.extend(["--no-commit-id", "--name-only", commit, "--"]);
+        args.extend(files);
+        text(cwd, &args).is_some_and(|names| !names.trim().is_empty())
+    };
+    made.into_iter()
+        .find(|commit| changes_them(commit))
+        .map(str::to_string)
+}
+
+/// Whether the main branch has this commit, or had these files as it left them when they landed.
+pub fn is_what_landed(cwd: &Path, branch: &str, made: &str, landed: &str, files: &[&str]) -> bool {
+    let main = main_branch(cwd, branch).unwrap_or_else(|| "HEAD".to_string());
+    let is_there = text(cwd, &["merge-base", "--is-ancestor", made, &main]).is_some();
+    let mut args = vec!["--literal-pathspecs", "diff", "--quiet", made, landed, "--"];
+    args.extend(files);
+    is_there || text(cwd, &args).is_some()
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;

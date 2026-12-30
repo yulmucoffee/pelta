@@ -30,7 +30,8 @@ type Place = (PathBuf, String);
 pub fn settle(ledger: &mut Ledger, now: i64) -> Vec<Work> {
     let mut places: HashMap<Place, Option<Pending>> = HashMap::new();
     let mut latest: HashMap<Place, (i64, String)> = HashMap::new();
-    for work in ledger.work.iter().filter(|work| work.is_under_way()) {
+    for work in ledger.work.iter_mut().filter(|work| work.is_under_way()) {
+        come_along(work);
         let place = (work.folder.clone(), work.branch.clone());
         places
             .entry(place.clone())
@@ -96,7 +97,7 @@ pub fn settle(ledger: &mut Ledger, now: i64) -> Vec<Work> {
     }
 
     for reply in ledger.replies.values_mut() {
-        let mut done = ledger.work.iter().filter(|work| work.state == State::Done);
+        let mut done = ledger.work.iter().filter(|work| work.is_its_own);
         // The session may have been at the work before it took this on as well.
         let is_what_was_asked = |work: &Work| {
             let mut touched = work.touched.values();
@@ -126,6 +127,16 @@ pub fn settle(ledger: &mut Ledger, now: i64) -> Vec<Work> {
 pub fn put_away(past: &mut Vec<Work>, away: Vec<Work>, now: i64) {
     past.retain(|work| now - work.ended < PAST && away.iter().all(|new| new.id != work.id));
     past.extend(away);
+}
+
+/// What was not committed yet goes to the new branch with whoever makes one, often in the command
+/// that commits it.
+fn come_along(work: &mut Work) {
+    let is_loose = !work.is_committed && !work.files.is_empty();
+    let here = Checkout::around(&work.folder).map(|checkout| checkout.branch());
+    if let Some(branch) = here.filter(|branch| is_loose && !branch.is_empty()) {
+        work.branch = branch;
+    }
 }
 
 /// `None` where the folder or the branch is gone, and with it the work.
@@ -163,10 +174,17 @@ fn look(work: &mut Work, left: Option<&Pending>, takes_the_rest: bool, now: i64)
     }
     let is_changed = !files.is_empty();
     if !is_changed && !work.was_seen && left.is_some() && now - work.at < UNTIL_CHANGED {
-        return;
+        // One command may change a file, commit it and push it.
+        work.made = made(work, &work.folder).unwrap_or_default();
+        if work.made.is_empty() {
+            return;
+        }
     }
     work.uncommitted = uncommitted.len();
     work.is_committed = !committed.is_empty();
+    if work.is_committed {
+        work.made.clone_from(&left_here.commit);
+    }
     if is_changed {
         work.was_seen = true;
         work.tip.clone_from(&left_here.commit);
@@ -176,6 +194,13 @@ fn look(work: &mut Work, left: Option<&Pending>, takes_the_rest: bool, now: i64)
         }
     }
     work.files = files;
+}
+
+/// The commit that this work's changes went into on its branch.
+fn made(work: &Work, folder: &Path) -> Option<String> {
+    let first = work.touched.values().min()?;
+    let files: Vec<&str> = work.touched.keys().map(String::as_str).collect();
+    git::made_since(folder, &work.branch, *first, &files)
 }
 
 fn end(work: &mut Work, somewhere: Option<&Path>) -> Option<State> {
@@ -188,6 +213,12 @@ fn end(work: &mut Work, somewhere: Option<&Path>) -> Option<State> {
     };
     let files: Vec<&str> = work.touched.keys().map(String::as_str).collect();
     if let Some((commit, at)) = git::landed(folder, &work.branch, work.began, &files) {
+        let made = match work.made.is_empty() {
+            true => made(work, folder),
+            false => Some(work.made.clone()),
+        };
+        work.is_its_own = made
+            .is_some_and(|made| git::is_what_landed(folder, &work.branch, &made, &commit, &files));
         work.landed = commit;
         work.ended = at;
         return Some(State::Done);

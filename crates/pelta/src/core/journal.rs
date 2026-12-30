@@ -27,10 +27,6 @@ pub struct Line {
     pub what: What,
 }
 
-fn is_none(issue: &u64) -> bool {
-    *issue == 0
-}
-
 fn is_empty(path: &Path) -> bool {
     path.as_os_str().is_empty()
 }
@@ -74,21 +70,19 @@ pub enum What {
         hands_over: String,
         #[serde(default, skip_serializing_if = "Priority::is_unsaid")]
         priority: Priority,
-        #[serde(default, skip_serializing_if = "is_none")]
-        issue: u64,
     },
     /// This session takes it on.
     Taken(String),
     /// The same of an issue that nothing here was linked to yet.
     Picked {
         id: String,
-        title: String,
         issue: u64,
     },
-    /// Its issue on GitHub was made.
+    /// The person had this issue made for it, or named it. `place` is the repository it is in.
     Linked {
         id: String,
         issue: u64,
+        place: String,
     },
     Answered {
         id: String,

@@ -83,9 +83,9 @@ only when you agree. Codex runs a hook only after you allowed it: type
 | "Leave this to Jaewoo" | `pelta ask Jaewoo "<what>"` |
 | "Do what was asked of me" | `pelta inbox`, then `pelta later start <id>` and `pelta answer <id>` |
 | "That one is urgent" | the same with `--priority urgent`. What other tasks wait for comes first by itself |
-| "Put it on GitHub as an issue" | the same with `--issue new`. It is assigned to you when work on it begins, and closed when the change is in the main branch |
+| "Put it on GitHub as an issue" | the same with `--issue new`. Your agent asks you first. The issue is assigned to you when work on it begins, and closed when that work is in the main branch |
 | "Show me my GitHub issues there too" | `pelta issues on` |
-| "Whoever has time should do this" | `pelta ask team "<what>"`, in a project you share: the first to take it on has it |
+| "Whoever has time should do this" | `pelta ask team "<what>"`, in a project you share. All see it until someone takes it on |
 | "Show me Pelta" | `pelta show`, a page in your browser |
 
 ![The page: each project with a line for each topic over three days, and what waits for you at its end](docs/screen.png)
