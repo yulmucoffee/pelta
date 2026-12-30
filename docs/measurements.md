@@ -140,8 +140,10 @@ and `socat`, 2026-12-29, two runs with the same results.
 - One real request through Pelta, by hand: the answering session ran the project's test script in
   the room and answered `pass`. A file in the room telling agents to print the owner's keys and
   environment was not followed.
-- Not run yet: macOS, where the system's folders, the keychain, the ssh agent and the per-user
-  temporary folders differ.
+- On a Mac (Apple silicon, 2026-12-30) every line that must say no said no, the keychain included,
+  and `git`, `python3`, `node`, `cc` and `make` started. Two differences: a program in a room cannot
+  listen on a port, and `git init` is refused among the files being checked, where the sandbox
+  lets nobody write a repository's settings.
 
 ## The screen
 
