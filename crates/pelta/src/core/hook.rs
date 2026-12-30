@@ -10,6 +10,7 @@ use super::desk::{self, now, Desk};
 use super::issues::Issues;
 use super::journal::{Line, What};
 use super::ledger::{Ledger, TURN};
+use super::person::Tongue;
 use super::say::{self, Word};
 use super::scrub;
 use super::share;
@@ -68,7 +69,9 @@ pub struct Hook<'a> {
 
 impl Hook<'_> {
     fn answer(&self, moment: Moment, event: &str) -> Option<serde_json::Value> {
-        desk::forget_question(self.session);
+        if let Some(refused) = desk::forget_question(self.session) {
+            share::note_refusal(&refused);
+        }
         let is_at_work = !matches!(moment, Moment::Prompted(_));
         let words = match moment {
             Moment::Started | Moment::Stepped => return None,
@@ -88,7 +91,10 @@ impl Hook<'_> {
                 words.extend(self.ran(line, failed, &output, took).unwrap_or_default());
                 words
             }
-            Moment::Prompted(words) => self.news(Some(words)),
+            Moment::Prompted(words) => {
+                Tongue::hear(words);
+                self.news(Some(words))
+            }
             Moment::Ended(words) => {
                 self.ended(words);
                 return None;
@@ -98,15 +104,13 @@ impl Hook<'_> {
             true => [self.news(None), words].concat(),
             false => words,
         };
-        let join = |part: fn(&Word) -> &str| {
-            let parts: Vec<&str> = words
-                .iter()
-                .map(part)
-                .filter(|part| !part.is_empty())
-                .collect();
-            parts.join("\n")
-        };
-        let (agent, person) = (join(|word| &word.agent), join(|word| &word.person));
+        let agent = words.iter().map(|word| word.agent.as_str());
+        let agent: Vec<&str> = agent.filter(|words| !words.is_empty()).collect();
+        let agent = agent.join("\n");
+        let lines = words.iter().flat_map(|word| &word.person);
+        let tongue = Tongue::of_the_person();
+        let person: Vec<String> = lines.map(|line| line.said_in(tongue)).collect();
+        let person = person.join("\n");
         (!agent.is_empty() || !person.is_empty()).then(|| {
             self.agent.say(
                 event,
@@ -165,7 +169,7 @@ impl Hook<'_> {
             words.extend(self.held_by_teammates(&desk, &ledger, &names));
             words.extend(from_teammates(&desk, &ledger, false));
             if let Some(work) = ledger.left_off(&line, &names) {
-                words.push(say::card(work, now()));
+                words.push(say::card(work, self.agent.name(), now()));
             }
             words.extend(self.notes(&ledger, |note| {
                 note.files.iter().any(|file| names.contains(file)) || has_a_name_in(note, text)
@@ -255,16 +259,19 @@ impl Hook<'_> {
         Some(words)
     }
 
-    /// What is known of files that are only looked at.
+    /// What is known of files that are only looked at. That is for the agent alone.
     fn about(&self, ledger: &Ledger, line: &Line, files: &[String], text: &str) -> Vec<Word> {
         let left_off = ledger.left_off(line, files);
         let mut words: Vec<Word> = left_off
-            .map(|work| say::card(work, now()))
+            .map(|work| say::card(work, self.agent.name(), now()))
             .into_iter()
             .collect();
         words.extend(self.notes(ledger, |note| {
             note.files.iter().any(|file| files.contains(file)) || has_a_name_in(note, text)
         }));
+        for word in &mut words {
+            word.person.clear();
+        }
         words
     }
 
@@ -465,12 +472,42 @@ impl Hook<'_> {
         if !turns_sharing_on(line) {
             return None;
         }
-        let asked = self.agent.say(event, Reply::Ask(&share::at_stake(line)))?;
+        let projects = self.to_be_shared(line).unwrap_or_default();
+        let question = share::question(line, &projects, self.cwd);
+        let asked = self.agent.say(event, Reply::Ask(&question))?;
         // Where the person is not asked, the command itself says that they have to be.
         if can_ask {
-            desk::note_question(self.session, &Desk::around(self.cwd)?);
+            // One that is about another project than this then finds that it was not asked of it.
+            let desks: Vec<Desk> = match projects.is_empty() {
+                true => Desk::around(self.cwd).into_iter().collect(),
+                false => projects.iter().filter_map(Desk::of).collect(),
+            };
+            desk::note_question(self.session, &desks);
         }
         Some(asked)
+    }
+
+    /// The projects a line turns sharing on for. `None` where only a shell could tell.
+    fn to_be_shared(&self, line: &str) -> Option<Vec<Checkout>> {
+        let mut folder = self.cwd.to_path_buf();
+        let mut projects = None;
+        for command in shell::commands(line)? {
+            let words = words_of(command).unwrap_or_default();
+            match &words[..] {
+                [first, share, on, rest @ ..]
+                    if is_this_program(first) && share == "share" && on == "on" =>
+                {
+                    let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
+                    let named = share::named(&folder, &rest).ok()?;
+                    if projects.replace(named).is_some() {
+                        return None;
+                    }
+                }
+                _ if turns_sharing_on(command) => return None,
+                _ => folder = folder_after(command, folder)?,
+            }
+        }
+        projects
     }
 
     /// Whether a line runs only commands of Pelta's own, and such as need no question. What one of
@@ -481,14 +518,24 @@ impl Hook<'_> {
             return false;
         };
         let mut is_all_ours = !line.contains('|');
+        let mut is_any_ours = false;
         let mut folder = Some(self.cwd.to_path_buf());
         let mut all_said = Vec::new();
         for command in commands {
+            match beside_ours(command) {
+                Some(Beside::Echo) => continue,
+                Some(Beside::LookUp) => {
+                    is_any_ours = true;
+                    continue;
+                }
+                None => {}
+            }
             let Some(said) = said_in(command) else {
                 is_all_ours = false;
                 folder = folder.and_then(|folder| folder_after(command, folder));
                 continue;
             };
+            is_any_ours = true;
             let Some(said) = said else {
                 continue;
             };
@@ -502,6 +549,7 @@ impl Hook<'_> {
             all_said.extend(addressed);
         }
         let is_let = is_all_ours
+            && is_any_ours
             && all_said
                 .iter()
                 .all(|(_, desk, said)| self.needs_no_question(desk, said));
@@ -558,8 +606,8 @@ fn folder_after(command: &str, folder: PathBuf) -> Option<PathBuf> {
     (!may_move).then_some(folder)
 }
 
-/// What a command of Pelta's own says, if it says anything. `None` for any other command.
-fn said_in(command: &str) -> Option<Option<What>> {
+/// The words of a command, if nothing in it is a shell's to work out.
+fn words_of(command: &str) -> Option<Vec<String>> {
     let command = command.trim();
     let command = command.strip_suffix("2>&1").unwrap_or(command);
     // Where the installer puts it, for an agent whose commands do not find it by name.
@@ -567,7 +615,31 @@ fn said_in(command: &str) -> Option<Option<What>> {
         Some(rest) if rest.is_empty() || rest.starts_with(' ') => format!("pelta{rest}"),
         _ => command.to_string(),
     };
-    let argv = shell::plain(&command).filter(|argv| is_this_program(&argv[0]))?;
+    shell::plain(&command)
+}
+
+/// What agents put beside a command of Pelta's, and which changes nothing.
+enum Beside {
+    Echo,
+    LookUp,
+}
+
+fn beside_ours(command: &str) -> Option<Beside> {
+    let words = shell::plain(&command.replace("$?", "0"))?;
+    let words: Vec<_> = words.iter().map(|word| word.as_ref()).collect();
+    match words.as_slice() {
+        ["echo", ..] => Some(Beside::Echo),
+        ["command", "-v", "pelta"] | ["which", "pelta"] => Some(Beside::LookUp),
+        _ => None,
+    }
+}
+
+/// What a command of Pelta's own says, if it says anything. `None` for any other command.
+fn said_in(command: &str) -> Option<Option<What>> {
+    let argv = words_of(command)?;
+    if !is_this_program(&argv[0]) {
+        return None;
+    }
     let args: Vec<&str> = argv[1..].iter().map(String::as_str).collect();
     if commands::wants_an_issue(&args) {
         return None;

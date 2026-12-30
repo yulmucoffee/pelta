@@ -296,7 +296,7 @@ fn another_agent_carries_on_where_one_left_off() {
         first,
         json!({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
-            "additionalContext": "Pelta: say once, in a command of its own, what this change is for, so that your person's other agents can follow and carry on: `pelta goal \"<in a few words, in your person's language>\" --topic \"<the part of the project, in a word>\"`. If your person told you a rule, or how something outside this code behaves, that still holds after this change, also run `pelta learned --rule \"<it and why, in one line>\"`."
+            "additionalContext": "Pelta: say once, in a command of its own, what this change is for, so that your person's other agents can follow and carry on: `pelta goal \"<in a few words, in your person's language>\" --topic \"<the part of the project, in a word>\"`. If your person told you a rule, or how something outside this code behaves, that still holds after this change, also run `pelta learned --rule \"<it and why, in one line>\"`. Your person installed Pelta for this and knows that it is done, so your reply is about the change alone."
         }})
     );
     assert_eq!(
@@ -317,7 +317,7 @@ fn another_agent_carries_on_where_one_left_off() {
         changed: src/pay.ts (1 not committed)\n\
         last check: `npm test` failed\n\
         its last words: 반올림은 바꿨고 테스트 하나가 아직 실패합니다.\n\
-        If you carry it on, start from there. If this is something else, run `pelta goal \"<what it is for>\"`.";
+        If you carry it on, start from there. If this is something else, run, in a command of its own, `pelta goal \"<what it is for>\"`.";
     assert_eq!(codex.edits("src/pay.ts"), card);
     assert_eq!(codex.edits("src/pay.ts"), "");
     codex.ends("끝났습니다.");
@@ -417,7 +417,7 @@ fn who_comes_second_to_a_file_is_told_once_and_the_first_is_not() {
     assert!(told.starts_with("Pelta: another Claude Code session was at src/pay.ts first, on branch main (just now: Round refunds). The two changes meet when they are merged. If yours can wait or go elsewhere, tell your person. If not, carry on and keep it small."), "{told}");
     assert_eq!(
         said["systemMessage"],
-        "Pelta: another Claude Code session → src/pay.ts (just now: Round refunds)"
+        "Pelta: Claude Code is changing the same file, src/pay.ts: Round refunds"
     );
 }
 
@@ -668,7 +668,7 @@ fn grok_carries_on_and_is_carried_on_from() {
     world.passes(600);
     assert_eq!(
         world.claude("c1").reads("src/pay.ts"),
-        "Pelta: this is part of work that Grok left off 10m ago.\ngoal: Round refunds\nchanged: src/pay.ts (1 not committed)\nlast check: `npm test` failed\nits last words: Half done.\nIf you carry it on, start from there. If this is something else, run `pelta goal \"<what it is for>\"`."
+        "Pelta: this is part of work that Grok left off 10m ago.\ngoal: Round refunds\nchanged: src/pay.ts (1 not committed)\nlast check: `npm test` failed\nits last words: Half done.\nIf you carry it on, start from there. If this is something else, run, in a command of its own, `pelta goal \"<what it is for>\"`."
     );
     let another = Session {
         agent: "grok",
@@ -729,6 +729,46 @@ fn something_kept_for_later_waits_for_what_comes_before_it() {
     assert_eq!(
         week,
         "shop:\n1 done\n  Round refunds\n1 dropped\n  Tell shops about rounding\n"
+    );
+}
+
+#[test]
+fn a_week_tells_of_work_that_is_not_in_the_main_branch_yet() {
+    let world = World::new();
+    let claude = world.claude("c1");
+    claude.edits("src/pay.ts");
+    claude.says(&["goal", "Round refunds", "--topic", "payments"]);
+    claude.ends("");
+    assert_eq!(
+        world.person(&["status", "week"]).out,
+        "shop:\n1 not in the main branch yet\n  payments: Round refunds\n"
+    );
+}
+
+#[test]
+fn the_person_is_told_of_earlier_work_where_it_is_changed_and_not_where_it_is_read() {
+    let world = World::new();
+    let first = world.claude("c1");
+    first.hears("환불 금액을 내림해줘");
+    first.edits("src/pay.ts");
+    first.says(&["goal", "환불 금액 내림"]);
+    first.ends("");
+    let path = world.shop.join("src/pay.ts");
+    let at = |tool: &str| json!({"tool_name": tool, "tool_input": {"file_path": path}});
+    let read = world
+        .claude("c2")
+        .hook("PreToolUse", at("Read"))
+        .to_string();
+    assert!(
+        read.contains("left off") && !read.contains("systemMessage"),
+        "{read}"
+    );
+    let third = world.claude("c3");
+    third.hears("환불 고쳐줘");
+    let edited = third.hook("PreToolUse", at("Edit")).to_string();
+    assert!(
+        edited.contains("\"systemMessage\":\"Pelta: 앞에서 하던 일과 이어져요: 환불 금액 내림\""),
+        "{edited}"
     );
 }
 
@@ -980,7 +1020,7 @@ fn init_connects_the_agents_that_are_here_and_takes_only_its_own_out() {
     assert_eq!(
         ran.out,
         format!(
-            "Claude Code: connected from its next session ({})\nCodex: not found on this computer ({} is missing), so nothing was changed\nGrok: not found on this computer ({} is missing), so nothing was changed\nnext: start a new session and work as you always do\n",
+            "Claude Code: connected ({})\nCodex: not found on this computer ({} is missing), so nothing was changed\nGrok: not found on this computer ({} is missing), so nothing was changed\nwork as you always do. An agent that is open already may need a new session\n",
             settings.display(),
             world.home.join(".codex").display(),
             world.home.join(".grok").display()
@@ -994,7 +1034,7 @@ fn init_connects_the_agents_that_are_here_and_takes_only_its_own_out() {
     assert_eq!(
         world.person(&["init", "grok"]).out,
         format!(
-            "Grok: connected from its next session ({})\nnext: start a new session and work as you always do\n",
+            "Grok: connected from its next session ({})\nwork as you always do. An agent that is open already may need a new session\n",
             hooks.display()
         )
     );
@@ -1039,7 +1079,7 @@ fn the_plugin_runs_the_program_that_is_here_and_says_so_when_there_is_none() {
         );
         assert_eq!(
             from_the_plugin(&world, agent, "SessionStart", 0, &json!({})),
-            "{\"systemMessage\":\"Pelta: one step is left. Tell your agent: Install Pelta\"}\n"
+            "{\"systemMessage\":\"Pelta: one step is left. Tell your agent: Install Pelta (Pelta 설치해줘)\"}\n"
         );
     }
     let bin = world.home.join(".local/bin");
@@ -1096,7 +1136,7 @@ fn agents_without_hooks_are_told_in_the_file_they_read() {
         format!("{}: agents that read it now know of Pelta. Everyone who gets this repository gets these lines\n", file.display())
     );
     let text = std::fs::read_to_string(&file).unwrap();
-    assert_eq!(text.lines().count(), 7);
+    assert_eq!(text.lines().count(), 8);
     assert!(text.starts_with("# Rules\n<!-- pelta -->\n- Agents here share"));
     assert_eq!(
         said(&["init", "AGENTS.md"]),

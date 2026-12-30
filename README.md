@@ -4,7 +4,7 @@ Your coding agents work in the same project and know nothing of each other. Pelt
 memory: what each is working on, where it left off, and what it learned.
 
 You keep using Claude Code, Codex and Grok as you do now. There is no account, no server, nothing running
-in the background, and no model that Pelta calls. It is one program of 1.6 MB.
+in the background, and no model that Pelta calls. It is one program of 1.7 MB.
 
 ## What changes for you
 
@@ -37,6 +37,10 @@ Neither of you opens a board or moves a card.
 **Your agent knows what your teammates' agents are at.** Before it changes a file that a teammate changed
 first, it is told who, on which branch and why. Teammates see nothing until you share the project, and
 then only [this](#sharing-a-project).
+
+**You need not learn its commands, or see them.** Your agent runs them without asking you each time and leaves
+them out of its reply. What Pelta tells you yourself is one line in Korean or English, whichever you write
+in: who changes the same file and what for, or what a teammate asked or answered.
 
 **You ask one agent to have another look.** "Have Codex check this" puts it to Codex, which tells you
 when you next speak to it. The answer comes back the same way. Pelta starts no agent by itself.
@@ -72,11 +76,13 @@ only when you agree. Codex runs a hook only after you allowed it: type
 
 | You say | It runs |
 | --- | --- |
-| "What is in my inbox?" | `pelta inbox`: answers, work that is blocked, work that waits for you to merge it, things kept for later |
+| "What do I have to do?" | `pelta inbox`: answers, work that is blocked, work that waits for you to merge it, things kept for later |
 | "Where were we?" | `pelta status`, or `pelta status all` for every project |
-| "What got done this week?" | `pelta status week` |
+| "What got done this week?" | `pelta status week`, with what is not in the main branch yet |
+| "What is Jaewoo at?" | `pelta status all`, over every project you share |
 | "Keep that for later" | `pelta later "<what>"` |
 | "Share this with my teammates" | `pelta share on`, and `pelta share off` to stop |
+| "Share everything I work on with Jaewoo" | `pelta share`, which finds those projects, then `pelta share on <folder> <folder>`: one question that names each |
 | "Leave this to Jaewoo" | `pelta ask Jaewoo "<what>"` |
 | "Do what was asked of me" | `pelta inbox`, then `pelta later start <id>` and `pelta answer <id>` |
 | "That one is urgent" | the same with `--priority urgent`. What other tasks wait for comes first by itself |
@@ -110,6 +116,10 @@ Say "share this project with my teammates". Your agent asks you first, and so do
 wants to be seen does the same once. From then on "what is Jaewoo doing?", "leave this to Jaewoo" and
 "do what was asked of me" work in your own agent.
 
+With many projects, say it once: "share everything I work on with Jaewoo". Pelta finds the projects others
+work in from their commits, and one question names every one of them. A public one is not turned on along
+with the rest, and neither is one you said no to before.
+
 There is no server. What you share goes through the repository that you already share, where each person
 has one small file of their own outside the branches: `refs/pelta/state/<a random name>`. It starts no
 checks, is not in anyone's clone, and is replaced each time, so the repository does not grow.
@@ -132,7 +142,8 @@ checks, is not in anyone's clone, and is replaced each time, so the repository d
 - "Stop sharing" takes yours down. Someone may have read it before.
 
 `pelta share notes` adds a few lines to the project's `AGENTS.md`, and `PELTA.md` for what the team
-decided. You see the change before it is committed.
+decided. You see the change before it is committed. The agent of a teammate who does not have Pelta reads
+there to ask them once, after their own work is done, whether to install it.
 
 ## For agents
 
@@ -155,7 +166,7 @@ asked, as b08b90. Codex is told when your person next speaks to it, so do not wa
 | Codex | a plugin, or its hooks | Yes, signed in on a Mac, carrying on from Claude Code: [measurements](docs/measurements.md#codex) |
 | Grok | its hooks | Its program with a stand-in for the model |
 
-An agent that has no hooks can still run the commands. `pelta init AGENTS.md` adds four lines to the
+An agent that has no hooks can still run the commands. `pelta init AGENTS.md` adds a few lines to the
 project's `AGENTS.md` that tell it when. It then looks for itself: it is not told in the moment it
 changes a file. Everyone who has the repository gets these lines.
 
@@ -178,8 +189,8 @@ If your person asked you to install Pelta:
    agents that are on this computer.
 2. If `pelta` is not found afterwards, this shell started before the install: use `~/.local/bin/pelta`.
    If the plugin `pelta` is already in this agent, its skill says how to do this instead.
-3. Tell your person that it works from their next session, and what `pelta init` printed that is theirs
-   to do.
+3. Tell your person that they can work as they always do, and what the installer printed that is theirs to
+   do. An agent that was open already may need a new session. If it printed a question about sharing, ask it.
 
 To remove it: `pelta init --remove`, then delete `~/.local/bin/pelta` and `~/.pelta`.
 
