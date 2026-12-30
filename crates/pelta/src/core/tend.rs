@@ -6,6 +6,7 @@ use super::checkout::Checkout;
 use super::desk::{self, now, Desk};
 use super::git;
 use super::hook::{self, changed_within, Hook};
+use super::issues;
 use super::journal::What;
 use super::ledger::Ledger;
 use super::settle;
@@ -44,6 +45,7 @@ pub fn beside(id: &str, event: &str) {
         let _ = tend(desk, Duration::ZERO);
     }
     share::beside(&at.moment, &desks);
+    issues::beside(&desks);
 }
 
 /// Files that a command changed without naming them, by a script of its own or a pattern. They are

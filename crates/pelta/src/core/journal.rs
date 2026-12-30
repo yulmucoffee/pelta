@@ -1,7 +1,7 @@
 //! The journal of a project: what happened, a line for each thing. Everyone only adds to its end,
 //! so any number of agents write at once and none waits for another.
 
-use super::work::Kind;
+use super::work::{Kind, Priority};
 use serde::{Deserialize, Serialize};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -68,9 +68,22 @@ pub enum What {
         person: Vec<String>,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         hands_over: String,
+        #[serde(default, skip_serializing_if = "Priority::is_unsaid")]
+        priority: Priority,
     },
     /// This session takes it on.
     Taken(String),
+    /// The same of an issue that nothing here was linked to yet.
+    Picked {
+        id: String,
+        issue: u64,
+    },
+    /// The person had this issue made for it, or named it. `place` is the repository it is in.
+    Linked {
+        id: String,
+        issue: u64,
+        place: String,
+    },
     Answered {
         id: String,
         answer: String,

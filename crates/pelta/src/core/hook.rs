@@ -7,6 +7,7 @@ use super::check::{check_in, says_it_failed};
 use super::checkout::Checkout;
 use super::commands;
 use super::desk::{self, now, Desk};
+use super::issues::Issues;
 use super::journal::{Line, What};
 use super::ledger::{Ledger, TURN};
 use super::say::{self, Word};
@@ -15,7 +16,8 @@ use super::share;
 use super::shell;
 use super::team::{is_number, Others};
 use super::text::one_line;
-use super::work::{code_names, error_in, Kind, Note, State, LAST_WORDS};
+use super::wire::ANYONE;
+use super::work::{code_names, error_in, Kind, Note, State, Work, LAST_WORDS};
 use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -169,6 +171,7 @@ impl Hook<'_> {
                 note.files.iter().any(|file| names.contains(file)) || has_a_name_in(note, text)
             }));
             ledger.apply(&line);
+            words.extend(nobody_is_at(&desk, &ledger, self.session));
             words.extend(ask_for_a_goal(&ledger, self.session));
             let words = self.new_to_it(&ledger, words);
             line.told = keys(&words);
@@ -299,6 +302,7 @@ impl Hook<'_> {
             words.extend(self.held(&ledger, &checkout, &files));
             words.extend(self.held_by_teammates(&desk, &ledger, &files));
             // Changes that no command named are found beside the agent, after the one that made them.
+            words.extend(nobody_is_at(&desk, &ledger, self.session));
             words.extend(ask_for_a_goal(&ledger, self.session));
         }
         let (files, _) = named_in(command, took, self.cwd, &checkout);
@@ -375,12 +379,22 @@ impl Hook<'_> {
                 })
                 .collect();
             let mut words = self.new_to_it(&ledger, words);
+            if can_hear {
+                words.extend(closed(desk, &ledger));
+            }
             let is_here = here.as_ref() == Some(desk);
             let others = is_here.then(|| Others::of(desk)).flatten();
             let named = match (&others, prompt) {
                 (Some(others), Some(prompt)) => others.named_in_full(prompt),
                 _ => Vec::new(),
             };
+            if let Some(prompt) = prompt.filter(|_| can_hear && is_here) {
+                let named = Issues::of(desk).named_in(prompt, &ledger, others.as_ref());
+                let named = named
+                    .iter()
+                    .map(|(id, number, what)| say::an_issue_is_named(id, *number, what));
+                words.extend(self.new_to_it(&ledger, named.collect()));
+            }
             if can_hear {
                 words.extend(from_teammates(desk, &ledger, is_here));
                 if let Some(work) = ledger.work_of(self.session) {
@@ -492,6 +506,10 @@ impl Hook<'_> {
                 .iter()
                 .all(|(_, desk, said)| self.needs_no_question(desk, said));
         for (checkout, desk, said) in all_said {
+            // Only the command can find out whether there is such an issue, and links it.
+            if commands::begins_an_issue(&said, &desk) {
+                continue;
+            }
             // What a teammate would get is not taken back by refusing the line afterwards.
             if !leaves(&desk, &said) || (is_let && self.agent.shuts_its_commands_in()) {
                 let me = self.agent.name();
@@ -506,12 +524,16 @@ impl Hook<'_> {
     fn needs_no_question(&self, desk: &Desk, said: &What) -> bool {
         let is_told = |key: String| self.is_told(&desk.ledger(), &key);
         match said {
+            // Nobody in the team can be meant by name.
+            What::Kept { person, .. } if person[..] == [ANYONE] => false,
             What::Kept { to, person, .. } if !person.is_empty() => {
                 is_told(say::named_by_the_person(to.clone()))
             }
             What::Answered { id, .. } if is_number(id) => {
                 Desk::around(self.cwd).as_ref() == Some(desk) && is_told(say::saw(id.clone()))
             }
+            // GitHub is told in the person's name.
+            said if commands::begins_an_issue(said, desk) => Issues::of(desk).wanted == Some(true),
             _ => true,
         }
     }
@@ -547,6 +569,9 @@ fn said_in(command: &str) -> Option<Option<What>> {
     };
     let argv = shell::plain(&command).filter(|argv| is_this_program(&argv[0]))?;
     let args: Vec<&str> = argv[1..].iter().map(String::as_str).collect();
+    if commands::wants_an_issue(&args) {
+        return None;
+    }
     match commands::read(&args) {
         Some(said) => Some(said.ok()),
         None => matches!(
@@ -597,6 +622,39 @@ fn checked(command: &str, failed: bool, output: &str, folder: &Path) -> What {
         error,
     };
     scrub::clean(ran, folder)
+}
+
+/// An agent that begins with something from a list is to say so, and may not know of the list.
+fn nobody_is_at(desk: &Desk, ledger: &Ledger, session: &str) -> Option<Word> {
+    let others = Others::of(desk);
+    let of_teammates = others.as_ref().map_or(0, |others| {
+        let asked = others.asked(&ledger.replies).into_iter();
+        let put_to_them = asked.filter(|asked| asked.taken.is_none()).count();
+        put_to_them + others.open_to_anyone(&ledger.replies).len()
+    });
+    let issues = Issues::of(desk);
+    let issues = Issues::not_linked(&issues.mine, ledger, others.as_ref()).len();
+    let work = ledger.work_of(session)?;
+    let is_known = work.issue != 0 || ledger.replies.values().any(|reply| reply.work == work.id);
+    let all = of_teammates + issues;
+    (all > 0 && !is_known).then(|| say::nobody_is_at(all))
+}
+
+/// The issues that were closed for the person, each once for all their sessions.
+fn closed(desk: &Desk, ledger: &Ledger) -> Vec<Word> {
+    let has_an_issue = |work: &&Work| work.issue != 0 && work.state == State::Done;
+    let done: Vec<&Work> = ledger.work.iter().filter(has_an_issue).collect();
+    if done.is_empty() {
+        return Vec::new();
+    }
+    let issues = Issues::of(desk);
+    let told = ledger.sessions.values().map(|session| &session.told);
+    let is_told = |word: &Word| told.clone().any(|told| told.contains(&word.key));
+    done.into_iter()
+        .filter(|work| issues.is_closed(work))
+        .map(say::issue_closed)
+        .filter(|word| !is_told(word))
+        .collect()
 }
 
 fn ask_for_a_goal(ledger: &Ledger, session: &str) -> Option<Word> {

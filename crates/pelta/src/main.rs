@@ -18,13 +18,18 @@ pelta: what your agents work on in a project, where each left off, and what they
   pelta learned [--rule | --dead-end] \"<line>\"    keep a line for whoever works here next
   pelta learned drop <id>          take it out
   pelta later \"<what>\" [--after <id>]    keep something for later; `later start <id>` takes it on
+                                   `--priority urgent|low` and `--issue new`, which puts it on
+                                   GitHub, are for `later` and `ask`, where your person said so
   pelta later drop <id>            take it off the list
-  pelta ask <agent | teammate> \"<what>\" [--with <id>]    put something to another agent of your
-                                   person, or to a teammate, with work they are to take on
+  pelta ask <agent | teammate | team> \"<what>\" [--with <id>]    put something to another agent of
+                                   your person, to a teammate, or to whoever of the team takes it
+                                   first, with work they are to take on
   pelta answer <id> \"<result>\"   say what came of it
 
   pelta share [on | off]           let teammates see what goes on here. Your person decides
   pelta share notes                add lines about it to AGENTS.md, and a file for shared notes
+  pelta issues on | off            read this project's issues on GitHub here. Your person decides.
+                                   Where the project is shared they are read already
   pelta show                       open the screen in the browser, for your person
   pelta init [<agent>] [--remove]  connect your agents (run once)
   pelta init AGENTS.md [--remove]  tell agents without hooks, in this project's file";
@@ -62,6 +67,8 @@ fn main() -> ExitCode {
             in_folder(|cwd| commands::say(&cwd, &args))
         }
         ["share", rest @ ..] => in_folder(|cwd| share::command(&cwd, rest)),
+        ["issues", "on"] => in_folder(|cwd| commands::issues(&cwd, true)),
+        ["issues", "off"] => in_folder(|cwd| commands::issues(&cwd, false)),
         ["init", rest @ ..] => command_init(rest),
         ["show"] => command_show(false),
         ["show", "--print"] => command_show(true),

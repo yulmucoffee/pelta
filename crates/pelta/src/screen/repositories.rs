@@ -153,6 +153,10 @@ impl Read {
         if told == self.told {
             return false;
         }
+        if told.mates.is_empty() != self.told.mates.is_empty() {
+            // The commits of others were left out until now, so the next look reads them again.
+            self.refs.clear();
+        }
         self.told = told;
         self.tell();
         true
@@ -182,11 +186,12 @@ fn read_one(folder: &Path, refs: String, now: i64) -> Read {
         // A branch moved, so work may have ended without an agent there to notice.
         tend::look(desk);
     }
+    let told = desk.as_ref().map(Told::of).unwrap_or_default();
     let mut read = Read {
-        history: History::read(folder, &refs, now),
+        history: History::read(folder, &refs, !told.mates.is_empty(), now),
         origin: origin.map(|origin| origin.to_lowercase()),
         written: desk.as_ref().map(told::written).unwrap_or_default(),
-        told: desk.as_ref().map(Told::of).unwrap_or_default(),
+        told,
         work: Work::default(),
         desk,
         name,

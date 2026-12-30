@@ -2,6 +2,7 @@
 //! rules that need no git are here, so a hook can bring an older ledger up to this moment itself.
 
 use super::check::known_by;
+use super::issues;
 use super::journal::{Line, What};
 use super::team::is_number;
 use super::wire::{HandedOver, Progress};
@@ -99,6 +100,12 @@ impl Ledger {
         self.work.iter().find(|work| work.id == id)
     }
 
+    /// How much here was put off until this is over.
+    pub fn waiting_for(&self, id: &str) -> usize {
+        let waits = |work: &&Work| work.state == State::Waiting && work.after == id;
+        self.work.iter().filter(waits).count()
+    }
+
     /// The names of what is worked on here, the latest first.
     pub fn topics(&self) -> Vec<&str> {
         let mut topics: Vec<&str> = Vec::new();
@@ -166,8 +173,7 @@ impl Ledger {
             What::Told => {}
             What::Prompted => {
                 if let Some(work) = self.own(line) {
-                    work.state = State::Working;
-                    work.at = line.at;
+                    work.goes_on(line.at);
                 }
             }
             What::Touching(files) => self.touch(line, files),
@@ -182,8 +188,10 @@ impl Ledger {
                     .iter_mut()
                     .filter(|work| work.is_on(&line.session))
                 {
+                    if work.state == State::Working {
+                        work.at = line.at;
+                    }
                     work.state = State::Yours;
-                    work.at = line.at;
                     if !words.is_empty() {
                         work.last_words.clone_from(words);
                     }
@@ -244,8 +252,14 @@ impl Ledger {
                 to,
                 person,
                 hands_over,
+                priority,
             } => {
-                if self.find(id).is_none_or(|work| work.state.is_over()) && is_id(id) {
+                let again = |work: &&mut Work| work.id == *id && !work.state.is_over();
+                if let Some(work) = self.work.iter_mut().find(again) {
+                    if !priority.is_unsaid() {
+                        work.priority = *priority;
+                    }
+                } else if is_id(id) {
                     self.work.retain(|work| work.id != *id);
                     let state = match after.as_str() {
                         "" => State::Later,
@@ -266,6 +280,7 @@ impl Ledger {
                         to: to.clone(),
                         person: person.clone(),
                         hands_over: hands_over.clone(),
+                        priority: *priority,
                         state,
                         folder: line.folder.clone(),
                         agent: line.agent.clone(),
@@ -292,6 +307,29 @@ impl Ledger {
                 // It said itself that it carries this on. A goal after that is one for this work.
                 if let Some(session) = self.sessions.get_mut(&line.session) {
                     session.took_over = None;
+                }
+            }
+            What::Picked { id, issue } => {
+                if self.find(id).is_none_or(|work| work.state.is_over()) && is_id(id) {
+                    self.work.retain(|work| work.id != *id);
+                    self.work.push(Work {
+                        id: id.clone(),
+                        // Its title is a stranger's words. The agent says in its own what it is for.
+                        goal: issues::name(*issue),
+                        state: State::Later,
+                        began: line.at,
+                        ..Work::default()
+                    });
+                }
+                self.take(line, id);
+                if let Some(session) = self.sessions.get_mut(&line.session) {
+                    session.took_over = None;
+                }
+            }
+            What::Linked { id, issue, place } => {
+                if let Some(work) = self.work.iter_mut().find(|work| work.id == *id) {
+                    work.issue = *issue;
+                    work.issue_in.clone_from(place);
                 }
             }
             What::Answered { id, answer, .. } if is_number(id) => {
@@ -363,8 +401,7 @@ impl Ledger {
         let work = &mut self.work[at];
         work.agent.clone_from(&line.agent);
         work.session.clone_from(&line.session);
-        work.state = State::Working;
-        work.at = line.at;
+        work.goes_on(line.at);
         if !line.folder.as_os_str().is_empty() {
             work.folder.clone_from(&line.folder);
             work.branch.clone_from(&line.branch);
@@ -446,8 +483,7 @@ impl Ledger {
         }
         work.agent.clone_from(&line.agent);
         work.session.clone_from(&line.session);
-        work.state = State::Working;
-        work.at = line.at;
+        work.goes_on(line.at);
         let session = self.sessions.entry(line.session.clone()).or_default();
         let before_it = std::mem::replace(&mut session.work, id.to_string());
         session.took_over = was_left_off.then_some(before);
@@ -535,6 +571,7 @@ pub fn is_a_test(file: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::work::Priority;
     use super::*;
     use crate::core::work::Kind;
 
@@ -639,6 +676,7 @@ mod tests {
             to: to.to_string(),
             person: Vec::new(),
             hands_over: String::new(),
+            priority: Priority::Unsaid,
         };
         let learned = What::Learned {
             id: "aaaaaa".to_string(),
