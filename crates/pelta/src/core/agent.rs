@@ -22,6 +22,18 @@ pub trait Agent: Sync {
     fn signs_as(&self) -> Option<&'static str> {
         None
     }
+    /// The name under which the commands it runs find the session that ran them, where it sets one.
+    fn names_its_session(&self) -> Option<&'static str> {
+        None
+    }
+    /// True for the arguments that make its program do one piece of work and leave, the way one
+    /// agent starts another: by default, those `command` gives it.
+    fn works_alone(&self, args: &[String]) -> bool {
+        self.command()[1..]
+            .iter()
+            .filter(|word| !word.contains("{prompt}"))
+            .all(|word| args.iter().any(|arg| arg == word))
+    }
     fn hooks(&self) -> Option<&dyn Hooks> {
         None
     }
@@ -44,6 +56,10 @@ pub trait Hooks: Sync {
     fn connect(&self, file: &Path, exe: &str) -> Result<(), String>;
     fn disconnect(&self, file: &Path) -> Result<(), String>;
     fn is_connected(&self, file: &Path) -> bool;
+    /// False when the hooks in its file are those of an earlier Pelta, which heard fewer of its events.
+    fn hears_everything(&self, _file: &Path) -> bool {
+        true
+    }
     /// What follows its name once it is connected, for the person who ran `pelta init`.
     fn connected(&self) -> &'static str {
         "connected from its next session"
@@ -76,18 +92,33 @@ pub trait Hooks: Sync {
 pub struct Event<'a> {
     pub session: &'a str,
     pub cwd: &'a str,
+    /// The subagent of that session the event comes from, when it is not the session itself.
+    pub within: Option<&'a str>,
+    /// Where the agent keeps its own record of that session.
+    pub record: Option<&'a str>,
     pub moment: Moment<'a>,
 }
 
 pub enum Moment<'a> {
     /// A session began. `fresh` when nothing it carries over already holds Pelta's introduction.
     Started { fresh: bool },
-    /// The agent is about to run this shell command.
-    Command(&'a str),
-    /// A step of the agent's turn just ended.
-    Step,
+    /// The agent is about to run this shell command. `call` is its own name for this one run of it.
+    Command {
+        line: &'a str,
+        call: Option<&'a str>,
+    },
+    /// A step of the agent's turn just ended. `returned` names the command that came back, when
+    /// the step was one and whatever it started has ended with it.
+    Step { returned: Option<&'a str> },
     /// The agent is about to end its turn.
     Ending,
+    /// The session handed work to a subagent of its own. `kind` is what the agent calls such a one.
+    SubagentStarted { id: &'a str, kind: &'a str },
+    /// That subagent finished. `record` is where the agent keeps what it did.
+    SubagentEnded {
+        id: &'a str,
+        record: Option<&'a str>,
+    },
 }
 
 pub enum Reply<'a> {
@@ -110,9 +141,22 @@ pub fn named(name: &str) -> Option<&'static dyn Agent> {
     all().iter().copied().find(|agent| agent.name() == name)
 }
 
-pub fn hooked(id: &str) -> Option<&'static dyn Hooks> {
+/// An agent Pelta sees start but gives no command of its own.
+pub fn from_outside(name: &str) -> Option<&'static dyn Agent> {
+    crate::agents::FROM_OUTSIDE
+        .iter()
+        .copied()
+        .find(|agent| agent.name() == name)
+}
+
+/// Every agent whose program Pelta can tell from another when a command starts it.
+pub fn told_apart() -> impl Iterator<Item = &'static dyn Agent> {
+    all().iter().chain(crate::agents::FROM_OUTSIDE).copied()
+}
+
+pub fn hooked(id: &str) -> Option<(&'static dyn Agent, &'static dyn Hooks)> {
     all()
         .iter()
-        .filter_map(|agent| agent.hooks())
-        .find(|hooks| hooks.id() == id)
+        .filter_map(|agent| agent.hooks().map(|hooks| (*agent, hooks)))
+        .find(|(_, hooks)| hooks.id() == id)
 }

@@ -8,5 +8,7 @@ pub mod hook;
 pub mod init;
 pub mod person;
 pub mod run;
+pub mod shell;
 pub mod store;
 pub mod text;
+pub mod tree;

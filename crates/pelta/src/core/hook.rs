@@ -5,7 +5,9 @@ use super::agent::{self, Hooks, Moment, Reply};
 use super::ask::{is_answering, report, same_folder_name};
 use super::person;
 use super::run;
+use super::shell;
 use super::store::{self, now};
+use super::tree;
 use rusqlite::Connection;
 use serde_json::Value;
 use std::io::Read;
@@ -25,15 +27,16 @@ const NOT_A_COMMAND: &str = "`pelta hook` is what your own program runs. It is n
 const STDIN_LIMIT: u64 = 1 << 20;
 
 pub fn hook(id: &str, event: &str) {
-    let Some(hooks) = agent::hooked(id) else {
+    let Some((agent, hooks)) = agent::hooked(id) else {
         return;
     };
     let mut input = String::new();
     let _ = std::io::stdin()
         .take(STDIN_LIMIT)
         .read_to_string(&mut input);
-    // Most commands have nothing to do with Pelta. Decide that before reading the JSON or touching the store.
-    if hooks.is_before_a_command(event) && !input.contains("pelta") {
+    // Most commands neither run Pelta nor start another agent. Decide that before reading the JSON or touching the store.
+    let may_start_an_agent = names_a_program(&input);
+    if hooks.is_before_a_command(event) && !may_start_an_agent && !input.contains("pelta") {
         return;
     }
     let Ok(input) = serde_json::from_str::<Value>(&input) else {
@@ -51,7 +54,10 @@ pub fn hook(id: &str, event: &str) {
                 hooks.remember(at.session);
             }
             if let Some(db) = store::open_existing() {
-                seen(&db, at.session, hooks, at.cwd, "working");
+                store::at_once(&db, |db| {
+                    seen(db, at.session, hooks, at.cwd, "working");
+                    tree::session_began(db, agent, &at);
+                });
             }
             // The same words at the start of every session, so they cost one line and never unsettle a cache.
             // A run started for a request has its own instructions.
@@ -59,7 +65,16 @@ pub fn hook(id: &str, event: &str) {
                 say(Reply::Tell(INTRODUCTION));
             }
         }
-        Moment::Command(command) => {
+        Moment::Command {
+            line: command,
+            call,
+        } => {
+            let program = may_start_an_agent.then(|| tree::started(command)).flatten();
+            if let Some((program, db)) = program.zip(store::open_existing()) {
+                store::at_once(&db, |db| {
+                    tree::program_started(db, agent, &at, program, call)
+                });
+            }
             if !mentions_pelta(command) {
                 return;
             }
@@ -108,10 +123,13 @@ pub fn hook(id: &str, event: &str) {
                 );
             }
         }
-        Moment::Step => {
+        Moment::Step { returned } => {
             let Some(db) = store::open_existing() else {
                 return;
             };
+            if let Some(call) = returned.filter(|_| may_start_an_agent) {
+                tree::command_returned(&db, at.session, call);
+            }
             if let Some(text) = undelivered(&db, at.session) {
                 say(Reply::Tell(&text));
             }
@@ -123,10 +141,34 @@ pub fn hook(id: &str, event: &str) {
             // An answer that arrived while the agent was busy: hand it over instead of letting the turn end.
             match undelivered(&db, at.session) {
                 Some(text) => say(Reply::KeepGoing(&text)),
-                None => seen(&db, at.session, hooks, at.cwd, "done"),
+                None => store::at_once(&db, |db| {
+                    seen(db, at.session, hooks, at.cwd, "done");
+                    tree::session_ended(db, at.session);
+                }),
+            }
+        }
+        Moment::SubagentStarted { id, kind } => {
+            if let Some(db) = store::open_existing() {
+                store::at_once(&db, |db| tree::subagent_began(db, agent, &at, id, kind));
+            }
+        }
+        Moment::SubagentEnded { id, record } => {
+            if let Some(db) = store::open_existing() {
+                tree::subagent_ended(&db, &at, id, record);
             }
         }
     }
+}
+
+/// True if an agent's program is named the way a command names the program it starts: a word of
+/// its own, followed by its arguments. A path such as `~/.codex/sessions` is not, nor is `api `.
+fn names_a_program(input: &str) -> bool {
+    let is_of_a_word = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.');
+    agent::told_apart().any(|agent| {
+        input.match_indices(agent.name()).any(|(at, name)| {
+            input[at + name.len()..].starts_with(' ') && !input[..at].ends_with(is_of_a_word)
+        })
+    })
 }
 
 /// What the person reads as they are asked: what their yes gives, and how it is taken back.
@@ -188,73 +230,12 @@ fn mentions_pelta(command: &str) -> bool {
 /// what another program searches for or prints, are not a start: the program itself refuses
 /// whatever this misses.
 fn is_for_a_person(command: &str) -> bool {
-    started(command).iter().any(|words| {
-        let mut words = words
-            .iter()
-            .map(String::as_str)
-            .skip_while(|word| comes_before_a_program(word));
-        words.next().is_some_and(is_pelta) && person::is_theirs(&words.collect::<Vec<_>>())
+    shell::commands(command).iter().any(|words| {
+        shell::program(words).is_some_and(|(name, args)| {
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            name == "pelta" && person::is_theirs(&args)
+        })
     })
-}
-
-/// The commands a shell line starts, each as its words, with what stands in quotes kept as part
-/// of the word it is in.
-fn started(line: &str) -> Vec<Vec<String>> {
-    const BETWEEN: [char; 7] = [';', '&', '|', '(', ')', '`', '\n'];
-    let mut commands = Vec::new();
-    let mut words = Vec::new();
-    let mut word: Option<String> = None;
-    let mut quote = None;
-    for c in line.chars() {
-        match (quote, c) {
-            (Some(open), c) if c == open => quote = None,
-            (Some(_), c) => word.get_or_insert_with(String::new).push(c),
-            (None, '"' | '\'') => {
-                quote = Some(c);
-                word.get_or_insert_with(String::new);
-            }
-            (None, c) if BETWEEN.contains(&c) => {
-                words.extend(word.take());
-                commands.push(std::mem::take(&mut words));
-            }
-            (None, c) if c.is_whitespace() => words.extend(word.take()),
-            (None, c) => word.get_or_insert_with(String::new).push(c),
-        }
-    }
-    words.extend(word);
-    commands.push(words);
-    commands
-}
-
-/// What a shell lets stand in front of the program a command starts: names it sets, words that
-/// start another program on the rest of the line, and their options.
-fn comes_before_a_program(word: &str) -> bool {
-    let sets_a_name = word.split_once('=').is_some_and(|(name, _)| {
-        !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-    });
-    let is_an_option = word.starts_with('-') || word.bytes().all(|c| c.is_ascii_digit());
-    sets_a_name
-        || is_an_option
-        || matches!(
-            word,
-            "sudo"
-                | "env"
-                | "exec"
-                | "command"
-                | "nohup"
-                | "time"
-                | "timeout"
-                | "nice"
-                | "if"
-                | "elif"
-                | "while"
-                | "until"
-                | "then"
-                | "do"
-                | "else"
-                | "{"
-                | "!"
-        )
 }
 
 /// A pass is made here, for the person. An agent that ran the hook itself would be handed one.
@@ -281,6 +262,19 @@ fn is_pelta(word: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_program_with_arguments_is_worth_reading_the_command_for() {
+        assert!(names_a_program(r#"{"command":"cd x && codex exec hi"}"#));
+        assert!(names_a_program(r#"{"command":"claude -p hi"}"#));
+        assert!(names_a_program(r#"{"command":"/usr/local/bin/pi -p hi"}"#));
+        assert!(!names_a_program(
+            r#"{"command":"curl localhost/api -d 1 && gemini -p hi"}"#
+        ));
+        assert!(!names_a_program(
+            r#"{"transcript_path":"/home/a/.claude/projects/x.jsonl","command":"ls ~/.codex"}"#
+        ));
+    }
 
     #[test]
     fn finds_the_command_word() {

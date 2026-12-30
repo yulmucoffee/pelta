@@ -1,6 +1,6 @@
 //! Claude Code.
 
-use super::json_hooks::{self, Person};
+use super::json_hooks::{self, Hears, Person};
 use crate::core::agent::{Agent, Event, Hooks, Reply, SignIn};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -44,6 +44,9 @@ impl Agent for ClaudeCode {
     fn signs_as(&self) -> Option<&'static str> {
         Some("noreply@anthropic.com")
     }
+    fn works_alone(&self, args: &[String]) -> bool {
+        args.iter().any(|arg| arg == "-p" || arg == "--print")
+    }
     fn hooks(&self) -> Option<&dyn Hooks> {
         Some(self)
     }
@@ -75,13 +78,16 @@ impl Hooks for ClaudeCode {
         super::folder("CLAUDE_CONFIG_DIR", ".claude").map(|dir| dir.join("settings.json"))
     }
     fn connect(&self, file: &Path, exe: &str) -> Result<(), String> {
-        json_hooks::connect(file, ID, exe)
+        json_hooks::connect(file, ID, exe, Hears::All)
     }
     fn disconnect(&self, file: &Path) -> Result<(), String> {
         json_hooks::disconnect(file, ID)
     }
     fn is_connected(&self, file: &Path) -> bool {
         json_hooks::is_connected(file, ID)
+    }
+    fn hears_everything(&self, file: &Path) -> bool {
+        json_hooks::hears(file, ID, Hears::All)
     }
     /// Claude Code has no sandbox on Windows, so there its commands are allowed as they are.
     fn command_when_connected(&self) -> &'static [&'static str] {
