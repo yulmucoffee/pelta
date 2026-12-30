@@ -116,10 +116,19 @@ pub fn ask(db: &mut Connection, cwd: &Path, agent: &str, body: &str, wait: Optio
         Err(outcome) => return outcome,
     };
     let Some(argv) = run::argv(db, agent) else {
-        return cannot(
-            &format!("no agent named `{agent}`"),
-            "pelta runner   (lists agents; `pelta runner set <agent> <command...>` adds one)",
-        );
+        return match super::agent::from_outside(agent) {
+            Some(known) => cannot(
+                &format!(
+                    "{} has no command until your person gives it one, because that command decides what it may do alone",
+                    known.title()
+                ),
+                &format!("pelta runner set {agent} {}", known.command().join(" ")),
+            ),
+            None => cannot(
+                &format!("no agent named `{agent}`"),
+                "pelta runner   (lists agents; `pelta runner set <agent> <command...>` adds one)",
+            ),
+        };
     };
     if !run::is_installed(&argv[0]) {
         return cannot(
@@ -450,6 +459,7 @@ pub fn settle(db: &mut Connection, id: i64, state: &str, note: Option<&str>, ans
     if changed == 0 {
         return false;
     }
+    super::tree::answered(&tx, id);
     let (chain, round, project, agent): (i64, i64, String, String) = match tx.query_row(
         "SELECT c.id, r.round, c.project, c.agent FROM requests r JOIN chains c ON c.id = r.chain WHERE r.id = ?1",
         [id],

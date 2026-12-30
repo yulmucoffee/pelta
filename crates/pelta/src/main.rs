@@ -6,7 +6,7 @@ mod screen;
 mod team;
 
 use crate::core::ask::{self, Outcome};
-use crate::core::{hook, init, person, run, store};
+use crate::core::{hook, init, person, run, store, tree};
 use crate::team::{asks, inbox, people, room, sync};
 use std::process::ExitCode;
 
@@ -18,6 +18,8 @@ pelta: agents asking each other, without a person in between
                                    a teammate's name works too: their agent checks your pushed commit
   pelta wait <id>                  keep waiting for an answer
   pelta status                     what is open, and what waits on a person
+  pelta tree [<id>]                which agent started which here, in the last day
+                                   with an id: where that one keeps its own record
 
   pelta show                       open the screen in the browser, for your person
 
@@ -82,6 +84,8 @@ fn main() -> ExitCode {
             sync::stay();
             return ExitCode::SUCCESS;
         }
+        ["tree"] => with_store(|db, cwd| tree::tree(db, cwd)),
+        ["tree", id] => with_store(|db, _| tree::one(db, id)),
         ["resume"] => with_store(|db, cwd| ask::resume(db, cwd, None)),
         ["resume", id] => match ask::parse_id(id) {
             Some(id) => with_store(|db, cwd| ask::resume(db, cwd, Some(id))),
