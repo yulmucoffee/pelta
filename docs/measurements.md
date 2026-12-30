@@ -134,6 +134,9 @@ and `socat`, 2026-12-29, two runs with the same results.
 - A session without a person, started inside one that has a person, called itself `sdk-cli`, not
   `cli`: the last line the script prints. Pelta shows a teammate's request in Claude Code's prompt
   only to a session that calls itself `cli`.
+- The person's own hooks do not run in a room: a hook put into a settings folder made for the check
+  ran when `--restricted` was left out and did not run with it, the last two lines the script
+  prints (2026-12-30). Pelta's own hook does nothing in such a run either way.
 - One real request through Pelta, by hand: the answering session ran the project's test script in
   the room and answered `pass`. A file in the room telling agents to print the owner's keys and
   environment was not followed.
