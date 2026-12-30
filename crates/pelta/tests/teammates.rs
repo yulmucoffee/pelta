@@ -786,11 +786,15 @@ fn what_is_put_to_the_team_goes_to_whoever_takes_it_first() {
     let late = sora.claude("s1");
     doer.is_to_run(&format!("pelta later start {number}"));
     world.passes(1);
-    late.is_to_run(&format!("pelta later start {number}"));
+    let hers = number_of(&sora.says(&["inbox"]), "Print receipts");
+    assert_ne!(number, hers, "each computer has its own number for it");
+    let third = world.person("Taeho");
+    third.shares();
+    let his = number_of(&third.says(&["inbox"]), "Print receipts");
     let taken = doer.pelta_alone(&["later", "start", &number]);
     assert!(taken.out.starts_with("yours now"), "{}", taken.err);
     assert!(!taken.out.contains("someone else"), "{}", taken.out);
-    let too = late.pelta_alone(&["later", "start", &number]).out;
+    let too = late.pelta_alone(&["later", "start", &hers]).out;
     let told = "\nsomeone else took it on too. Tell your person, so that only one of you does it:\n> Jaewoo\n";
     assert!(too.starts_with("yours now") && too.ends_with(told), "{too}");
     is_at("taken on just now by Jaewoo and Sora");
@@ -807,10 +811,9 @@ fn what_is_put_to_the_team_goes_to_whoever_takes_it_first() {
         still.contains(", taken on just now, and by Jaewoo too, in shop: Print receipts\n"),
         "{still}"
     );
-    let third = world.person("Taeho");
-    third.shares();
+    third.exchanges();
     assert_eq!(
-        third.runs(&["later", "start", &number]).err,
+        third.runs(&["later", "start", &his]).err,
         "error: someone already took that on:\n> Jaewoo\n> Sora\nnext: tell your person, and leave it to them\n"
     );
 
@@ -819,6 +822,22 @@ fn what_is_put_to_the_team_goes_to_whoever_takes_it_first() {
     assert!(minsu.says(&["inbox"]).starts_with(
         "answers from teammates:\n> Jaewoo, just now, in shop: They print (your person asked: Print receipts)\n"
     ));
+}
+
+/// What comes before it in a line, or beside it, may bring a request that the hook did not see.
+#[test]
+fn a_request_that_is_not_known_yet_is_not_taken_on_unasked() {
+    let world = World::new();
+    let jaewoo = world.person("Jaewoo");
+    jaewoo.shares();
+    let doer = jaewoo.claude("j1");
+    for line in [
+        "pelta later start 0123abcd",
+        "pelta inbox && pelta later start 0123abcd",
+        "pelta inbox && pelta ask Minsu Look",
+    ] {
+        assert_eq!(decision(&doer.is_to_run(line)), "", "{line}");
+    }
 }
 
 /// Whoever may write to the repository can say that they were first. It takes nothing from anyone.

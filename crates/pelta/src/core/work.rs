@@ -105,7 +105,11 @@ pub struct Work {
     /// The last commit of its branch, and the commit that brought it to the main branch.
     pub tip: String,
     pub landed: String,
-    /// The last commit that held its changes outside the main branch.
+    /// When the turn began that it was last worked on in.
+    pub resumed: i64,
+    /// What was in its files that were not committed, by the name git has for that.
+    pub left: BTreeMap<String, String>,
+    /// The last commit that its changes went into on this computer.
     pub made: String,
     /// What landed is what was made here, and not someone else's change of the same files.
     pub is_its_own: bool,
@@ -141,6 +145,14 @@ pub struct Check {
 impl Work {
     pub fn is_on(&self, session: &str) -> bool {
         self.session == session && matches!(self.state, State::Working | State::Yours)
+    }
+
+    pub fn goes_on(&mut self, at: i64) {
+        if self.state != State::Working {
+            self.resumed = at;
+        }
+        self.state = State::Working;
+        self.at = at;
     }
 
     /// Whether an agent is or was at it, and the end is not reached.

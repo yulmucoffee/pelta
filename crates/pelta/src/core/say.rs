@@ -2,6 +2,7 @@
 //! are in one place and tested to the letter.
 
 use super::agent::title;
+use super::issues;
 use super::ledger::{Failed, Ledger};
 use super::team::Others;
 use super::text::{ago, one_line, some_of};
@@ -228,6 +229,17 @@ pub fn can_begin(work: &Work) -> Word {
         agent: format!(
             "Pelta: what \"{}\" waited for is over. If your person already said to do it then, run `pelta later start {}` and do it. If not, tell them in one line that it can begin.",
             work.goal, work.id
+        ),
+        person: String::new(),
+    }
+}
+
+pub fn issue_closed(work: &Work) -> Word {
+    let name = issues::name(work.issue);
+    Word {
+        key: format!("closed {} {name}", work.id),
+        agent: format!(
+            "Pelta: {name} was closed on GitHub, since the change made for it is in the main branch. Tell your person in one line. If there is more to do for it, they can open it again there."
         ),
         person: String::new(),
     }

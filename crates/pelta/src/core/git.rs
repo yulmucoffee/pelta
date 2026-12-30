@@ -1,7 +1,7 @@
 //! What Pelta reads from a repository on this computer: what was done, and what is not in the main
 //! branch yet. It writes nothing, and asks no other computer: that is `courier`.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -315,31 +315,73 @@ pub fn landed(cwd: &Path, branch: &str, since: i64, files: &[&str]) -> Option<(S
     Some((commit.to_string(), at.parse().ok()?))
 }
 
-/// The last commit made here on this branch since a time that changed any of these files.
-pub fn made_since(cwd: &Path, branch: &str, since: i64, files: &[&str]) -> Option<String> {
+/// A commit made on this computer, and what it left of the files asked about.
+pub struct Made {
+    pub commit: String,
+    pub at: i64,
+    pub files: BTreeMap<String, String>,
+}
+
+/// The commits made here on this branch since a time that changed any of these files, latest first.
+/// Those that came from elsewhere are not among them, whoever wrote them.
+pub fn made_since(cwd: &Path, branch: &str, since: i64, files: &[&str]) -> Vec<Made> {
     const MOST: &str = "-50";
     const EACH: &str = "--format=%H %gd %gs";
     let branch = format!("refs/heads/{branch}");
-    let moves = text(
-        cwd,
-        &["log", "-g", MOST, "--date=unix", EACH, &branch, "--"],
-    )?;
+    let args = ["log", "-g", MOST, "--date=unix", EACH, &branch, "--"];
+    let moves = text(cwd, &args).unwrap_or_default();
     // Each is a commit, the name of the branch with the time of the move, and how it came.
     let made = moves.lines().filter_map(|line| {
         let (commit, rest) = line.split_once(' ')?;
         let (when, how) = rest.split_once("@{")?.1.split_once("} ")?;
-        let is_since = when.parse::<i64>().is_ok_and(|when| when >= since);
-        (is_since && how.starts_with("commit")).then_some(commit)
+        let at = when.parse().ok().filter(|at| *at >= since)?;
+        how.starts_with("commit").then_some((commit, at))
     });
-    let changes_them = |commit: &str| {
-        let mut args = vec!["--literal-pathspecs", "diff-tree", "--root", "-r"];
-        args.extend(["--no-commit-id", "--name-only", commit, "--"]);
-        args.extend(files);
-        text(cwd, &args).is_some_and(|names| !names.trim().is_empty())
-    };
-    made.into_iter()
-        .find(|commit| changes_them(commit))
-        .map(str::to_string)
+    made.filter_map(|(commit, at)| {
+        let files = left_by(cwd, commit, files)?;
+        Some(Made {
+            commit: commit.to_string(),
+            at,
+            files,
+        })
+    })
+    .collect()
+}
+
+/// Which of these files a commit changed, each with the name git has for what is in it now.
+fn left_by(cwd: &Path, commit: &str, files: &[&str]) -> Option<BTreeMap<String, String>> {
+    let mut args = vec!["--literal-pathspecs", "diff-tree", "--root", "-r", "-z"];
+    args.extend(["--no-commit-id", "--no-renames", commit, "--"]);
+    args.extend(files);
+    let changes = text(cwd, &args)?;
+    let mut parts = changes.split('\0');
+    let mut left = BTreeMap::new();
+    while let (Some(how), Some(file)) = (parts.next(), parts.next()) {
+        let blob = how.split(' ').nth(3)?;
+        left.insert(file.to_string(), blob.to_string());
+    }
+    (!left.is_empty()).then_some(left)
+}
+
+/// The names git would have for what is in these files now.
+pub fn contents(cwd: &Path, files: &[&str]) -> BTreeMap<String, String> {
+    let there: Vec<&str> = files
+        .iter()
+        .copied()
+        .filter(|file| cwd.join(file).is_file())
+        .collect();
+    if there.is_empty() {
+        return BTreeMap::new();
+    }
+    let mut args = vec!["hash-object", "--"];
+    args.extend(&there);
+    let names = text(cwd, &args).unwrap_or_default();
+    let names = names.lines().map(str::to_string);
+    there
+        .iter()
+        .map(|file| file.to_string())
+        .zip(names)
+        .collect()
 }
 
 /// Whether the main branch has this commit, or had these files as it left them when they landed.

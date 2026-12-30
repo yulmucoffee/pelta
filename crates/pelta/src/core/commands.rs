@@ -552,9 +552,9 @@ pub fn issues(cwd: &Path, is_on: bool) -> Outcome {
             &format!("the issues cannot be read: {why}"),
             "see that `gh auth status` says your person is signed in, then `pelta issues on`",
         ),
-        (Ok(_), false) => done("off: issues on GitHub are not read here"),
+        (Ok(_), false) => done("off: issues on GitHub are neither read nor changed from here, also those that work is linked to"),
         (Ok(issues), true) => {
-            let mut lines = vec!["on: `pelta status` and `pelta inbox` show the issues your person has, and those nobody has".to_string()];
+            let mut lines = vec!["on: `pelta status` and `pelta inbox` show the issues your person has, and those nobody has. From now on, taking one on assigns it to your person without a question, and it is closed once that work is in the main branch. Tell them so. `pelta issues off` ends both".to_string()];
             lines.extend(together::issues(&desk, &issues, &desk.ledger()));
             done(lines.join("\n"))
         }

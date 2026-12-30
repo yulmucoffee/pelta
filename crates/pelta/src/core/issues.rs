@@ -110,6 +110,12 @@ impl Issues {
         of.iter().filter(|issue| !is_linked(issue)).collect()
     }
 
+    /// Whether GitHub was told that this work is done. A part of it may be what landed, so its person
+    /// hears of that.
+    pub fn is_closed(&self, work: &Work) -> bool {
+        work.issue_in == self.place && self.told.get(&name_in_full(work)) == Some(&Told::Closed)
+    }
+
     /// A person who never asked for issues is not told that they do not come.
     pub fn trouble_worth_telling(&self) -> Option<&str> {
         let is_asked_for = self.wanted == Some(true) || !self.told.is_empty();
@@ -222,7 +228,9 @@ fn untold<'a>(ledger: &'a Ledger, issues: &Issues) -> Vec<(&'a Work, Told)> {
             .is_none_or(|before| *before < now)
             .then_some((work, now))
     };
-    let linked = ledger.work.iter().filter(|work| work.issue != 0);
+    let may_tell = issues.wanted != Some(false);
+    let linked = ledger.work.iter();
+    let linked = linked.filter(|work| may_tell && work.issue != 0);
     linked.filter_map(news).collect()
 }
 

@@ -14,9 +14,9 @@ use super::say::{self, Word};
 use super::scrub;
 use super::share;
 use super::shell;
-use super::team::{self, is_number, Others};
+use super::team::{is_number, Others};
 use super::text::one_line;
-use super::work::{code_names, error_in, Kind, Note, State, LAST_WORDS};
+use super::work::{code_names, error_in, Kind, Note, State, Work, LAST_WORDS};
 use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -378,6 +378,9 @@ impl Hook<'_> {
                 })
                 .collect();
             let mut words = self.new_to_it(&ledger, words);
+            if can_hear {
+                words.extend(closed(desk, &ledger));
+            }
             let is_here = here.as_ref() == Some(desk);
             let others = is_here.then(|| Others::of(desk)).flatten();
             let named = match (&others, prompt) {
@@ -400,11 +403,7 @@ impl Hook<'_> {
                     words.extend(self.new_to_it(&ledger, about));
                 }
             }
-            let is_for_the_team = is_here && prompt.is_some_and(team::is_the_team_named);
-            let named = named
-                .into_iter()
-                .chain(is_for_the_team.then(|| team::TEAM.to_string()))
-                .map(say::named_by_the_person);
+            let named = named.into_iter().map(say::named_by_the_person);
             let named = named.filter(|key| !self.is_told(&ledger, key));
             let mut told = keys(&words);
             told.extend(named);
@@ -476,6 +475,7 @@ impl Hook<'_> {
         let mut is_all_ours = !line.contains('|');
         let mut folder = Some(self.cwd.to_path_buf());
         let mut all_said = Vec::new();
+        let is_alone = commands.len() == 1;
         for command in commands {
             let Some(said) = said_in(command) else {
                 is_all_ours = false;
@@ -483,10 +483,15 @@ impl Hook<'_> {
                 continue;
             };
             let checkout = folder.as_deref().and_then(Checkout::around);
-            all_said.extend(checkout.zip(said).and_then(|(checkout, said)| {
-                let (desk, said) = commands::addressed(&checkout, said).ok()?;
-                Some((checkout, desk, said))
-            }));
+            let Some((checkout, said)) = checkout.zip(said) else {
+                continue;
+            };
+            let is_of_a_request = matches!(&said, What::Taken(id) if is_number(id));
+            match commands::addressed(&checkout, said) {
+                Ok((desk, said)) => all_said.push((checkout, desk, said)),
+                // It may be known by the time it runs, and then it is more than an error.
+                Err(_) => is_all_ours &= is_alone && !is_of_a_request,
+            }
         }
         let is_let = is_all_ours
             && all_said
@@ -623,6 +628,23 @@ fn nobody_is_at(desk: &Desk, ledger: &Ledger, session: &str) -> Option<Word> {
     let is_known = work.issue != 0 || ledger.replies.values().any(|reply| reply.work == work.id);
     let all = of_teammates + issues;
     (all > 0 && !is_known).then(|| say::nobody_is_at(all))
+}
+
+/// The issues that were closed for the person, each once for all their sessions.
+fn closed(desk: &Desk, ledger: &Ledger) -> Vec<Word> {
+    let has_an_issue = |work: &&Work| work.issue != 0 && work.state == State::Done;
+    let done: Vec<&Work> = ledger.work.iter().filter(has_an_issue).collect();
+    if done.is_empty() {
+        return Vec::new();
+    }
+    let issues = Issues::of(desk);
+    let told = ledger.sessions.values().map(|session| &session.told);
+    let is_told = |word: &Word| told.clone().any(|told| told.contains(&word.key));
+    done.into_iter()
+        .filter(|work| issues.is_closed(work))
+        .map(say::issue_closed)
+        .filter(|word| !is_told(word))
+        .collect()
 }
 
 fn ask_for_a_goal(ledger: &Ledger, session: &str) -> Option<Word> {

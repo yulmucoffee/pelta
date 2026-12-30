@@ -596,28 +596,6 @@ fn called_by(name: &str) -> Vec<String> {
     names
 }
 
-/// Whether what the person typed is about whoever of the team has time for it.
-pub fn is_the_team_named(text: &str) -> bool {
-    const BY: &[&str] = &[
-        "team",
-        "anyone",
-        "anybody",
-        "someone",
-        "somebody",
-        "everyone",
-        "whoever",
-        "teammates",
-        "팀",
-        "아무나",
-        "누구",
-        "누가",
-        "다들",
-        "모두",
-    ];
-    let text = text.to_lowercase();
-    BY.iter().any(|name| has_the_name(&text, name))
-}
-
 /// Letters of another script end a name, since a particle often follows one without a space.
 fn has_the_name(text: &str, name: &str) -> bool {
     let is_letter = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());

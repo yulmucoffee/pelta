@@ -172,8 +172,7 @@ impl Ledger {
             What::Told => {}
             What::Prompted => {
                 if let Some(work) = self.own(line) {
-                    work.state = State::Working;
-                    work.at = line.at;
+                    work.goes_on(line.at);
                 }
             }
             What::Touching(files) => self.touch(line, files),
@@ -188,8 +187,10 @@ impl Ledger {
                     .iter_mut()
                     .filter(|work| work.is_on(&line.session))
                 {
+                    if work.state == State::Working {
+                        work.at = line.at;
+                    }
                     work.state = State::Yours;
-                    work.at = line.at;
                     if !words.is_empty() {
                         work.last_words.clone_from(words);
                     }
@@ -391,8 +392,7 @@ impl Ledger {
         let work = &mut self.work[at];
         work.agent.clone_from(&line.agent);
         work.session.clone_from(&line.session);
-        work.state = State::Working;
-        work.at = line.at;
+        work.goes_on(line.at);
         if !line.folder.as_os_str().is_empty() {
             work.folder.clone_from(&line.folder);
             work.branch.clone_from(&line.branch);
@@ -474,8 +474,7 @@ impl Ledger {
         }
         work.agent.clone_from(&line.agent);
         work.session.clone_from(&line.session);
-        work.state = State::Working;
-        work.at = line.at;
+        work.goes_on(line.at);
         let session = self.sessions.entry(line.session.clone()).or_default();
         let before_it = std::mem::replace(&mut session.work, id.to_string());
         session.took_over = was_left_off.then_some(before);
