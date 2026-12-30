@@ -7,9 +7,9 @@ const BEGIN: &str = "<!-- pelta -->\n";
 const END: &str = "<!-- /pelta -->\n";
 const LINES: &str = "\
 - Agents here share what they work on through the command `pelta`. If it is not on this computer, or lines that begin with `Pelta:` reach you by themselves, leave these lines aside.
-- Before you change files, run `pelta status`: who is at what, and what was left off. Tell your person if someone is at the same files.
+- Before you change files, run `pelta status`: who is at what, what was left off and what was learned. Tell your person if someone is at the same files.
 - Once you know what your change is for, run `pelta goal \"<what it is for>\" --topic \"<the part of the project, in a word>\"`.
-- When your person tells you a rule that holds beyond this change, run `pelta learned --rule \"<the rule and why, in one line>\"`.
+- When your person tells you a rule, or how something outside this code behaves, that still holds after this change, run `pelta learned --rule \"<it and why, in one line>\"`.
 ";
 
 /// Where it is, or why it cannot be written. A repository may hold a link that leads out of it.
