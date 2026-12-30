@@ -12,6 +12,7 @@ use super::{cannot, Outcome};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
 const DAY: i64 = 24 * 60 * 60;
 /// Work left alone for longer than this holds no file.
@@ -122,16 +123,20 @@ impl Others {
     }
 
     pub fn even_if_stopped(desk: &Desk) -> Option<Others> {
-        let others: Others = desk::read(&desk.at.join("others.json"));
+        let others: Others = desk::read(&Others::file(desk));
         (!others.me.is_empty() || others.stopped).then_some(others)
     }
 
+    pub fn file(desk: &Desk) -> PathBuf {
+        desk.at.join("others.json")
+    }
+
     pub fn keep(&self, desk: &Desk) -> Result<(), String> {
-        desk::write(&desk.at.join("others.json"), self)
+        desk::write(&Others::file(desk), self)
     }
 
     pub fn forget(desk: &Desk) {
-        let _ = std::fs::remove_file(desk.at.join("others.json"));
+        let _ = std::fs::remove_file(Others::file(desk));
     }
 
     /// Everything of a state that is not for this person is left out, and the more people there
