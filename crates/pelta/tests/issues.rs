@@ -20,7 +20,7 @@ cd "$(dirname "$0")/../hub" || exit 1
 input=
 [ "$7" = --input ] && input=$(cat)
 echo "$5 $6 $input" >> asked
-case "$6" in */files*) [ -e meanwhile ] && sh ./meanwhile ;; esac
+case "$6" in *pulls\?state=open*) [ -e meanwhile ] && sh ./meanwhile ;; esac
 case "$5 $6" in
   "GET user") echo '{"login":"kim"}' ;;
   "GET repos/laf/shop/issues?state=open&assignee=kim&per_page=100") cat mine ;;
@@ -921,7 +921,7 @@ fn turning_it_off_while_github_is_read_leaves_nothing_behind() {
     let world = World::new();
     world.has_open(vec![an_open_pull(7, "jaewoo", "MEMBER")]);
     let off = format!(
-        "rm meanwhile; cd '{}' && '{}' issues off",
+        "rm meanwhile; cd '{}' && '{}' issues off >/dev/null",
         world.shop.display(),
         env!("CARGO_BIN_EXE_pelta")
     );
