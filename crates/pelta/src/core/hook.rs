@@ -6,6 +6,7 @@ use super::ask::{is_answering, report, same_folder_name};
 use super::person;
 use super::run;
 use super::store::{self, now};
+use super::tree;
 use rusqlite::Connection;
 use serde_json::Value;
 use std::io::Read;
@@ -26,15 +27,16 @@ const STDIN_LIMIT: u64 = 1 << 20;
 
 /// `at_work` is called with the store when a person's session starts or ends a turn here.
 pub fn hook(id: &str, event: &str, at_work: fn(&Connection)) {
-    let Some(hooks) = agent::hooked(id) else {
+    let Some((agent, hooks)) = agent::hooked(id) else {
         return;
     };
     let mut input = String::new();
     let _ = std::io::stdin()
         .take(STDIN_LIMIT)
         .read_to_string(&mut input);
-    // Most commands have nothing to do with Pelta. Decide that before reading the JSON or touching the store.
-    if hooks.is_before_a_command(event) && !input.contains("pelta") {
+    // Most commands neither run Pelta nor start another agent. Decide that before reading the JSON or touching the store.
+    let may_start_an_agent = names_a_program(&input);
+    if hooks.is_before_a_command(event) && !may_start_an_agent && !input.contains("pelta") {
         return;
     }
     let Ok(input) = serde_json::from_str::<Value>(&input) else {
@@ -52,7 +54,10 @@ pub fn hook(id: &str, event: &str, at_work: fn(&Connection)) {
                 hooks.remember(at.session);
             }
             if let Some(db) = store::open_existing() {
-                seen(&db, at.session, hooks, at.cwd, "working");
+                store::at_once(&db, |db| {
+                    seen(db, at.session, hooks, at.cwd, "working");
+                    tree::session_began(db, agent, &at);
+                });
                 if !is_answering() {
                     at_work(&db);
                 }
@@ -63,7 +68,16 @@ pub fn hook(id: &str, event: &str, at_work: fn(&Connection)) {
                 say(Reply::Tell(INTRODUCTION));
             }
         }
-        Moment::Command(command) => {
+        Moment::Command {
+            line: command,
+            call,
+        } => {
+            let program = may_start_an_agent.then(|| tree::started(command)).flatten();
+            if let Some((program, db)) = program.zip(store::open_existing()) {
+                store::at_once(&db, |db| {
+                    tree::program_started(db, agent, &at, program, call)
+                });
+            }
             if !mentions_pelta(command) {
                 return;
             }
@@ -112,10 +126,13 @@ pub fn hook(id: &str, event: &str, at_work: fn(&Connection)) {
                 );
             }
         }
-        Moment::Step => {
+        Moment::Step { returned } => {
             let Some(db) = store::open_existing() else {
                 return;
             };
+            if let Some(call) = returned.filter(|_| may_start_an_agent) {
+                tree::command_returned(&db, at.session, call);
+            }
             if let Some(text) = undelivered(&db, at.session) {
                 say(Reply::Tell(&text));
             }
@@ -127,13 +144,37 @@ pub fn hook(id: &str, event: &str, at_work: fn(&Connection)) {
             // An answer that arrived while the agent was busy: hand it over instead of letting the turn end.
             match undelivered(&db, at.session) {
                 Some(text) => say(Reply::KeepGoing(&text)),
-                None => seen(&db, at.session, hooks, at.cwd, "done"),
+                None => store::at_once(&db, |db| {
+                    seen(db, at.session, hooks, at.cwd, "done");
+                    tree::session_ended(db, at.session);
+                }),
             }
             if !is_answering() {
                 at_work(&db);
             }
         }
+        Moment::SubagentStarted { id, kind } => {
+            if let Some(db) = store::open_existing() {
+                store::at_once(&db, |db| tree::subagent_began(db, agent, &at, id, kind));
+            }
+        }
+        Moment::SubagentEnded { id, record } => {
+            if let Some(db) = store::open_existing() {
+                tree::subagent_ended(&db, &at, id, record);
+            }
+        }
     }
+}
+
+/// True if an agent's program is named the way a command names the program it starts: a word of
+/// its own, followed by its arguments. A path such as `~/.codex/sessions` is not, nor is `api `.
+fn names_a_program(input: &str) -> bool {
+    let is_of_a_word = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.');
+    agent::told_apart().any(|agent| {
+        input.match_indices(agent.name()).any(|(at, name)| {
+            input[at + name.len()..].starts_with(' ') && !input[..at].ends_with(is_of_a_word)
+        })
+    })
 }
 
 /// What the person reads as they are asked: what their yes gives, and how it is taken back.
@@ -231,6 +272,19 @@ fn is_pelta(word: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_program_with_arguments_is_worth_reading_the_command_for() {
+        assert!(names_a_program(r#"{"command":"cd x && codex exec hi"}"#));
+        assert!(names_a_program(r#"{"command":"claude -p hi"}"#));
+        assert!(names_a_program(r#"{"command":"/usr/local/bin/pi -p hi"}"#));
+        assert!(!names_a_program(
+            r#"{"command":"curl localhost/api -d 1 && gemini -p hi"}"#
+        ));
+        assert!(!names_a_program(
+            r#"{"transcript_path":"/home/a/.claude/projects/x.jsonl","command":"ls ~/.codex"}"#
+        ));
+    }
 
     #[test]
     fn finds_the_command_word() {
