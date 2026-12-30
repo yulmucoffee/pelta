@@ -148,7 +148,7 @@ pub fn no_goal(ledger: &Ledger, work: &Work, left_off: Option<&Work>) -> Word {
     Word {
         key: format!("goal {}", work.id),
         agent: format!(
-            "Pelta: {ask}, in a command of its own, what this change is for, so that your person's other agents can follow and carry on: `pelta goal \"<in a few words, in your person's language>\" --topic \"<the part of the project, in a word>\"`.{known} If your person told you a rule that holds beyond this change, also run `pelta learned --rule \"<the rule and why, in one line>\"`."
+            "Pelta: {ask}, in a command of its own, what this change is for, so that your person's other agents can follow and carry on: `pelta goal \"<in a few words, in your person's language>\" --topic \"<the part of the project, in a word>\"`.{known} If your person told you a rule, or how something outside this code behaves, that still holds after this change, also run `pelta learned --rule \"<it and why, in one line>\"`."
         ),
         person: String::new(),
     }

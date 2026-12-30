@@ -284,7 +284,7 @@ fn another_agent_carries_on_where_one_left_off() {
         first,
         json!({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
-            "additionalContext": "Pelta: say once, in a command of its own, what this change is for, so that your person's other agents can follow and carry on: `pelta goal \"<in a few words, in your person's language>\" --topic \"<the part of the project, in a word>\"`. If your person told you a rule that holds beyond this change, also run `pelta learned --rule \"<the rule and why, in one line>\"`."
+            "additionalContext": "Pelta: say once, in a command of its own, what this change is for, so that your person's other agents can follow and carry on: `pelta goal \"<in a few words, in your person's language>\" --topic \"<the part of the project, in a word>\"`. If your person told you a rule, or how something outside this code behaves, that still holds after this change, also run `pelta learned --rule \"<it and why, in one line>\"`."
         }})
     );
     assert_eq!(
