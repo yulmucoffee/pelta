@@ -88,6 +88,9 @@ record: /home/you/.claude/projects/-home-you-app/5e8dc604-a46c-4609-b286-1984717
   every program that command starts. A connected agent reads that name as it begins.
 - `not connected` is an agent's program that Pelta knows only from the command that started it,
   because that agent's hooks did not run.
+- Six agents are told apart as a command starts them, each by its own command for one piece of
+  work: Claude Code, Codex, OpenCode (`opencode run`), Pi (`pi -p`), mini-SWE-agent (`mini -t`)
+  and DeepSeek Harness (`dsh --profile headless`).
 - Pelta keeps who, when, and where each agent keeps its own record of the run, for two weeks. It
   keeps nothing that was asked or said there. None of it leaves this computer.
 
@@ -151,7 +154,21 @@ command, once per request:
 | --- | --- | --- |
 | `claude` | `claude -p` | Yes, see [measurements](docs/measurements.md#the-loop-with-real-agents) |
 | `codex` | `codex exec` | Not yet |
+| `opencode`, `pi`, `mini`, `dsh` | The command you give it, below | Not yet |
 | anything else | `pelta runner set <name> <command...>` | |
+
+OpenCode, Pi, mini-SWE-agent and DeepSeek Harness are known by name, and Pelta gives them no
+command itself: the command decides what such an agent may do with nobody watching, and that is
+your call. Asked before you made it, `pelta ask` answers with the command to give:
+
+```sh
+pelta runner set opencode opencode run {prompt}
+pelta runner set pi pi -p {prompt}
+pelta runner set mini mini -t {prompt} -y --exit-immediately
+pelta runner set dsh dsh --profile headless {prompt}
+```
+
+Each is from that agent's own documentation and has not been run with Pelta yet.
 
 `pelta init` also connects Claude Code and Codex through their hooks, each where it is installed.
 That adds four things: a new session learns in one line that Pelta is installed, an answer that

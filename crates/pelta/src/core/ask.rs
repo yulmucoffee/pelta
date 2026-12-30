@@ -107,10 +107,19 @@ pub fn ask(db: &mut Connection, cwd: &Path, agent: &str, body: &str, wait: Optio
         );
     }
     let Some(argv) = run::argv(db, agent) else {
-        return cannot(
-            &format!("no agent named `{agent}`"),
-            "pelta runner   (lists agents; `pelta runner set <agent> <command...>` adds one)",
-        );
+        return match super::agent::from_outside(agent) {
+            Some(known) => cannot(
+                &format!(
+                    "{} has no command until your person gives it one, because that command decides what it may do alone",
+                    known.title()
+                ),
+                &format!("pelta runner set {agent} {}", known.command().join(" ")),
+            ),
+            None => cannot(
+                &format!("no agent named `{agent}`"),
+                "pelta runner   (lists agents; `pelta runner set <agent> <command...>` adds one)",
+            ),
+        };
     };
     if !run::is_installed(&argv[0]) {
         return cannot(

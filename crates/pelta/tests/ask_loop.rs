@@ -1376,6 +1376,51 @@ fn a_session_its_subagent_and_the_programs_they_start_make_one_tree() {
 }
 
 #[test]
+fn an_agent_known_only_from_outside_is_seen_starting_and_asked_with_its_persons_command() {
+    use serde_json::json;
+    let world = World::new();
+    world.pelta(&["status"]);
+    world.event(
+        "claude-code",
+        "SessionStart",
+        1000,
+        json!({"session_id": "s1", "source": "startup"}),
+        &[],
+    );
+    for (call, command) in [
+        ("c1", "opencode run 'review the diff'"),
+        ("c2", "git diff | pi -p 'review this change'"),
+        ("c3", "mini -t 'fix the bug' -y --exit-immediately"),
+        ("c4", "dsh --profile headless 'run the tests'"),
+        ("c5", "opencode auth login"),
+    ] {
+        world.event(
+            "claude-code",
+            "PreToolUse",
+            1010,
+            json!({"session_id": "s1", "tool_use_id": call, "tool_input": {"command": command}}),
+            &[],
+        );
+    }
+    assert_eq!(
+        world.tree_at(1040, None),
+        "t1 claude, began 40s ago\n  \
+           t2 opencode, running for 30s, not connected\n  \
+           t3 pi, running for 30s, not connected\n  \
+           t4 mini, running for 30s, not connected\n  \
+           t5 dsh, running for 30s, not connected"
+    );
+
+    let asked = world.pelta(&["ask", "mini", "run the tests"]);
+    assert_eq!(asked.code, 2);
+    assert_eq!(
+        asked.err,
+        "error: mini-SWE-agent has no command until your person gives it one, because that command decides what it may do alone\nnext: pelta runner set mini mini -t {prompt} -y --exit-immediately"
+    );
+    assert!(!world.pelta(&["runner"]).out.contains("mini"));
+}
+
+#[test]
 fn the_agent_pelta_starts_for_a_request_is_under_the_session_that_asked() {
     let world = World::new();
     world.agent("pass");

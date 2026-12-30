@@ -141,6 +141,19 @@ pub fn named(name: &str) -> Option<&'static dyn Agent> {
     all().iter().copied().find(|agent| agent.name() == name)
 }
 
+/// An agent Pelta sees start but gives no command of its own.
+pub fn from_outside(name: &str) -> Option<&'static dyn Agent> {
+    crate::agents::FROM_OUTSIDE
+        .iter()
+        .copied()
+        .find(|agent| agent.name() == name)
+}
+
+/// Every agent whose program Pelta can tell from another when a command starts it.
+pub fn told_apart() -> impl Iterator<Item = &'static dyn Agent> {
+    all().iter().chain(crate::agents::FROM_OUTSIDE).copied()
+}
+
 pub fn hooked(id: &str) -> Option<(&'static dyn Agent, &'static dyn Hooks)> {
     all()
         .iter()

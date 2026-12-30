@@ -222,7 +222,7 @@ pub fn started(line: &str) -> Option<&'static dyn Agent> {
 fn starts(line: &str, look_inside: bool) -> Option<&'static dyn Agent> {
     shell::commands(line).iter().find_map(|words| {
         let (program, args) = shell::program(words)?;
-        match agent::named(program) {
+        match agent::told_apart().find(|agent| agent.name() == program) {
             Some(agent) => agent.works_alone(args).then_some(agent),
             // `sh -c '<line>'` starts whatever its line starts.
             None if look_inside && matches!(program, "sh" | "bash" | "zsh") => {
@@ -546,6 +546,10 @@ mod tests {
             "cd api && timeout 600 claude -p \"run the tests\" --model haiku | tail -20",
             "bash -lc 'codex exec hi'",
             "cat plan.md | claude --print",
+            "opencode run 'fix the build'",
+            "git diff | pi --print 'review this change'",
+            "mini -t 'fix the bug' -y --exit-immediately",
+            "dsh --profile headless 'run the tests'",
         ] {
             assert!(started(line).is_some(), "{line}");
         }
@@ -555,6 +559,10 @@ mod tests {
             "echo 'then run codex exec'",
             "pelta ask codex 'run the tests'",
             "cat ~/.claude/settings.json",
+            "opencode auth login",
+            "pi install some-extension",
+            "mini --help",
+            "dsh --profile web --port 8080",
         ] {
             assert!(started(line).is_none(), "{line}");
         }

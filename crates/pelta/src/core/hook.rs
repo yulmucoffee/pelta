@@ -159,13 +159,14 @@ pub fn hook(id: &str, event: &str) {
     }
 }
 
-/// True if an agent's program is named the way a command names the program it starts: followed
-/// by its arguments. A path such as `~/.codex/sessions` is not.
+/// True if an agent's program is named the way a command names the program it starts: a word of
+/// its own, followed by its arguments. A path such as `~/.codex/sessions` is not, nor is `api `.
 fn names_a_program(input: &str) -> bool {
-    agent::all().iter().any(|agent| {
-        input
-            .match_indices(agent.name())
-            .any(|(at, name)| input[at + name.len()..].starts_with(' '))
+    let is_of_a_word = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.');
+    agent::told_apart().any(|agent| {
+        input.match_indices(agent.name()).any(|(at, name)| {
+            input[at + name.len()..].starts_with(' ') && !input[..at].ends_with(is_of_a_word)
+        })
     })
 }
 
@@ -261,6 +262,10 @@ mod tests {
     fn only_a_program_with_arguments_is_worth_reading_the_command_for() {
         assert!(names_a_program(r#"{"command":"cd x && codex exec hi"}"#));
         assert!(names_a_program(r#"{"command":"claude -p hi"}"#));
+        assert!(names_a_program(r#"{"command":"/usr/local/bin/pi -p hi"}"#));
+        assert!(!names_a_program(
+            r#"{"command":"curl localhost/api -d 1 && gemini -p hi"}"#
+        ));
         assert!(!names_a_program(
             r#"{"transcript_path":"/home/a/.claude/projects/x.jsonl","command":"ls ~/.codex"}"#
         ));
