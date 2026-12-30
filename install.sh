@@ -1,5 +1,6 @@
 #!/bin/sh
-# Installs the latest pelta into ~/.local/bin and connects your agents.
+# Installs the latest pelta into ~/.local/bin and connects your agents. What follows `sh -s --`
+# is run as a pelta command after that.
 set -eu
 
 # Everything is inside one function that is called on the last line, so a download that was cut
@@ -57,6 +58,8 @@ main() {
   else
     "$dir/pelta" init
   fi
+
+  if [ $# -gt 0 ]; then "$dir/pelta" "$@"; fi
 }
 
-main
+main "$@"
