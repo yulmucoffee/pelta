@@ -27,7 +27,8 @@ function tasksOf(project, now) {
     const last = task.parts.at(-1)[1], left = task.state === 'open' && last < weekFrom(now), state = left ? 'left' : task.state;
     const live = (state === 'open' || state === 'direct') && (task.working ?? now - last <= LIVE);
     const parts = live ? [...task.parts.slice(0, -1), [task.parts.at(-1)[0], now]] : task.parts;
-    const one = { ...task, id: `${project.folder}|${i}`, project, state, parts, last, live, start: parts[0][0], end: live || state === 'open' ? now : last, marks: [] };
+    const job = task.job && project.told.work.find((some) => some.id === task.job);
+    const one = { ...task, job, id: `${project.folder}|${i}`, project, state, parts, last, live, start: parts[0][0], end: live || state === 'open' ? now : last, marks: [] };
     if (state === 'merged') one.marks.push({ at: last, kind: 'done', text: task.title });
     if (state === 'dropped') one.marks.push({ at: last, kind: 'drop', text: task.title, why: task.why });
     return one;

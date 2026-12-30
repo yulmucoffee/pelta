@@ -19,7 +19,7 @@ const SVG = 'http://www.w3.org/2000/svg';
 const NOW_AT = 0.73, NOW_AT_NARROW = 0.9, NEXT = 48;
 /** A line this short can still be seen, though its time would be less than a dot. */
 const SHORTEST = 6;
-const PROJECTS = 5, ROWS = 7, YEARS = 12, ENTRIES = 8, JOBS = 4;
+const PROJECTS = 5, ROWS = 7, YEARS = 12, ENTRIES = 8;
 /** How far under its line a branch runs, and the room its two bends take. */
 const LANE = 28, BEND = 32;
 /** How long the timeline has to be still before what it shows is settled. */
@@ -27,11 +27,11 @@ const STILL = 160;
 /** How near an edge the upright line begins to take the timeline along. */
 const EDGE = 16;
 const ABSENT = 0.35;
-const HOME = { open: null, settings: false };
+const HOME = { open: null, row: null, settings: false };
 
 const $ = (id) => document.getElementById(id);
 /** `end` is the time that stands where now does while the timeline has not been moved. `head` is the time the upright line was put on. `near` is the span before the year, which has no other time to show. */
-const state = { ...HOME, span: TODAY, near: TODAY, end: null, head: null, by: 'project', all: false, whole: false, busy: false, learned: false, row: null, hover: null };
+const state = { ...HOME, span: TODAY, near: TODAY, end: null, head: null, by: 'project', all: false, whole: false, learned: false, hover: null };
 let D = null, scene = null;
 
 function h(tag, props, ...kids) {
@@ -96,23 +96,16 @@ async function post(action, body) {
   await fetch(action, { method: 'POST', body });
 }
 
-const told = () => D.projects.flatMap((project) => project.told.work.map((job) => ({ project, job })));
 const isBlocked = (job) => Boolean(job.blocked) && (job.state === 'working' || job.state === 'yours');
 /** What waits for the person comes first: a teammate's request, then what an agent is stuck on, then what is theirs to look at. */
 function headline() {
   const asks = D.projects.flatMap((project) => project.told.asks.map((ask) => ({ project, ask }))).sort((a, b) => a.ask.at - b.ask.at);
   if (asks.length) return { of: asks[0].project.name, say: T.asks(asks[0].ask.from), sub: asks[0].ask.what };
-  const mine = jobs().filter(({ job }) => !job.person), first = mine.find(({ job }) => isBlocked(job)) || mine.find(({ job }) => job.state === 'yours');
+  const recent = weekFrom(Date.now() / 1000), mine = D.projects.flatMap((project) => project.told.work.map((job) => ({ project, job }))).filter(({ job }) => !job.person && job.at >= recent).sort((a, b) => b.job.at - a.job.at);
+  const first = mine.find(({ job }) => isBlocked(job)) || mine.find(({ job }) => job.state === 'yours');
   if (first) return { of: first.project.name, say: isBlocked(first.job) ? T.stuck : T.turn, sub: first.job.blocked || first.job.goal };
   if (D.projects.length) return { say: T.clear };
   return { say: T.connected, sub: `${T.first}: ${T.sentence}`, act: [T.copy, (button) => navigator.clipboard.writeText(T.sentence).then(() => { button.textContent = T.copied; })] };
-}
-
-/** What is going on now, and what was put off. Work left for a week is only on the timeline. */
-function jobs() {
-  const rank = ({ job }) => (isBlocked(job) ? 0 : { yours: 1, working: 2, waiting: 3 }[job.state]) + (job.person ? 4 : 0);
-  const recent = weekFrom(Date.now() / 1000);
-  return told().filter(({ job }) => job.state === 'waiting' || ((job.state === 'working' || job.state === 'yours') && job.at >= recent)).sort((a, b) => rank(a) - rank(b) || b.job.at - a.job.at);
 }
 
 const endNow = (now) => (state.span === YEAR ? now : state.end ?? now);
@@ -131,7 +124,7 @@ function place() {
   const at = new Map(), labels = [], boxes = [];
   const lineUp = narrow ? 24 : 0;
   const put = (group, row, y, two) => {
-    row.later = told().find(({ project, job }) => project === row.tasks[0].project && job.state === 'waiting' && job.topic && job.topic === row.tasks[0].topic)?.job.goal;
+    row.later = row.tasks[0].project.told.work.find((job) => job.state === 'waiting' && job.topic && job.topic === row.tasks[0].topic)?.goal;
     at.set(row.key, { y: y + lineUp, o: 1 });
     labels.push({ key: row.key, row, group, two });
     at.set(`label ${row.key}`, { y, o: 1 });
@@ -277,37 +270,18 @@ function pathsOf(row, y) {
   return paths;
 }
 
-/** What a row has where now is, on its line and on a branch: an agent at work, or a branch that waits. */
+/** What a task waits for: the person, or something its agent is stuck on, or else to be merged. */
+const waitOf = ({ job, state }) => (job && isBlocked(job) ? 'blocked' : job?.state === 'yours' ? 'yours' : state === 'open' ? 'merge' : null);
+/** What a row has where now is, on its line and on a branch: an agent at work, or work that waits. */
 function headsOf(row) {
   if (row.year) return [];
-  const heads = [];
+  const heads = [], rank = (task) => (waitOf(task) === 'blocked' ? 0 : task.live ? 1 : 2);
   for (const branch of [false, true]) {
-    const waiting = row.tasks.filter((task) => task.branch === branch && (task.live || task.state === 'open')), task = waiting.find((one) => one.live) || waiting[0];
-    if (task) heads.push({ key: `${row.key} ${branch}`, row, task, depth: depthOf(task), text: waiting.some((one) => one.state === 'open') ? T.merge : '' });
+    const [task] = row.tasks.filter((one) => one.branch === branch && (one.live || one.state === 'open')).sort((a, b) => rank(a) - rank(b));
+    if (task) heads.push({ key: `${row.key} ${branch}`, row, task, depth: depthOf(task), wait: waitOf(task) });
   }
-  if (row.later && !heads.some((head) => !head.depth)) heads.push({ key: `${row.key} later`, row, depth: 0, text: row.later });
+  if (row.later && !heads.some((head) => !head.depth)) heads.push({ key: `${row.key} later`, row, depth: 0, wait: 'later' });
   return heads;
-}
-
-const pen = document.createElement('canvas').getContext('2d'), widths = new Map();
-function widthOfText(text) {
-  if (!widths.size) pen.font = `12px ${getComputedStyle(document.body).fontFamily}`;
-  if (!widths.has(text)) widths.set(text, Math.ceil(pen.measureText(text).width));
-  return widths.get(text);
-}
-/** The names that fit over their own stretch of the line. The newest is already on the left. */
-function namesOn(row) {
-  if (scene.narrow || row.year) return [];
-  const names = [], edge = Math.min(X(scene.now), widthOf()), until = new Map([[false, edge], [true, edge]]);
-  for (const task of [...row.tasks].sort((a, b) => b.start - a.start)) {
-    const depth = depthOf(task), lane = depth > LANE / 2, x = Math.max(X(task.start) + (lane ? BEND : 0), 0), wide = widthOfText(task.title);
-    if (X(task.start) > widthOf()) continue;
-    if (X(task.end) < 0) break;
-    const room = lane ? Math.min(until.get(lane), X(task.end) - (task.state === 'merged' ? BEND : 0)) : until.get(lane);
-    if (task !== row.tasks[0] && x + wide + 12 <= room && (!task.branch || lane)) names.push({ key: `name ${task.id}`, row, task, x, depth, text: task.title });
-    until.set(lane, Math.min(until.get(lane), x));
-  }
-  return names;
 }
 
 function draw() {
@@ -327,19 +301,18 @@ function draw() {
     el.style.cssText = `left:${mark.x}px;top:${y + mark.deep}px;opacity:${o};color:${isUnder(mark.task.start, mark.task.end) ? TONES[mark.kind] : 'var(--rest)'}`;
     el.firstChild.style.cssText = `opacity:${dim(mark.row)}`;
   });
-  keep($('titles'), rows.flatMap(namesOn), () => h('span'), (el, name) => {
-    const { y, o } = at.get(name.row.key);
-    el.textContent = name.text;
-    el.style.cssText = `left:${name.x}px;top:${y + name.depth - (name.depth ? 21 : 27)}px;opacity:${o * dim(name.row) * (isUnder(name.task.start, name.task.end) ? 1 : ABSENT)}`;
-  });
   const heads = rows.flatMap(headsOf);
-  keep($('heads'), heads, () => h('div', {}, h('i'), h('b'), h('span', { class: 'cut' })), (el, { row, task, depth, text }) => {
+  keep($('heads'), heads, () => h('div', {}, h('i'), h('b'), h('button', { class: 'cut', tabindex: -1 })), (el, { row, task, depth, wait }) => {
     const { y, o } = at.get(row.key);
     el.className = !task ? 'later' : task.live ? 'live' : 'idle';
     el.style.cssText = `left:${nowLine}px;top:${y + depth}px;opacity:${o * dim(row) * roomFor(0)};--own:${task && isUnder(task.start, task.end) ? colorOf(task.agent) : 'var(--rest)'}`;
-    el.children[1].hidden = !task || !text || scene.narrow;
+    el.children[1].hidden = !task || !wait || scene.narrow;
     el.lastChild.style.cssText = `opacity:${roomFor(NEXT + 40)};max-width:${widthOf() - nowLine - NEXT - 8}px`;
-    el.lastChild.textContent = roomFor(NEXT + 40) ? text : '';
+    el.lastChild.className = `cut ${wait}`;
+    el.lastChild.dataset.row = row.key;
+    el.lastChild.dataset.task = task?.id ?? '';
+    el.lastChild.hidden = !wait || !roomFor(NEXT + 40);
+    el.lastChild.textContent = wait === 'later' ? row.later : T.waits[wait];
   });
 
   keep($('boxes'), [...seen.boxes.values()], (box) => h('button', { class: 'box', 'data-key': box.key }, h('span', { class: 'name cut' })), (el, box) => {
@@ -359,7 +332,7 @@ function draw() {
     if (el.sign === sign) return;
     el.sign = sign;
     el.replaceChildren(h('span', { class: 'who' }, text.logo && logo(task.agent), h('span', { class: 'cut' }, text.who)),
-      h('span', { class: 'what' }, h('span', { class: 'title' }, h('span', { class: 'cut' }, text.title)), text.more && h('small', {}, text.more)));
+      h('span', { class: 'what' }, h('span', { class: 'title' }, h('span', { class: 'cut' }, text.title), text.wait && h('span', { class: text.wait }, T.waits[text.wait])), text.more && h('small', {}, text.more)));
     el.title = row.year ? '' : task.title;
   });
   $('now').style.cssText = `left:${nowLine}px;opacity:${roomFor(0)}`;
@@ -368,7 +341,7 @@ function draw() {
   $('time').classList.toggle('year', state.span === YEAR);
   $('area').style.height = `${at.get('end').y}px`;
   $('more').style.cssText = `top:${at.get('more').y}px;opacity:${at.get('more').o}`;
-  axis(heads.some((head) => head.text && scene.at.has(head.row.key)));
+  axis(heads.some((head) => head.wait && scene.at.has(head.row.key)));
 }
 
 const canMove = () => state.span !== YEAR;
@@ -386,6 +359,8 @@ function labelOf({ row, group, two }) {
   }
   const byAgent = group.by === 'agent';
   const label = { logo: !byAgent, who: byAgent && !scene.opened ? task.project.name : task.topic || nameOf(task.agent), title: task.title };
+  // A phone has no room after now.
+  if (scene.narrow) label.wait = headsOf(row).map((head) => head.wait).find((wait) => wait === 'blocked' || wait === 'yours');
   if (two) label.more = [T.tasks(row.tasks.length), own(T.work, task.state)].filter(Boolean).join(', ');
   return label;
 }
@@ -494,28 +469,18 @@ function notes() {
   $('notes-rest').textContent = state.learned ? T.less : T.more(some.length - NOTES);
 }
 
-const since = (t) => (scene.now - t < MINUTE ? T.justNow : T.ago(...(([size, unit]) => [Math.floor((scene.now - t) / size), unit])(scene.now - t >= DAY ? [DAY, 'day'] : scene.now - t >= HOUR ? [HOUR, 'hour'] : [MINUTE, 'minute'])));
-/** What the next agent would be handed: the files, how the last test went, and how the last answer began. */
-const cardOf = (job) => h('span', { class: 'card' }, job.blocked && h('span', {}, job.blocked), job.files.length > 0 && h('span', { class: 'files' }, job.files.join('\n')),
-  job.handoff?.test && h('span', {}, h('code', {}, job.handoff.test.command), ` ${job.handoff.test.passed ? T.passed : T.failed}`), job.handoff?.said && h('span', {}, job.handoff.said));
-/** The same columns as the timeline below, so the two read as one table. */
-function going() {
-  const all = state.settings ? [] : jobs();
-  $('going').hidden = !all.length;
-  keep($('jobs'), all.slice(0, state.busy ? undefined : JOBS).map((one) => ({ ...one, key: `${one.project.folder} ${one.job.id}` })), ({ key }) => h('button', { class: 'job', 'data-key': key }), (el, { key, project, job }) => {
-    el.style.opacity = scene.opened?.project && scene.opened.project !== project ? ABSENT : '';
-    const isOpen = unfolded.has(key), sign = JSON.stringify([job, isOpen, job.state === 'waiting' || since(job.at)]);
+/** What the next agent would be handed of the work on the chosen line: its files, how the last test went, and how the last answer began. */
+function handoff() {
+  const row = !state.settings && scene.opened?.rows.find((one) => one.key === state.row), jobs = row ? row.tasks.map((task) => task.job).filter((job) => job && (job.state === 'working' || job.state === 'yours')) : [];
+  $('handoff').hidden = !jobs.length;
+  keep($('handoff'), jobs.map((job) => ({ key: job.id, job })), () => h('div', {}), (el, { job }) => {
+    const sign = JSON.stringify(job);
     if (el.sign === sign) return;
     el.sign = sign;
-    const [first] = job.files, word = isBlocked(job) ? 'blocked' : job.state;
-    el.setAttribute('aria-expanded', String(isOpen));
-    el.className = `job ${word}`;
-    el.style.setProperty('--own', colorOf(job.agent));
-    el.replaceChildren(h('span', { class: 'who' }, logo(job.agent), h('span', { class: 'cut' }, job.person || project.name)), h('span', { class: `goal${isOpen ? '' : ' cut'}` }, job.goal || job.topic),
-      h('span', { class: 'stage' }, h('i'), T.stages[word]), isOpen ? cardOf(job) : h('span', { class: 'held cut' }, first ? first.split('/').at(-1) + (job.files.length > 1 ? T.others(job.files.length - 1) : '') : job.blocked), h('span', { class: 'ago' }, job.state === 'waiting' ? '' : since(job.at)));
+    const test = job.handoff?.test;
+    el.replaceChildren(h('h2', {}, job.goal), ...[job.blocked && h('p', { class: 'blocked' }, job.blocked), job.files.length > 0 && h('p', {}, job.files.join('\n')),
+      test && h('p', {}, h('code', {}, test.command), ` ${test.passed ? T.passed : T.failed}`), job.handoff?.said && h('p', {}, job.handoff.said)].filter(Boolean));
   });
-  $('jobs-rest').hidden = all.length <= JOBS;
-  $('jobs-rest').textContent = state.busy ? T.less : T.more(all.length - JOBS);
 }
 
 function header() {
@@ -541,7 +506,7 @@ function render(ms = 0) {
   if (!D) return;
   scene = place();
   header();
-  going();
+  handoff();
   notes();
   $('time').hidden = state.settings || !D.projects.length;
   $('settings').hidden = !state.settings;
@@ -580,6 +545,8 @@ function hoverAt(event) {
     if (far < -14 || far > LANE + 14) continue;
     const mark = marksOf(row).find((one) => Math.abs(one.x - x) <= 13 && Math.abs(one.deep - far) <= 14);
     if (mark) return { row: row.key, x: mark.x, y, task: mark.task, text: wordsFor(mark), time: when(mark.at) };
+    const head = x > X(scene.now) + 6 && headsOf(row).find((one) => one.task && Math.abs(one.depth - far) <= 14);
+    if (head) return { row: row.key, x, y, task: head.task, text: [head.task.title, head.wait === 'blocked' && head.task.job.blocked].filter(Boolean).join('\n'), time: T.since(when(head.task.start)) };
     const near = row.tasks.filter((task) => Math.abs(depthOf(task) - far) <= 12 && x >= X(task.start) - 4 && x <= Math.max(X(task.end), X(task.start) + SHORTEST) + 6);
     const task = near.find((one) => one.parts.some(([from, to]) => x >= X(from) - 3 && x <= X(to) + 3)) || near[0];
     if (task) {
@@ -606,7 +573,7 @@ function hover(found) {
   $('tip').hidden = !found?.text;
   if (found?.text) {
     const { task } = found, name = state.by === 'agent' || found.year ? task.project?.name || nameOf(task.agent) : nameOf(task.agent);
-    $('tip').replaceChildren(h('span', { class: 'who' }, logo(task.agent), name), h('span', {}, found.text), ...(found.time ? [h('small', {}, found.time)] : []));
+    $('tip').replaceChildren(h('span', { class: 'who' }, logo(task.agent), name), h('span', { class: 'text' }, found.text), ...(found.time ? [h('small', {}, found.time)] : []));
     const left = $('lines').offsetLeft, wide = $('area').clientWidth;
     $('tip').style.left = `${clamp(left + found.x + 12, 0, wide - $('tip').offsetWidth - 8)}px`;
     $('tip').style.top = `${found.y + 18}px`;
@@ -682,7 +649,7 @@ function visit(place) {
 }
 function arrive(place) {
   scrollTo(0, 0);
-  choose({ ...HOME, ...place, all: false, whole: false, row: null });
+  choose({ ...HOME, ...place, all: false, whole: false });
 }
 
 $('gear').append(icon('gear'));
@@ -714,13 +681,6 @@ $('names').onclick = ({ target }) => {
 };
 $('more').onclick = () => choose({ all: !state.all });
 $('rest').onclick = () => choose({ whole: !state.whole }, 0);
-$('jobs').onclick = ({ target }) => {
-  const key = target.closest('.job')?.dataset.key;
-  if (!key || String(getSelection())) return;
-  if (!unfolded.delete(key)) unfolded.add(key);
-  going();
-};
-$('jobs-rest').onclick = () => choose({ busy: !state.busy }, 0);
 $('notes-rest').onclick = () => choose({ learned: !state.learned }, 0);
 $('entries').onclick = ({ target }) => {
   const entry = target.closest('.entry');
@@ -779,8 +739,13 @@ $('time').addEventListener('click', (event) => {
   const dragged = held?.moved;
   held = null;
   if (dragged) return event.stopPropagation();
+  const row = event.target.closest('#heads button')?.dataset.row ?? hoverAt(event)?.row, label = scene.labels.find(({ key }) => key === row);
   if (event.target.closest('.now')) choose({ end: null, head: null });
-  else if (event.target.closest('#lines') && state.span !== YEAR) point(timeAt(clamp(placeOf(event), 0, widthOf())));
+  else if (event.target.closest('#heads button')) { if (scene.opened) choose({ row, whole: false }, 0); else visit({ open: label.group.key, row: label.group.rows.find((one) => one.key === row || one.tasks.some((task) => task.id === event.target.dataset.task))?.key ?? null }); }
+  else if (event.target.closest('#lines') && state.span !== YEAR) {
+    point(timeAt(clamp(placeOf(event), 0, widthOf())));
+    if (scene.opened && label) choose({ row, whole: false }, 0);
+  }
 }, true);
 $('time').addEventListener('wheel', (event) => {
   if (event.ctrlKey) {

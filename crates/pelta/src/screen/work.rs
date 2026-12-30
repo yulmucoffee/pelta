@@ -45,6 +45,8 @@ pub struct Shown {
     /// When there was work, oldest first. Between two of them there was a rest.
     pub parts: Vec<(i64, i64)>,
     pub why: String,
+    /// What the agent said of it, by its id.
+    pub job: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -123,6 +125,7 @@ struct Task {
     topic: Option<String>,
     is_working: Option<bool>,
     why: String,
+    job: Option<String>,
 }
 
 type Commits = HashMap<String, Commit>;
@@ -555,6 +558,7 @@ fn done(
             is_working: task.is_working,
             parts: parts(&task.at),
             why: task.why.clone(),
+            job: task.job.clone(),
         });
     }
     work.log.sort_by_key(|entry| std::cmp::Reverse(entry.at));
@@ -617,6 +621,7 @@ fn tell(tasks: &mut Vec<Task>, told: &[Job], since: i64) {
                     task.at.sort_unstable();
                 }
                 task.why = job.why.clone();
+                task.job = Some(job.id.clone());
             }
             None if job.goal.is_empty() || job.at < since => {}
             None if job.state == Stage::Dropped || (is_going && !job.files.is_empty()) => {
@@ -635,6 +640,7 @@ fn tell(tasks: &mut Vec<Task>, told: &[Job], since: i64) {
                     topic,
                     is_working: Some(job.state == Stage::Working),
                     why: job.why.clone(),
+                    job: Some(job.id.clone()),
                 });
             }
             None => {}
