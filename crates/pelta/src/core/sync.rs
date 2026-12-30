@@ -20,7 +20,7 @@ const LOOK_AGAIN: i64 = 24 * 60 * 60;
 /// A later time alone goes up only this often.
 const MINUTES: i64 = 5;
 const GOAL: usize = 300;
-const COMMITS: usize = 2;
+const COMMITS: usize = 4;
 const MOST_PEOPLE: usize = 50;
 /// How many states that do not come one sync waits for.
 const MOST_FAILED: usize = 4;
@@ -426,15 +426,23 @@ fn send(
     let commit = courier.write(&text)?;
     // Noted before it goes: a push that ran out of time may have arrived all the same.
     keep(records, |sharing| {
+        let known = |one: &String| Some(one) == there;
+        if let Some(older) = sharing.commits.iter().position(known) {
+            sharing.commits.drain(..older);
+        }
         sharing.commits.push(commit.clone());
-        let old = sharing.commits.len().saturating_sub(COMMITS);
-        sharing.commits.drain(..old);
-        if is_changed_by_another {
-            sharing.restored = at;
+        if sharing.commits.len() > COMMITS {
+            // The first is the one last seen there, and it stays there while no push arrives.
+            sharing.commits.remove(1);
         }
     })?;
     courier.send(&sharing.id, &commit)?;
-    keep(records, |sharing| sharing.sent = Some(state))
+    keep(records, |sharing| {
+        sharing.sent = Some(state);
+        if is_changed_by_another {
+            sharing.restored = at;
+        }
+    })
 }
 
 fn keep(records: &Records, change: impl FnOnce(&mut Sharing)) -> Result<(), String> {
@@ -497,15 +505,15 @@ fn read_the_others(
             .open(&commit)
             .and_then(|text| State::read(&text, at))
             .unwrap_or_default();
+        let before = others.people.remove(&id);
         let is_a_known_name = !state.name.is_empty()
             && others
                 .people
                 .values()
                 .any(|one| one.state.name == state.name);
-        let before = others.people.remove(&id);
         let another_of_theirs = match before {
-            Some(before) => before.another_of_theirs,
-            None => (is_a_known_name && !is_first_look).then_some(at),
+            Some(before) if before.state.name == state.name => before.another_of_theirs,
+            _ => (is_a_known_name && !is_first_look).then_some(at),
         };
         let person = Person {
             commit,

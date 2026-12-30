@@ -142,7 +142,11 @@ impl Courier {
         let name = format!("{REFS}{id}");
         let is_there = || {
             self.made(&["ls-remote", "--refs", &self.remote, &name], b"")
-                .map(|out| !out.is_empty())
+                // The other side also answers with any name that ends like this one.
+                .map(|out| {
+                    out.lines()
+                        .any(|line| line.split('\t').nth(1) == Some(&name))
+                })
         };
         if is_there()? {
             self.push(&format!(":{name}"))?;
@@ -327,6 +331,12 @@ impl Place {
         };
         let host = of("hostname ").unwrap_or_else(|| self.host.clone());
         let port = self.port.clone().or_else(|| of("port "));
+        // The same servers under the name that networks without port 22 have to use.
+        let host = match host.as_str() {
+            "ssh.github.com" => return Some(("github.com".to_string(), "22".to_string())),
+            "altssh.gitlab.com" => return Some(("gitlab.com".to_string(), "22".to_string())),
+            _ => host,
+        };
         host.contains('.')
             .then(|| (host, port.unwrap_or_else(|| "22".to_string())))
     }
@@ -416,12 +426,13 @@ fn said(complaint: &str) -> String {
         .unwrap_or("git gave no reason");
     let line: Vec<String> = line
         .split_whitespace()
-        .map(
-            |word| match (word.split_once("://"), word.rsplit_once('@')) {
-                (Some((how, _)), Some((_, rest))) => format!("{how}://{rest}"),
-                _ => word.to_string(),
-            },
-        )
+        .map(|word| {
+            let Some((how, place)) = word.split_once("://") else {
+                return word.to_string();
+            };
+            let place = place.split('?').next().unwrap_or_default();
+            format!("{how}://{}", place.rsplit('@').next().unwrap_or_default())
+        })
         .collect();
     one_line(&line.join(" "), 200)
 }
@@ -465,6 +476,10 @@ mod tests {
         assert_eq!(
             said("warning: x\nfatal: unable to access 'https://kim:ghp_1@github.com/laf/shop/': no route\n"),
             "fatal: unable to access 'https://github.com/laf/shop/': no route"
+        );
+        assert_eq!(
+            said("fatal: repository 'https://git.laf.com/shop.git?private_token=abc/' not found"),
+            "fatal: repository 'https://git.laf.com/shop.git not found"
         );
         assert_eq!(
             said("remote: Permission to laf/shop.git denied to kim.\nfatal: unable to access"),

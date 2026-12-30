@@ -44,9 +44,13 @@ const NAMES_A_SECRET: &[&str] = &[
 ];
 /// These name one only as a whole part of a name with a value right behind it.
 const MAY_NAME_A_SECRET: &[&str] = &["key", "auth", "pass"];
+/// These only sound like one of the names above.
+const NO_SECRET: &[&str] = &["암호화", "토큰화", "tokeniz"];
 const LONGEST_ENV: u64 = 64 * 1024;
 /// A shorter value is likely to be an everyday word.
 const SHORTEST_VALUE: usize = 8;
+/// A shorter value of letters alone is likely to be one too: `production`, `postgres`.
+const SHORTEST_OF_LETTERS: usize = 16;
 
 /// What is secret in one project besides what looks it anywhere.
 #[derive(Default)]
@@ -104,9 +108,54 @@ fn values_in(env: &str) -> Vec<String> {
     env.lines()
         .filter(|line| !line.trim_start().starts_with('#'))
         .filter_map(|line| line.split_once('='))
-        .map(|(_, value)| value.trim().trim_matches(['"', '\'']).to_string())
-        .filter(|value| value.chars().count() >= SHORTEST_VALUE)
+        .flat_map(|(name, value)| {
+            let value = without_its_dress(value);
+            let is_secret = names_one(name) || may_name_one(name) || looks_secret(value);
+            [
+                is_secret.then_some(value).or_else(|| random_part(value)),
+                password_in(value),
+            ]
+        })
+        .flatten()
+        .filter(|value| {
+            let length = value.chars().count();
+            let is_a_word = value.chars().all(char::is_alphabetic) && length < SHORTEST_OF_LETTERS;
+            length >= SHORTEST_VALUE && !is_a_word
+        })
+        .map(str::to_string)
         .collect()
+}
+
+/// A value of an `.env` file without its quotes or the comment behind it.
+fn without_its_dress(value: &str) -> &str {
+    let value = value.trim();
+    for quote in ['"', '\''] {
+        if let Some((inside, _)) = value
+            .strip_prefix(quote)
+            .and_then(|rest| rest.split_once(quote))
+        {
+            return inside;
+        }
+    }
+    value.split(" #").next().unwrap_or_default().trim_end()
+}
+
+/// The value itself when one of its parts mixes letters and digits as no word does.
+fn random_part(value: &str) -> Option<&str> {
+    value
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|part| {
+            part.len() >= SHORTEST_VALUE
+                && part.bytes().any(|b| b.is_ascii_digit())
+                && part.bytes().any(|b| b.is_ascii_alphabetic())
+        })
+        .then_some(value)
+}
+
+fn password_in(address: &str) -> Option<&str> {
+    let (_, rest) = address.split_once("://")?;
+    let (sign_in, _) = rest.split('/').next()?.rsplit_once('@')?;
+    sign_in.split_once(':').map(|(_, password)| password)
 }
 
 /// What the words so far say about the next one.
@@ -168,7 +217,9 @@ fn one<'a>(word: &'a str, before: &Before) -> (&'a str, Before) {
 }
 
 fn names_one(name: &str) -> bool {
-    let name = name.to_lowercase();
+    let name = NO_SECRET
+        .iter()
+        .fold(name.to_lowercase(), |name, word| name.replace(word, ""));
     NAMES_A_SECRET.iter().any(|secret| name.contains(secret))
 }
 
@@ -268,6 +319,8 @@ mod tests {
             "Fix 10:30 rounding in v1.2.3",
             "crates/pelta/src/core/overlap.rs reads twice",
             "Key bindings: add one for search",
+            "암호화: 새 방식",
+            "Tokenizer: split on commas",
         ] {
             assert_eq!(Secrets::default().hide(kept), kept);
         }
@@ -279,7 +332,9 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(
             root.join(".env.local"),
-            "# A=commented out\nDB=\"correct horse\"\nPORT=3000\n",
+            "# A=commented out\nDB_PASSWORD=\"correct horse\"\nPORT=3000\nNODE_ENV=production\n\
+             API=http://localhost:3000\nMODEL=large-4o-mini\nPOSTGRES_PASSWORD=postgres\n\
+             PIN=a8f3k2m9 # for tests\nDB=postgres://app:tr0ub4dor@db/x\n",
         )
         .unwrap();
         std::fs::write(root.join(".env.example"), "DB=your password\n").unwrap();
@@ -288,6 +343,17 @@ mod tests {
             secrets.hide("It says correct horse on port 3000, not your password"),
             "It says [hidden] on port 3000, not your password"
         );
+        assert_eq!(
+            secrets.hide("a8f3k2m9 and tr0ub4dor fail"),
+            "[hidden] and [hidden] fail"
+        );
+        for kept in [
+            "Fix the production build",
+            "Open http://localhost:3000 with large-4o-mini",
+            "Upgrade postgres",
+        ] {
+            assert_eq!(secrets.hide(kept), kept);
+        }
         std::fs::remove_dir_all(root).unwrap();
     }
 }

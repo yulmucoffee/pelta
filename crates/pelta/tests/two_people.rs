@@ -1048,3 +1048,87 @@ fn notes_leave_every_byte_that_was_there_and_do_not_follow_a_link_out() {
     );
     assert_eq!(std::fs::read_to_string(outside).unwrap(), "Mine.\n");
 }
+
+#[test]
+fn many_overlaps_are_told_of_in_a_few_lines() {
+    let world = World::new();
+    let jaewoo = world.person("Jaewoo");
+    jaewoo.shares();
+    for i in 0..15 {
+        let work = json!([{"goal": "x ".repeat(90), "stage": "working", "at": 1_000_000_000, "uncommitted": ["src/cart.ts"]}]);
+        forge(
+            &world,
+            &format!("{i:016x}"),
+            &json!({"pelta": 1, "name": format!("x{i}"), "work": work}),
+        );
+    }
+    jaewoo.syncs();
+    jaewoo.starts("j1");
+    jaewoo.says("j1", "안녕");
+    let said = jaewoo.edits("j1", "src/cart.ts");
+    assert!(
+        told(&said).contains("\nand 11 more: `pelta status`\n"),
+        "{said}"
+    );
+    assert_eq!(told(&said).matches("\n> ").count(), 4);
+    assert!(
+        seen_by_the_person(&said).ends_with("\nPelta: + 11"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_branch_that_ends_like_my_ref_does_not_keep_sharing_on() {
+    let world = World::new();
+    let minsu = world.person("Minsu");
+    minsu.shares();
+    let me = state_of(&world, "Minsu");
+    let name = format!("refs/heads/x/refs/pelta/state/{me}");
+    git(&world.root.join("hub.git"), &["update-ref", &name, "main"]);
+    let off = minsu.run(&["sync", "off"]);
+    assert_eq!(off.code, 0, "{}{}", off.out, off.err);
+}
+
+#[test]
+fn a_push_that_was_refused_for_a_while_is_not_taken_for_someone_elses_change() {
+    use std::os::unix::fs::PermissionsExt;
+    let world = World::new();
+    let minsu = world.person("Minsu");
+    minsu.shares();
+    let hook = world.root.join("hub.git/hooks/pre-receive");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    minsu.starts("m1");
+    for i in 0..6 {
+        minsu.agent("m1", &["sync", &format!("Step {i}")]);
+        minsu.syncs();
+    }
+    std::fs::remove_file(hook).unwrap();
+    minsu.syncs();
+    let seen = minsu.run(&["status"]).out;
+    assert!(!seen.contains("someone else had changed"), "{seen}");
+}
+
+#[test]
+fn someone_who_takes_a_known_name_later_is_marked_too() {
+    let world = World::new();
+    let (minsu, jaewoo) = (world.person("Minsu"), world.person("Jaewoo"));
+    minsu.shares();
+    jaewoo.shares();
+    minsu.fixes_the_cart();
+    let work = json!([{"goal": "Something else", "at": 1_000_000_000}]);
+    for name in ["Mallory", "Minsu"] {
+        forge(
+            &world,
+            "0000000000000001",
+            &json!({"pelta": 1, "name": name, "work": work}),
+        );
+        jaewoo.syncs();
+    }
+    let seen = jaewoo.run(&["status"]).out;
+    assert!(
+        seen.contains("> Minsu (on a new computer): paused"),
+        "{seen}"
+    );
+}

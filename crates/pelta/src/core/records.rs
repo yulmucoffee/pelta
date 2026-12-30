@@ -49,7 +49,8 @@ pub struct Sharing {
     pub looked: i64,
     /// What went up last.
     pub sent: Option<State>,
-    /// The commits it may be at there: the last, and the one before in case the last never arrived.
+    /// The commits it may be at there: the one last seen there, and those sent since, which may
+    /// not have arrived.
     pub commits: Vec<String>,
     /// When someone else had changed it there and it was put back.
     pub restored: i64,
