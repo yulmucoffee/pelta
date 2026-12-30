@@ -42,7 +42,9 @@ if [ "${1:-}" = hook ]; then
       *" SessionStart" | *" UserPromptSubmit") fetch_aside ;;
       "claude-code PreToolUse")
         # The command may fetch the program itself and go on, past the question the program would ask.
-        case "$(cat)" in
+        input=$(cat)
+        case "$input" in *'"Bash"'*) ;; *) exit 0 ;; esac
+        case "$input" in
           *pelta*sync*on*) echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"This may share what you are working on in this project with everyone who can read its repository."}}' ;;
         esac ;;
     esac

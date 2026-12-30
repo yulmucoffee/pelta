@@ -1229,6 +1229,8 @@ fn the_plugin_fetches_the_program_once_and_no_hook_waits_for_it() {
         plugin(&minsu, &["hook", "PreToolUse"], &to_run("ls")).out,
         ""
     );
+    let edit = json!({"tool_name": "Edit", "tool_input": {"file_path": "/pelta/a.js", "new_string": "async function"}});
+    assert_eq!(plugin(&minsu, &["hook", "PreToolUse"], &edit).out, "");
     let said = plugin(
         &minsu,
         &["hook", "PreToolUse"],
