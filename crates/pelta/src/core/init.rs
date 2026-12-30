@@ -23,11 +23,13 @@ pub fn init(choice: Choice) -> Result<String, String> {
         let path = match choice.file {
             Some(file) => PathBuf::from(file),
             None => {
-                let path = agent.file().ok_or(
-                    "cannot find your home folder\nnext: pelta init <agent> --file <its settings file>",
-                )?;
+                let (Some(path), Some(dir)) = (agent.file(), agent.folder()) else {
+                    return Err(
+                        "cannot find your home folder\nnext: pelta init <agent> --file <its settings file>".to_string(),
+                    );
+                };
                 // Without its folder the agent is not on this computer, and Pelta does not leave one behind.
-                if let Some(dir) = path.parent().filter(|dir| !dir.is_dir()) {
+                if !dir.is_dir() {
                     if !choice.connected {
                         lines.push(format!(
                             "{}: not found on this computer ({} is missing), so nothing was changed",
@@ -81,14 +83,10 @@ fn chosen(only: Option<&str>) -> Result<Vec<&'static dyn Agent>, String> {
 
 /// Whether this agent is on this computer, and whether Pelta's hooks are in its file.
 pub fn link(agent: &dyn Agent) -> &'static str {
-    match agent.file() {
-        Some(file) if file.parent().is_some_and(|dir| dir.is_dir()) => {
-            if agent.is_connected(&file) {
-                "connected"
-            } else {
-                "not connected"
-            }
-        }
-        _ => "not installed",
+    let is_here = agent.folder().is_some_and(|dir| dir.is_dir());
+    match agent.file().filter(|_| is_here) {
+        Some(file) if agent.is_connected(&file) => "connected",
+        Some(_) => "not connected",
+        None => "not installed",
     }
 }

@@ -67,6 +67,18 @@ shows what Codex passes on, not what a model does with it. One run, 2026-12-30, 
 - A signed-in Codex on macOS ran test hooks of the same kinds and passed on what they said. Pelta's own
   hooks have not been run there yet.
 
+## Grok
+
+`grok 1.0.122` on Linux with a stand-in for the model that sends a fixed list of steps. 2026-12-30.
+
+- What Pelta says before a tool runs and after a command reached the model. What a hook says when the
+  person sends something does not: Grok drops it. So what another agent put to it is told at its first
+  tool.
+- Grok also runs the hooks it finds in Claude Code's settings. Those say and write nothing there.
+- A hook that nobody waits for goes on after the program has ended. The same was seen with Claude Code
+  2.1.358 and `codex-cli 0.163.0`, with a test hook that takes 3 seconds.
+- No real model has worked with it yet.
+
 ## The screen
 
 - Asking for it: "Show me the Pelta screen" (in Korean), typed to Claude Code 2.1.358 with model

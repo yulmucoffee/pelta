@@ -22,8 +22,8 @@ impl Agent for Codex {
     fn id(&self) -> &'static str {
         HOOKS.id
     }
-    fn signs_as(&self) -> &'static str {
-        "noreply@openai.com"
+    fn signs_as(&self) -> Option<&'static str> {
+        Some("noreply@openai.com")
     }
     fn names_its_session(&self) -> &'static str {
         "CODEX_THREAD_ID"

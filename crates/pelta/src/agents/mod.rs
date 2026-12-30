@@ -2,11 +2,12 @@
 
 mod claude_code;
 mod codex;
+mod grok;
 mod json_hooks;
 
 use crate::core::agent::Agent;
 
-pub static ALL: &[&dyn Agent] = &[&claude_code::ClaudeCode, &codex::Codex];
+pub static ALL: &[&dyn Agent] = &[&claude_code::ClaudeCode, &codex::Codex, &grok::Grok];
 
 /// An agent's own folder: where the variable it honours points, or else the usual place under home.
 fn folder(variable: &str, usual: &str) -> Option<std::path::PathBuf> {

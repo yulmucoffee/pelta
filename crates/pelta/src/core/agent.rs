@@ -13,11 +13,21 @@ pub trait Agent: Sync {
     /// Its name in the commands it runs.
     fn id(&self) -> &'static str;
     /// The email it signs commits with, as their author or beside the person's name.
-    fn signs_as(&self) -> &'static str;
+    /// `None` for one that signs nothing.
+    fn signs_as(&self) -> Option<&'static str>;
     /// Where the commands it runs find the name of the session that ran them.
     fn names_its_session(&self) -> &'static str;
     /// Where it keeps its hooks, or `None` when this computer has no home folder to look in.
     fn file(&self) -> Option<PathBuf>;
+    /// Its own folder, which is there when the agent is on this computer.
+    fn folder(&self) -> Option<PathBuf> {
+        self.file()?.parent().map(Path::to_path_buf)
+    }
+    /// Whether words handed to it when its person sends something reach it. If not, what came in
+    /// meanwhile is told at the first tool it uses.
+    fn hears_at_a_prompt(&self) -> bool {
+        true
+    }
     fn connect(&self, file: &Path, exe: &str) -> Result<(), String>;
     fn disconnect(&self, file: &Path) -> Result<(), String>;
     fn is_connected(&self, file: &Path) -> bool;

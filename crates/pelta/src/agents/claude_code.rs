@@ -22,8 +22,8 @@ impl Agent for ClaudeCode {
     fn id(&self) -> &'static str {
         HOOKS.id
     }
-    fn signs_as(&self) -> &'static str {
-        "noreply@anthropic.com"
+    fn signs_as(&self) -> Option<&'static str> {
+        Some("noreply@anthropic.com")
     }
     fn names_its_session(&self) -> &'static str {
         "CLAUDE_CODE_SESSION_ID"
@@ -45,6 +45,9 @@ impl Agent for ClaudeCode {
         HOOKS.is_current(file)
     }
     fn read<'a>(&self, event: &str, input: &'a Value) -> Option<Event<'a>> {
+        if super::grok::is_running_this_hook() {
+            return None;
+        }
         json_hooks::read(event, input)
     }
     fn say(&self, event: &str, reply: Reply) -> Option<Value> {
