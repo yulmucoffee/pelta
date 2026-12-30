@@ -16,6 +16,7 @@ use super::share;
 use super::shell;
 use super::team::{is_number, Others};
 use super::text::one_line;
+use super::wire::ANYONE;
 use super::work::{code_names, error_in, Kind, Note, State, Work, LAST_WORDS};
 use std::collections::BTreeSet;
 use std::io::Read;
@@ -384,7 +385,7 @@ impl Hook<'_> {
             let is_here = here.as_ref() == Some(desk);
             let others = is_here.then(|| Others::of(desk)).flatten();
             let named = match (&others, prompt) {
-                (Some(others), Some(prompt)) => others.named_in(prompt),
+                (Some(others), Some(prompt)) => others.named_in_full(prompt),
                 _ => Vec::new(),
             };
             if can_hear {
@@ -393,11 +394,11 @@ impl Hook<'_> {
                     let files: Vec<String> = work.files.keys().cloned().collect();
                     words.extend(self.held_by_teammates(desk, &ledger, &files));
                 }
-                if let Some(others) = others.filter(|_| is_prompted) {
+                if let (Some(others), Some(prompt)) = (others, prompt) {
                     let is_told_now = words.iter().any(Word::is_news);
                     let open = others.still_open(&ledger, self.session);
                     let mut about = Vec::from_iter(open.filter(|_| !is_told_now));
-                    if !named.is_empty() {
+                    if others.is_one_named_in(prompt) {
                         about.push(say::a_teammate_is_named());
                     }
                     words.extend(self.new_to_it(&ledger, about));
@@ -475,23 +476,23 @@ impl Hook<'_> {
         let mut is_all_ours = !line.contains('|');
         let mut folder = Some(self.cwd.to_path_buf());
         let mut all_said = Vec::new();
-        let is_alone = commands.len() == 1;
         for command in commands {
             let Some(said) = said_in(command) else {
                 is_all_ours = false;
                 folder = folder.and_then(|folder| folder_after(command, folder));
                 continue;
             };
-            let checkout = folder.as_deref().and_then(Checkout::around);
-            let Some((checkout, said)) = checkout.zip(said) else {
+            let Some(said) = said else {
                 continue;
             };
-            let is_of_a_request = matches!(&said, What::Taken(id) if is_number(id));
-            match commands::addressed(&checkout, said) {
-                Ok((desk, said)) => all_said.push((checkout, desk, said)),
-                // It may be known by the time it runs, and then it is more than an error.
-                Err(_) => is_all_ours &= is_alone && !is_of_a_request,
-            }
+            let checkout = folder.as_deref().and_then(Checkout::around);
+            let addressed = checkout.and_then(|checkout| {
+                let (desk, said) = commands::addressed(&checkout, said).ok()?;
+                Some((checkout, desk, said))
+            });
+            // What goes nowhere yet may go to someone once the commands before it ran.
+            is_all_ours &= addressed.is_some();
+            all_said.extend(addressed);
         }
         let is_let = is_all_ours
             && all_said
@@ -516,6 +517,8 @@ impl Hook<'_> {
     fn needs_no_question(&self, desk: &Desk, said: &What) -> bool {
         let is_told = |key: String| self.is_told(&desk.ledger(), &key);
         match said {
+            // Nobody in the team can be meant by name.
+            What::Kept { person, .. } if person[..] == [ANYONE] => false,
             What::Kept { to, person, .. } if !person.is_empty() => {
                 is_told(say::named_by_the_person(to.clone()))
             }

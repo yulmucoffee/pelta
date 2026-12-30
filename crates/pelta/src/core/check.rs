@@ -84,12 +84,13 @@ pub fn check_in(line: &str) -> Option<String> {
 /// The program of a check and what it is told to do, for someone else to know it by. What follows
 /// may hold a password that looks like any other word.
 pub fn known_by(command: &str) -> String {
+    let is_told = |word: &&str| !word.starts_with('-') && !word.contains('=');
     let mut words = command.split_whitespace();
     let program = words.next().unwrap_or_default();
     let mut known = vec![program];
-    known.extend(words.next().filter(|word| !word.starts_with('-')));
+    known.extend(words.next().filter(is_told));
     if known.last() == Some(&"run") {
-        known.extend(words.next().filter(|word| !word.starts_with('-')));
+        known.extend(words.next().filter(is_told));
     }
     known.join(" ")
 }

@@ -2,7 +2,7 @@
 //! off is work without a session, and a request is work with someone it is put to.
 
 use super::text::{one_line, short_name};
-use super::wire::ANYONE;
+use super::wire::{HandedOver, ANYONE};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -109,6 +109,9 @@ pub struct Work {
     pub resumed: i64,
     /// What was in its files that were not committed, by the name git has for that.
     pub left: BTreeMap<String, String>,
+    pub left_at: i64,
+    /// For which commit, and how many files, git was last asked what was made. Asking takes a while.
+    pub looked_at: (String, usize),
     /// The last commit that its changes went into on this computer.
     pub made: String,
     /// What landed is what was made here, and not someone else's change of the same files.
@@ -124,6 +127,8 @@ pub struct Work {
     pub person: Vec<String>,
     /// The work that goes to them with it.
     pub hands_over: String,
+    /// What it was for, and how it stood, when they were asked. They agree to that, so it stays.
+    pub given: HandedOver,
     pub answer: String,
     pub priority: Priority,
     /// The number of its issue on GitHub, or 0, and the repository the issue is in.

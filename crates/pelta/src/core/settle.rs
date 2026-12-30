@@ -186,18 +186,21 @@ fn look(work: &mut Work, left: Option<&Pending>, takes_the_rest: bool, now: i64)
     let is_changed = !files.is_empty();
     if !is_changed && !work.was_seen && left.is_some() && now - work.at < UNTIL_CHANGED {
         // One command may change a file, commit it and push it.
-        if made(work, &work.folder, &work.branch).is_none() {
-            return;
+        match newly_made(work, left_here) {
+            Some(made) => work.made = made,
+            None => return,
         }
     }
     work.uncommitted = uncommitted.len();
     work.is_committed = !committed.is_empty();
-    let loose: Vec<&str> = uncommitted.iter().map(|file| file.as_str()).collect();
-    let left_now = git::contents(&work.folder, &loose);
-    if let Some(made) = made(work, &work.folder, &work.branch) {
+    if let Some(made) = newly_made(work, left_here) {
         work.made = made;
     }
-    work.left = left_now;
+    if work.left_at != work.at || uncommitted.is_empty() {
+        let loose: Vec<&str> = uncommitted.iter().map(|file| file.as_str()).collect();
+        work.left = git::contents(&work.folder, &loose);
+        work.left_at = work.at;
+    }
     if is_changed {
         work.was_seen = true;
         work.tip.clone_from(&left_here.commit);
@@ -208,6 +211,14 @@ fn look(work: &mut Work, left: Option<&Pending>, takes_the_rest: bool, now: i64)
     }
     work.files = files;
     work.unseen.clear();
+}
+
+fn newly_made(work: &mut Work, left_here: &Pending) -> Option<String> {
+    let here = (left_here.commit.clone(), work.touched.len());
+    if std::mem::replace(&mut work.looked_at, here.clone()) == here {
+        return None;
+    }
+    made(work, &work.folder, &work.branch)
 }
 
 /// The last commit on this branch that this work's changes went into. One made while no agent was at

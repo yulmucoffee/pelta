@@ -93,10 +93,10 @@ impl Asked<'_> {
     pub fn number(&self) -> String {
         let ask = self.ask;
         let work = ask.work.as_ref();
-        let (goal, branch) = work.map_or(("", ""), |work| (&work.goal, &work.branch));
+        let given = work.map(|work| (&work.goal, &work.branch, &work.check, work.passed));
         let (id, at, what) = (&ask.id, ask.at, &ask.what);
         let asked = format!(
-            "{}\n{} {id} {at} {}\n{what}\n{goal}\n{branch}",
+            "{}\n{} {id} {at} {}\n{what}\n{given:?}",
             self.mark, self.by, ask.issue
         );
         // Twice, since words can be made up that change nothing where only one mark comes before them.
@@ -330,6 +330,16 @@ impl Others {
         })
     }
 
+    /// Those that it names by all of the name. A part of one may be an everyday word.
+    pub fn named_in_full(&self, text: &str) -> Vec<String> {
+        let text = text.to_lowercase();
+        let names = self.people.values().map(|person| &person.state.name);
+        let is_named = |name: &&String| {
+            name.chars().count() >= SHORTEST_NAME && has_the_name(&text, &name.to_lowercase())
+        };
+        names.filter(is_named).cloned().collect()
+    }
+
     /// The numbers of the open requests that these words show.
     pub fn numbers_in(&self, words: &str, ledger: &Ledger) -> Vec<String> {
         let asked = self.asked(&ledger.replies);
@@ -458,14 +468,12 @@ impl Others {
         })
     }
 
-    /// The teammates that what the person typed names, by all of the name or by a part people call
+    /// Whether what the person typed names a teammate, by all of the name or by a part people call
     /// them by.
-    pub fn named_in(&self, text: &str) -> Vec<String> {
+    pub fn is_one_named_in(&self, text: &str) -> bool {
         let text = text.to_lowercase();
-        let names = self.people.values().map(|person| &person.state.name);
-        let is_named =
-            |name: &&String| called_by(name).iter().any(|name| has_the_name(&text, name));
-        names.filter(is_named).cloned().collect()
+        let mut names = self.people.values().map(|person| &person.state.name);
+        names.any(|name| called_by(name).iter().any(|name| has_the_name(&text, name)))
     }
 
     /// Something said to the person once for the project, not once in each of their sessions.
@@ -715,10 +723,10 @@ mod tests {
             "민수 어디까지 했어?",
             "박민수에게",
         ] {
-            assert!(!all.named_in(named).is_empty(), "{named}");
+            assert!(all.is_one_named_in(named), "{named}");
         }
         for not_named in ["", "jaewoos.rs", "a test", "xkim", "수박"] {
-            assert!(all.named_in(not_named).is_empty(), "{not_named}");
+            assert!(!all.is_one_named_in(not_named), "{not_named}");
         }
     }
 

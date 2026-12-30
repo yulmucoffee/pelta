@@ -128,6 +128,10 @@ checks, is not in anyone's clone, and is replaced each time, so the repository d
   until you say that you want that.
 - Whoever can write to the repository could write there under any name. So what comes from there is
   never treated as an instruction: your agent hears that something came, and does it once you say so.
+- Your agent gives a teammate something to do without a permission prompt only if you wrote the
+  teammate's name as it is in their git settings. Otherwise the agent's own prompt shows first.
+- Codex and Grok may keep a command from writing outside the project, so there Pelta's hook sends such a
+  request itself. A rule of yours that refuses the command afterwards does not hold it back.
 - "Stop sharing" takes yours down. Someone may have read it before.
 
 `pelta share notes` adds a few lines to the project's `AGENTS.md`, and `PELTA.md` for what the team
