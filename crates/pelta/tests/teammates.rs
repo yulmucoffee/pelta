@@ -515,6 +515,16 @@ fn of_work_in_several_repositories_only_its_topic_and_the_files_here_leave() {
     assert!(told(&said).ends_with("2m ago: coupons"), "{said}");
     let line = "Pelta: Minsu is changing the same file, src/pay.ts: \"coupons\"";
     assert!(seen(&said).ends_with(line), "{said}");
+
+    here.pelta(&[
+        "goal",
+        "Take coupons there too",
+        "--topic",
+        "Own-Billing coupons",
+    ]);
+    minsu.exchanges();
+    assert!(sent(&minsu).to_string().contains("src/pay.ts"));
+    assert!(!world.all_that_left().to_lowercase().contains("own-billing"));
 }
 
 #[test]

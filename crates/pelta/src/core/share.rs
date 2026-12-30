@@ -734,7 +734,7 @@ fn mine(ledger: &Ledger, sharing: &Sharing, others: &Others, name: String, at: i
         work: work
             .into_iter()
             .take(MOST_WORK)
-            .map(|work| shared(work, sharing.since, at))
+            .map(|work| shared(ledger, work, sharing.since, at))
             .collect(),
         asks: asks
             .map(|work| Ask {
@@ -752,18 +752,25 @@ fn mine(ledger: &Ledger, sharing: &Sharing, others: &Others, name: String, at: i
     }
 }
 
-fn shared(work: &Work, since: i64, at: i64) -> Shared {
+fn shared(ledger: &Ledger, work: &Work, since: i64, at: i64) -> Shared {
     // The project's `.env` may name a secret now that it did not when this was said.
     let secrets = Secrets::of(&work.folder);
     let said = |words: &str| match work.said > since {
         true => secrets.hide(words),
         false => String::new(),
     };
+    // An agent may make the topic of work in several projects out of their names.
+    let topic = work.topic.to_lowercase();
+    let mut others = ledger
+        .beside
+        .values()
+        .map(|other| other.name.to_lowercase());
+    let names_another = work.is_across && others.any(|name| topic.contains(&name));
     Shared {
         agent: work.agent.clone(),
         branch: work.branch.clone(),
         goal: said(if work.is_across { "" } else { &work.goal }),
-        topic: said(&work.topic),
+        topic: said(if names_another { "" } else { &work.topic }),
         blocked: said(if work.is_across { "" } else { &work.blocked }),
         stage: match work.state {
             Of::Working if at - work.at < TURN => Stage::Working,

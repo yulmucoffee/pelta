@@ -165,6 +165,14 @@ pub fn note(
             ..
         } => {
             let others = of_the_same(desk, session, &goal, &topic);
+            // First, since what teammates are told goes by which others there are.
+            let mut all = vec![here];
+            all.extend(
+                others
+                    .iter()
+                    .map(|(desk, work)| Beside::of(desk, &work.folder)),
+            );
+            join(&all, true)?;
             for (other, work) in &others {
                 let first = |own: &str, said: &str| match own {
                     "" => said.to_string(),
@@ -186,23 +194,16 @@ pub fn note(
                 topic,
                 blocked,
                 is_across: !others.is_empty(),
-            })?;
-            let mut all = vec![here];
-            all.extend(
-                others
-                    .iter()
-                    .map(|(desk, work)| Beside::of(desk, &work.folder)),
-            );
-            join(&all, true)
+            })
         }
         What::Brought {
             ref id, ref from, ..
         } => {
             let there = Desk::named(&from.desk).ok_or("this computer names no home folder")?;
             let (id, from) = (id.clone(), from.clone());
+            join(&[here, from], true)?;
             add(said)?;
-            there.add(&line(What::Moved(id)))?;
-            join(&[here, from], true)
+            there.add(&line(What::Moved(id)))
         }
         What::Joined(all) => join(&all, false),
         What::Parted(named) => part(&here, &named),
