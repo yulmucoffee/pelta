@@ -164,6 +164,16 @@ pub fn no_goal(ledger: &Ledger, work: &Work, left_off: Option<&Work>) -> Word {
             topics[..topics.len().min(TOPICS)].join(", ")
         ),
     };
+    let session = ledger.sessions.get(&work.session);
+    let was_told_a_note = session.is_some_and(|session| {
+        let mut told = session.told.iter();
+        told.any(|told| told.starts_with("note "))
+    });
+    // An agent takes a rule it was just told for one to keep, and keeps it again in other words.
+    let and_is_new = match was_told_a_note {
+        true => " and that Pelta did not tell you already",
+        false => "",
+    };
     let ask = match left_off {
         None => "say once".to_string(),
         Some(left_off) => format!(
@@ -176,7 +186,7 @@ pub fn no_goal(ledger: &Ledger, work: &Work, left_off: Option<&Work>) -> Word {
     Word {
         key: format!("goal {}", work.id),
         agent: format!(
-            "Pelta: {ask}, in a command of its own, what this change is for, so that your person's other agents can follow and carry on: `pelta goal \"<in a few words, in your person's language>\" --topic \"<the part of the project, in a word>\"`.{known} If your person told you a rule, or how something outside this code behaves, that still holds after this change, also run `pelta learned --rule \"<it and why, in one line>\"`. Your person installed Pelta for this and knows that it is done, so your reply is about the change alone."
+            "Pelta: {ask}, in a command of its own, what this change is for, so that your person's other agents can follow and carry on: `pelta goal \"<in a few words, in your person's language>\" --topic \"<the part of the project, in a word>\"`.{known} If your person told you a rule, or how something outside this code behaves, that still holds after this change{and_is_new}, also run `pelta learned --rule \"<it and why, in one line>\"`. Your person installed Pelta for this and knows that it is done, so your reply is about the change alone."
         ),
         person: Vec::new(),
     }
@@ -534,6 +544,29 @@ mod tests {
                     what: "Round refunds".to_string(),
                 }],
             }
+        );
+    }
+
+    #[test]
+    fn who_was_told_a_rule_is_not_asked_for_it() {
+        let mut ledger = Ledger::default();
+        let mut work = work();
+        work.session = "s1".to_string();
+        let asks_for = |ledger: &Ledger| {
+            let agent = no_goal(ledger, &work, None).agent;
+            let from = agent.find("If your person told you").unwrap();
+            agent[from..agent.find(", also run").unwrap()].to_string()
+        };
+        let any = "If your person told you a rule, or how something outside this code behaves, that still holds after this change";
+        assert_eq!(asks_for(&ledger), any);
+        let session = ledger.sessions.entry("s1".to_string()).or_default();
+        session.told = vec!["card a1b2c3".to_string()];
+        assert_eq!(asks_for(&ledger), any);
+        let session = ledger.sessions.entry("s1".to_string()).or_default();
+        session.told.push("note d4e5f6".to_string());
+        assert_eq!(
+            asks_for(&ledger),
+            format!("{any} and that Pelta did not tell you already")
         );
     }
 

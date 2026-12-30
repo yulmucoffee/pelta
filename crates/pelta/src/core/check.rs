@@ -57,8 +57,11 @@ const CHECKERS: &[&str] = &[
 /// The part of a shell line that checks something, without where it runs and where its output goes,
 /// so that the same check reads the same however it was called.
 pub fn check_in(line: &str) -> Option<String> {
-    line.split(['\n', ';', '|'])
+    line.split(['\n', ';'])
         .flat_map(|part| part.split("&&"))
+        .flat_map(|part| part.split("||"))
+        // What comes after a pipe reads what the first one says.
+        .filter_map(|part| part.split('|').next())
         .find_map(|part| {
             let words: Vec<&str> = part
                 .split_whitespace()
@@ -134,6 +137,7 @@ mod tests {
             "cd app && npm test 2>&1 | tail -20",
             "CI=1 npm test > out.txt; echo $?",
             "time npm test",
+            "ls dist || npm test",
         ] {
             assert_eq!(check_in(line).as_deref(), Some("npm test"), "{line}");
         }
@@ -142,6 +146,7 @@ mod tests {
             Some("./gradlew build")
         );
         for line in [
+            "cat ~/.grok/log.jsonl | python3 -m json.tool | head",
             "ls -la",
             "git status",
             "cat package.json | grep npm",
