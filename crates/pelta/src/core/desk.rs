@@ -190,15 +190,27 @@ pub fn note_question(session: &str, desks: &[Desk]) {
     }
 }
 
-/// Whether that was asked just now, of these and no others. Nobody can use it a second time.
-pub fn take_question(session: &str, desks: &[Desk]) -> bool {
-    let Some(file) = question(session) else {
-        return false;
+#[derive(PartialEq, Clone, Copy)]
+pub enum Asked {
+    Never,
+    /// Of other projects than these, too long ago, or the answer was used.
+    OfOthers,
+    OfThese,
+}
+
+/// Whether that was asked just now, of these and no others. The answer is good for one command. What
+/// is left of it then says to the next in the same line that it was used.
+pub fn take_question(session: &str, desks: &[Desk]) -> Asked {
+    let Some(file) = question(session).filter(|file| file.exists()) else {
+        return Asked::Never;
     };
     let (names, at): (Vec<String>, i64) = read(&file);
-    let is_gone = std::fs::remove_file(file).is_ok();
+    let is_used = write(&file, &(Vec::<String>::new(), now())).is_ok();
     let is_of_these = desks.iter().map(Desk::name).eq(names);
-    is_gone && is_of_these && (0..=JUST_ASKED).contains(&(now() - at))
+    match is_used && is_of_these && (0..=JUST_ASKED).contains(&(now() - at)) {
+        true => Asked::OfThese,
+        false => Asked::OfOthers,
+    }
 }
 
 /// Something else happened in this session, so whatever was asked was refused or is done. Returns the
