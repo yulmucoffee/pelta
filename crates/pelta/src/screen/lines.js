@@ -40,20 +40,20 @@ function joined(tasks) {
 
 /** Where a task stands on the page, where its line ends and what is there. */
 function placed(task, now) {
-  const status = statusOf(task), isDone = ['merged', 'dropped'].includes(task.state) || (task.state === 'direct' && !task.live);
-  if (isDone) return { ...task, place: 'done', end: task.last, mark: task.state === 'dropped' ? 'drop' : 'done' };
+  const status = statusOf(task), isDone = ['merged', 'dropped', 'reverted'].includes(task.state) || (task.state === 'direct' && !task.live);
+  if (isDone) return { ...task, place: 'done', end: task.last, mark: ['dropped', 'reverted'].includes(task.state) ? 'drop' : 'done' };
   if (needsMe(task)) return { ...task, place: 'asks', end: Math.max(task.last, status === 'issue' ? failedAt(task) : 0), mark: status === 'issue' ? 'fail' : 'ask' };
   if (status === 'working') return { ...task, place: 'working', end: now };
   return { ...task, place: task.state === 'open' && task.last >= todayFrom(now) ? 'working' : 'stopped', end: task.last };
 }
 const allTasks = (projects, now) => projects.flatMap((project) => { const all = tasksOf(project, now); return isTogether() ? joined(all) : all; }).map((task) => placed(task, now)).filter((task) => task.end >= farFrom(now));
 
-/** What needs someone, then what is under way, then what is done: by day, or by week when there are many days. */
-function sectionsOf(tasks, isInView, isNow, span) {
+/** What needs someone, then what is under way where the page ends, then what is done: by day, or by week when there are many days. */
+function sectionsOf(tasks, isInView, isEndInView, isNow, span) {
   const of = (place) => tasks.filter((task) => task.place === place);
   const asks = of('asks').sort((a, b) => ASKED.indexOf(statusOf(a)) - ASKED.indexOf(statusOf(b)) || b.last - a.last);
-  const working = of('working').filter((task) => isNow || isInView(task)).sort((a, b) => b.start - a.start);
-  const done = of('done').filter(isInView).sort((a, b) => b.end - a.end);
+  const working = [...of('working').filter((task) => isNow || isInView(task)), ...of('done').filter((task) => isInView(task) && !isEndInView(task))].sort((a, b) => b.start - a.start);
+  const done = of('done').filter((task) => isInView(task) && isEndInView(task)).sort((a, b) => b.end - a.end);
   const dateOf = ({ end }) => (span === TODAY ? 0 : span === MONTH ? mondayOf(end) : dayOf(end)), dates = Map.groupBy(done, dateOf);
   const most = done.length > ROOM ? Math.max(LEAST, Math.floor(ROOM / dates.size)) : ROOM;
   return [cut('asks', asks, Infinity), cut('working', working, ROOM), ...[...dates].map(([date, some]) => ({ ...cut(`done ${date}`, some, most), date }))].filter((section) => section.tasks.length);
@@ -118,9 +118,7 @@ function beganAt(day, worked) {
 
 /** Hours nobody worked in take next to no room, however many they are, so that lines are long. */
 const FIRST_IDLE = 0.25, IDLE = 0.002;
-/** Hours of work that a page holds at least. A day that has just begun would be drawn out by itself. */
-const FEWEST = 8;
-function workScales(now, worked) {
+function workSum(now, worked) {
   const first = farFrom(now), edges = [first], sums = [0];
   let wasIdle = false;
   for (let at = first; at < now; at += HOUR) {
@@ -129,15 +127,12 @@ function workScales(now, worked) {
     sums.push(sums.at(-1) + ((until - at) / HOUR) * (isIdle ? (wasIdle ? IDLE : FIRST_IDLE) : 1));
     wasIdle = isIdle;
   }
-  const sum = (t) => {
+  return (t) => {
     if (t < first) return (t - first) / HOUR;
     const i = Math.min(Math.floor((t - first) / HOUR), edges.length - 2);
     return mix(sums[i], sums[i + 1], clamp((t - edges[i]) / (edges[i + 1] - edges[i]), 0, 1));
   };
-  const all = sums.at(-1);
-  return SPANS.map((days, span) => {
-    const hours = Math.max(all - sum(span === TODAY ? todayFrom(now) : dayOf(now, 1 - days)), Math.min(FEWEST, all));
-    return Object.assign((t) => 1 - (all - sum(t)) / hours, { hours });
-  });
 }
+/** What each span has to hold when it ends at `end`, so that a page is full of its own days and no others. */
+const roomsOf = (sum, end) => SPANS.map((days, span) => sum(end) - sum(span === TODAY ? todayFrom(end - MINUTE) : dayOf(end - MINUTE, 1 - days)));
 const yearScale = (now) => (t) => Math.min((t - yearFrom(now)) / (now - yearFrom(now)), 1);

@@ -29,6 +29,8 @@ case "$5 $6" in
   "GET repos/laf/shop/pulls?state=open&"*) cat open ;;
   "GET repos/laf/shop/pulls/"*) n=${6#*pulls/}; cat "pull-$(echo "${n%%\?*}" | tr / -)" || exit 1 ;;
   "GET repos/laf/shop/commits/"*) cat checks ;;
+  "GET repos/laf/shop/compare/"*...0003*) echo '{"status":"diverged"}' ;;
+  "GET repos/laf/shop/compare/"*...0005*) echo '{"status":"ahead"}' ;;
   "GET repos/laf/shop/pulls?state=all&head=laf:"*) n=${6#*laf:}; cat "pulls-$(echo "${n%%&*}" | tr / -)" || exit 1 ;;
   "GET orgs/laf/issue-fields") cat fields 2>/dev/null || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; } ;;
   "POST repos/laf/shop/issues") echo '{"number":12}' ;;
@@ -710,42 +712,62 @@ fn a_pull_request_that_is_over_does_not_wait_on_the_page() {
     world.on_github("pulls-receipt", over(2, &replaced, Value::Null));
     world.on_github("timeline-2", mention("laf/shop"));
     commit("moved", "Count the stock");
-    world.on_github("pulls-moved", over(3, "0000", Value::Null));
+    world.on_github("pulls-moved", over(3, "0003", Value::Null));
+    commit("caught-up", "Weigh a parcel");
+    world.on_github(
+        "pulls-caught-up",
+        over(5, "0005", json!("2026-01-02T03:04:05Z")),
+    );
     commit("open", "Print a label");
     world.on_github("pulls-open", json!([{"number": 4, "state": "open"}]));
     world.git(&["checkout", "-q", "main"]);
 
-    let address = world.says(&["show", "--print"]);
-    let (host, path) = address.trim()["http://".len()..].split_once('/').unwrap();
-    let mut events = TcpStream::connect(host).unwrap();
-    write!(events, "GET /{path}events HTTP/1.1\r\nHost: {host}\r\n\r\n").unwrap();
-    let mut shown = BufReader::new(events)
-        .lines()
-        .map_while(Result::ok)
-        .filter_map(|line| serde_json::from_str::<Value>(line.strip_prefix("data: ")?).ok())
-        .map(|page| {
-            let tasks = page["projects"][0]["work"]["tasks"]
-                .as_array()
-                .unwrap()
-                .clone();
-            let state = |title: &str| {
-                let task = tasks.iter().find(|task| task["title"] == title);
-                task.map(|task| task["state"].as_str().unwrap().to_string())
-            };
-            [
-                "Change the logo",
-                "Send receipts",
-                "Count the stock",
-                "Print a label",
-            ]
-            .map(state)
-        });
-    let states = |of: [&str; 4]| of.map(|state| Some(state.to_string()));
-    assert_eq!(shown.next(), Some(states(["open"; 4])));
+    let mut shown = world.tasks_on_the_page().map(|tasks| {
+        let state = |title: &str| {
+            let task = tasks.iter().find(|task| task["title"] == title);
+            task.map(|task| task["state"].as_str().unwrap().to_string())
+        };
+        [
+            "Change the logo",
+            "Send receipts",
+            "Count the stock",
+            "Print a label",
+            "Weigh a parcel",
+        ]
+        .map(state)
+    });
+    let states = |of: [&str; 5]| of.map(|state| Some(state.to_string()));
+    assert_eq!(shown.next(), Some(states(["open"; 5])));
     assert_eq!(
         shown.next(),
-        Some(states(["dropped", "merged", "open", "open"]))
+        Some(states(["dropped", "merged", "open", "open", "merged"]))
     );
+}
+
+#[test]
+fn my_pull_request_is_on_the_page_without_its_branch_here() {
+    let world = World::new();
+    world.starts();
+    world.passes(10 * 60);
+    let mut mine = an_open_pull(7, "kim", "OWNER");
+    let date = "--date=format-local:%Y-%m-%dT%H:%M:%SZ";
+    let now = git(&world.shop, &["log", "-1", "--format=%cd", date]);
+    mine["created_at"] = json!(now.trim());
+    mine["updated_at"] = json!(now.trim());
+    world.has_open(vec![mine, an_open_pull(8, "jaewoo", "MEMBER")]);
+    world.on_github("pull-7", json!({"mergeable_state": "clean"}));
+    world.on_github("pull-7-reviews", json!([]));
+    let mine = json!({"number": 7, "state": "open", "head": {"sha": "a1"}});
+    world.on_github("pulls-coupon", json!([mine]));
+
+    let mut pages = world.tasks_on_the_page();
+    let titles = |tasks: Vec<Value>| -> Vec<String> {
+        let open = tasks.iter().filter(|task| task["state"] == "open");
+        open.map(|task| task["title"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(pages.next().map(titles), Some(vec![]));
+    assert_eq!(pages.next().map(titles), Some(vec!["Take a coupon".into()]));
 }
 
 fn an_open_pull(number: u64, by: &str, who: &str) -> Value {
@@ -761,6 +783,21 @@ fn an_open_pull(number: u64, by: &str, who: &str) -> Value {
 }
 
 impl World {
+    fn tasks_on_the_page(&self) -> impl Iterator<Item = Vec<Value>> {
+        let address = self.says(&["show", "--print"]);
+        let (host, path) = address.trim()["http://".len()..].split_once('/').unwrap();
+        let mut events = TcpStream::connect(host).unwrap();
+        write!(events, "GET /{path}events HTTP/1.1\r\nHost: {host}\r\n\r\n").unwrap();
+        BufReader::new(events)
+            .lines()
+            .map_while(Result::ok)
+            .filter_map(|line| serde_json::from_str::<Value>(line.strip_prefix("data: ")?).ok())
+            .map(|page| {
+                let tasks = page["projects"][0]["work"]["tasks"].as_array();
+                tasks.unwrap().clone()
+            })
+    }
+
     fn has_open(&self, pulls: Vec<Value>) {
         for pull in &pulls {
             let files = json!([

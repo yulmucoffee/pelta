@@ -14,6 +14,7 @@ mod work;
 
 use crate::core::desk::{self, now};
 use crate::core::faces::{self, Faces};
+use crate::core::open;
 use crate::core::pulls::Pulls;
 use crate::core::{agent, apart, init};
 use hidden::Hidden;
@@ -51,6 +52,7 @@ const LOGOS: [(&str, &str); 5] = [
         include_str!("logos/antigravity.svg"),
     ),
 ];
+const AT_ONCE: usize = 8;
 const LOOK: Duration = Duration::from_millis(500);
 /// Commits are not in the records, so the repositories are looked at this often too.
 const REPOSITORIES_FOR: Duration = Duration::from_secs(15);
@@ -271,16 +273,16 @@ impl Asking {
             self.not_before = Some(Instant::now() + REPOSITORIES_FOR);
             let (mut pulls, waiting) = repositories.to_ask(now());
             let (mut faces, unseen) = (repositories.faces.clone(), repositories.unseen());
-            if !waiting.is_empty() || !unseen.is_empty() {
-                self.under_way = Some(std::thread::spawn(move || {
-                    let was_answered = pulls.ask(&waiting).is_ok();
-                    // How work stands is not kept back for a picture.
-                    if waiting.is_empty() {
-                        faces.ask(&unseen);
-                    }
-                    (pulls, faces, was_answered)
-                }));
-            }
+            let desks = repositories.desks();
+            self.under_way = Some(std::thread::spawn(move || {
+                desks.chunks(AT_ONCE).for_each(open::beside);
+                let was_answered = pulls.ask(&waiting).is_ok();
+                // How work stands is not kept back for a picture.
+                if waiting.is_empty() {
+                    faces.ask(&unseen);
+                }
+                (pulls, faces, was_answered)
+            }));
         }
         false
     }
@@ -495,6 +497,7 @@ fn drawn(work: &work::Work) -> Value {
         work::State::Merged => "merged",
         work::State::Direct => "direct",
         work::State::Dropped => "dropped",
+        work::State::Reverted => "reverted",
     };
     json!({
         "tasks": work.tasks.iter().map(|task| json!({

@@ -73,6 +73,11 @@ impl Repositories {
         (self.pulls.clone(), self.pulls.due(waiting))
     }
 
+    pub fn desks(&self) -> Vec<Desk> {
+        let desks = self.read.values().filter_map(|read| read.desk.clone());
+        desks.collect()
+    }
+
     pub fn unseen(&self) -> Vec<Person> {
         let mut people = Vec::new();
         for read in self.read.values() {

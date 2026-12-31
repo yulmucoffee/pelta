@@ -240,7 +240,8 @@ fn ask(of: &Waiting, me: &str) -> Result<(Fate, Option<Pull>), String> {
         .into_iter()
         .filter_map(|pull| Some((time(&pull["closed_at"])?, pull)))
         .max_by_key(|(at, _)| *at);
-    let Some((at, pull)) = last.filter(|(_, pull)| pull["head"]["sha"] == *of.tip) else {
+    let Some((at, pull)) = last.filter(|(_, pull)| hub.went_into(&of.tip, &pull["head"]["sha"]))
+    else {
         return Ok((Fate::Open, None));
     };
     let number = pull["number"].as_u64().unwrap_or_default();
@@ -271,6 +272,17 @@ fn ask(of: &Waiting, me: &str) -> Result<(Fate, Option<Pull>), String> {
 }
 
 impl Hub {
+    /// Someone may have added to the branch on GitHub, such as what was new in the main branch.
+    fn went_into(&self, tip: &str, head: &Value) -> bool {
+        let head = head.as_str().unwrap_or_default();
+        let path = self.path(&format!("/compare/{tip}...{head}?per_page=1"));
+        let is_before = || {
+            self.asks("GET", &path, None)
+                .is_ok_and(|how| how["status"] == "ahead")
+        };
+        !tip.is_empty() && (tip == head || is_before())
+    }
+
     fn open_pull(&self, pull: &Value, me: &str) -> Result<Pull, String> {
         let is_me = |who: &Value| {
             let login = who["login"].as_str().unwrap_or_default();

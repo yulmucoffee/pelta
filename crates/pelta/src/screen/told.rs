@@ -1,5 +1,6 @@
 use crate::core::checkout::Checkout;
 use crate::core::desk::Desk;
+use crate::core::open::{Open, Pull};
 use crate::core::team::Others;
 use crate::core::wire::{known_as, Shared, Stage as Progress};
 use crate::core::work::{id_of, Kind, Note};
@@ -14,6 +15,8 @@ pub use crate::core::work::{State as Stage, Work as Job};
 pub struct Told {
     pub mine: Records,
     pub mates: Vec<Mate>,
+    /// The open pull requests of whoever is signed in to GitHub, from wherever they came.
+    pub pulls: Vec<Pull>,
     pub desk: String,
     pub beside: Vec<String>,
 }
@@ -32,15 +35,20 @@ pub struct Records {
     pub is_for: BTreeMap<String, [String; 2]>,
 }
 
-pub type Written = [Option<SystemTime>; 3];
+pub type Written = [Option<SystemTime>; 4];
 
 pub fn desk(folder: &Path) -> Option<Desk> {
     Desk::of(&Checkout::around(folder)?).filter(|desk| desk.at.is_dir())
 }
 
 pub fn written(desk: &Desk) -> Written {
-    [desk.journal(), desk.ledger_file(), Others::file(desk)]
-        .map(|file| file.metadata().and_then(|meta| meta.modified()).ok())
+    let files = [
+        desk.journal(),
+        desk.ledger_file(),
+        Others::file(desk),
+        Open::file(desk),
+    ];
+    files.map(|file| file.metadata().and_then(|meta| meta.modified()).ok())
 }
 
 impl Told {
@@ -57,6 +65,8 @@ impl Told {
         });
         let mut work = desk.past();
         work.extend(ledger.work);
+        let mut pulls = Open::of(desk).pulls;
+        pulls.retain(|pull| pull.is_mine);
         Told {
             mine: Records {
                 work,
@@ -64,6 +74,7 @@ impl Told {
                 is_for: is_for.unwrap_or_default(),
             },
             mates: mates(desk),
+            pulls,
             desk: desk.name(),
             beside,
         }

@@ -166,13 +166,13 @@ const endNow = (now) => (state.span === YEAR ? now : state.end ?? now);
 /** What the data says, whatever part of it is looked at. */
 function gather() {
   const now = Date.now() / 1000, worked = workedHours(D.projects);
-  return { now, worked, tasks: allTasks(D.projects, now), year: yearsOf(D.projects, now), scales: [...workScales(now, worked), yearScale(now)] };
+  return { now, worked, tasks: allTasks(D.projects, now), year: yearsOf(D.projects, now), sum: workSum(now, worked), yearly: yearScale(now) };
 }
 /** Puts a row to every task in view. `span` is between two spans while it is being changed by hand. */
-function arrange(span = state.span) {
+function arrange(span = state.span, rooms = roomsAt(endNow(scene.now))) {
   const { now, tasks, year } = scene, isYear = state.span === YEAR, opened = D.projects.find(({ folder }) => folder === state.open);
   if (!opened) state.open = null;
-  const left = scaled(endNow(now), span) - 1, right = left + measured / reach(), isIn = (from, to) => scaled(to, span) >= left && scaled(from, span) <= right, isNow = isIn(now, now), isInView = (task) => isIn(task.start, task.end) && scaled(task.end, span) > left + 12 / reach();
+  const end = endNow(now), isNow = end === now, left = scaled(end, span, rooms) - 1, isInView = (task) => task.start < end && scaled(task.end, span, rooms) > left + 12 / reach();
   const isShown = (task) => (!opened || task.project === opened) && (!state.who || !isTogether() || isYear || task.place === 'asks' || task.people.includes(state.who));
   const at = new Map(), labels = [], put = (label, y) => { labels.push({ ...label, y }); at.set(`label ${label.key}`, { y, o: 1 }); if (label.task) at.set(label.key, { y, o: 1 }); };
   let y = 0;
@@ -181,7 +181,7 @@ function arrange(span = state.span) {
     for (const task of isFolded ? own.slice(0, YEARS) : own) { put({ key: task.id, task }, y + 20); y += GAP; }
     if (over > 1) { put({ key: 'more years', unfolds: 'years', title: isFolded ? T.fold(over) : T.less }, y + 20); y += GAP; }
   } else {
-    sectionsOf(tasks.filter(isShown), isInView, isNow, span < 0.5 ? TODAY : Math.round(span)).forEach(({ key, date, tasks: some, over, isFolded }, i, all) => {
+    sectionsOf(tasks.filter(isShown), isInView, (task) => task.end <= end, isNow, span < 0.5 ? TODAY : Math.round(span)).forEach(({ key, date, tasks: some, over, isFolded }, i, all) => {
       const gap = key === 'asks' ? ASK_GAP : GAP, isFirstDone = date !== undefined && all[i - 1]?.date === undefined;
       put({ key: `head ${key}`, head: date === undefined ? T.places[key] : date ? (isFirstDone ? T.doneOn(dateName(date, span)) : dateName(date, span)) : T.places.done }, y + 14);
       y += HEAD;
@@ -195,7 +195,7 @@ function arrange(span = state.span) {
   Object.assign(scene, { opened, at, labels, stopped, empty: !labels.length });
 }
 
-const seen = { at: new Map(), labels: new Map(), span: TODAY, end: null, covered: 0 };
+const seen = { at: new Map(), labels: new Map(), span: TODAY, end: null, rooms: null, covered: 0 };
 let course = null, frame = 0;
 
 function move(ms) {
@@ -208,7 +208,8 @@ function move(ms) {
   for (const [key, it] of to) if (!from.has(key)) from.set(key, seen.at.size ? { y: it.y, o: 0 } : it);
   for (const label of scene.labels) seen.labels.set(label.key, label);
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  course = { from, to, span: [seen.span, state.span], end: [seen.end ?? scene.now, endNow(scene.now)], covered: [seen.covered, $('side').hidden ? 0 : $('side').offsetWidth + 24], start: performance.now(), ms: still ? 0 : ms };
+  const end = endNow(scene.now), rooms = roomsAt(end);
+  course = { from, to, span: [seen.span, state.span], end: [seen.end ?? scene.now, end], rooms: [seen.rooms ?? rooms, rooms], covered: [seen.covered, $('side').hidden ? 0 : $('side').offsetWidth + 24], start: performance.now(), ms: still ? 0 : ms };
   cancelAnimationFrame(frame);
   step(performance.now());
 }
@@ -220,6 +221,7 @@ function step(time) {
   }
   seen.span = mix(...course.span, k);
   seen.end = mix(...course.end, k);
+  seen.rooms = course.rooms[0].map((room, i) => mix(room, course.rooms[1][i], k));
   seen.covered = mix(...course.covered, k);
   if (done === 1) {
     for (const key of seen.at.keys()) if (!scene.at.has(key)) seen.at.delete(key);
@@ -233,30 +235,32 @@ function step(time) {
 let measured = 0;
 /** What the panel leaves of the timeline. */
 const widthOf = () => measured - seen.covered;
-const reach = () => measured - AFTER_NOW;
-const nowX = () => reach() - seen.covered;
-function scaled(t, span = seen.span) {
-  const i = Math.min(Math.floor(span), YEAR - 1);
-  return mix(scene.scales[i](t), scene.scales[i + 1](t), span - i);
+/** Where the time that a page ends at stands. */
+const reach = () => widthOf() - AFTER_NOW;
+const roomsAt = (end) => roomsOf(scene.sum, end);
+function scaled(t, span = seen.span, rooms = seen.rooms) {
+  const i = Math.min(Math.floor(span), YEAR - 1), since = scene.sum(scene.now) - scene.sum(t), of = (at) => (at === YEAR ? scene.yearly(t) : 1 - since / rooms[at]);
+  return mix(of(i), of(i + 1), span - i);
 }
 let origin = {};
 function X(t) {
-  if (origin.scene !== scene || origin.end !== seen.end || origin.span !== seen.span || origin.wide !== widthOf()) origin = { scene, end: seen.end, span: seen.span, wide: widthOf(), x: nowX(), reach: reach(), along: scaled(seen.end) };
-  return origin.x + origin.reach * (scaled(t) - origin.along);
+  if (origin.scene !== scene || origin.end !== seen.end || origin.span !== seen.span || origin.rooms !== seen.rooms || origin.wide !== widthOf()) origin = { scene, end: seen.end, span: seen.span, rooms: seen.rooms, wide: widthOf(), reach: reach(), along: scaled(seen.end) };
+  return origin.reach * (1 + scaled(t) - origin.along);
 }
 
-function timeOf(value, span) {
-  let low = farFrom(scene.now), high = scene.now;
+function between(low, high, isBefore) {
   for (let i = 0; i < 32; i++) {
     const middle = (low + high) / 2;
-    if (scaled(middle, span) < value) low = middle; else high = middle;
+    if (isBefore(middle)) low = middle; else high = middle;
   }
   return high;
 }
-const timeAt = (x) => timeOf(scaled(seen.end) + (x - nowX()) / reach());
-function endFor(t, x, span = seen.span) {
-  const least = scaled(farFrom(scene.now), span) + nowX() / reach(), value = scaled(t, span) + (nowX() - x) / reach();
-  return value >= 1 || least >= 1 ? null : timeOf(Math.max(value, least), span);
+const timeAt = (x) => between(farFrom(scene.now), scene.now, (t) => X(t) < x);
+const placeAt = (t, end, span, rooms = roomsAt(end)) => reach() * (1 + scaled(t, span, rooms) - scaled(end, span, rooms));
+const firstEnd = (span) => dayOf(farFrom(scene.now), SPANS[Math.min(Math.round(span), MONTH)]);
+/** The end of the page that has `t` at `x`. While the timeline is held, `rooms` are those it had. */
+function endFor(t, x, span, rooms) {
+  return placeAt(t, scene.now, span, rooms) >= x ? null : between(firstEnd(span), scene.now, (end) => placeAt(t, end, span, rooms) > x);
 }
 const roomFor = (px) => clamp((widthOf() - X(scene.now) - px) / 24, 0, 1);
 
@@ -326,7 +330,7 @@ function dayName(day) {
 const dateName = (date, span) => (span < MONTH - 0.5 ? dayName(date) : T.days(date, Math.min(dayOf(date, 6), scene.now)));
 
 function axis() {
-  const labels = [], wide = widthOf(), end = Math.min(X(scene.now), Math.max(nowX(), wide - AFTER_NOW)), hourWide = reach() / scene.scales[TODAY].hours;
+  const labels = [], wide = widthOf(), end = Math.min(X(scene.now), reach()), hourWide = reach() / seen.rooms[TODAY];
   const add = (span, t, text) => {
     const o = clamp(1 - Math.abs(seen.span - span) * 2, 0, 1);
     if (o > 0) labels.push({ key: `${span} ${text} ${Math.round(t)}`, x: Math.max(X(t), 0), text, span, o });
@@ -336,7 +340,7 @@ function axis() {
   // The latest is named first, so of two days in one place it is the later that shows.
   for (const day of days) {
     const began = beganAt(day, scene.worked);
-    if (began === null || X(dayOf(day, 1)) < 0) continue;
+    if (began === null || X(dayOf(day, 1)) < 1) continue;
     for (const span of [TODAY, 1, 2]) add(span, began, dayName(day));
     if (!days.some((other) => other < day && mondayOf(other) === mondayOf(day) && beganAt(other, scene.worked) !== null)) add(MONTH, began, monthDay(day));
   }
@@ -368,7 +372,7 @@ function logOf(project, task) {
     // One piece of work is often committed under the same words again and again.
     if (!isIts(one, entry.person) || said.has(words)) return;
     said.add(words);
-    entries.push({ key: `${i} ${entry.at}`, at: entry.at, agent: entry.agent, model: entry.agent && one.model, person: entry.person, icon: { merged: 'done', dropped: 'drop' }[entry.state], text: entry.title });
+    entries.push({ key: `${i} ${entry.at}`, at: entry.at, agent: entry.agent, model: entry.agent && one.model, person: entry.person, icon: { merged: 'done', dropped: 'drop', reverted: 'drop' }[entry.state], text: entry.title });
   });
   for (const { task: at, name, at: when } of releases) {
     const one = tasks[at];
@@ -486,7 +490,7 @@ function header() {
   $('mates').classList.toggle('one', Boolean(state.who));
   $('span').value = state.span;
   const still = state.span === YEAR;
-  $('before').disabled = still || scaled(endNow(scene.now), state.span) <= scaled(farFrom(scene.now), state.span) + nowX() / reach() + 0.001;
+  $('before').disabled = still || endNow(scene.now) <= firstEnd(state.span);
   $('after').disabled = still || !state.end;
   $('today').disabled = still || !(state.end || state.head);
 }
@@ -557,7 +561,7 @@ function hoverAt(event) {
   const { task, key } = row, { left, right } = lineOf(task), isOnLine = !label && x >= Math.max(left, 0) - 4 && x <= right + 13;
   if (!isOnLine) return { row: key };
   if (task.year) return { row: key, x, y, task, text: labelText(task), time: '' };
-  return { row: key, x, y, task, text: [task.title, statusOf(task) === 'issue' && troublesOf(task.works || [task]), task.why].filter(Boolean).join('\n'), time: task.end === scene.now ? T.since(when(task.start)) : range(task.start, task.end) };
+  return { row: key, x, y, task, text: [task.title, statusOf(task) === 'issue' && troublesOf(task.works || [task]), task.mark === 'drop' && T.work[task.state], task.why].filter(Boolean).join('\n'), time: task.end === scene.now ? T.since(when(task.start)) : range(task.start, task.end) };
 }
 const labelText = (task) => (task.since ? T.since(monthDay(task.since)) : `${monthDay(task.start)}–${monthDay(task.last)}`);
 function hover(found) {
@@ -587,14 +591,15 @@ function hold(span, end) {
   state.end = end;
   clearTimeout(settling);
   const were = String([...scene.at.keys()]);
-  arrange(span);
+  arrange(span, seen.rooms);
   const isChanged = were !== String([...scene.at.keys()]);
   if (isChanged) move(240);
   course.span = [span, span];
   course.end = [seen.end, seen.end];
+  course.rooms = [seen.rooms, seen.rooms];
   if (isChanged) aside(); else draw();
 }
-const drag = (px) => hold(seen.span, endFor(seen.end, nowX() + px));
+const drag = (px) => hold(seen.span, endFor(seen.end, reach() + px, seen.span, seen.rooms));
 const settle = (change = {}) => { settling = setTimeout(() => choose(change, 320), STILL); };
 
 function point(t) {
@@ -603,26 +608,20 @@ function point(t) {
 }
 function endWith(head, span, end) {
   if (!head) return end;
-  const x = nowX() + reach() * (scaled(head, span) - scaled(end ?? scene.now, span));
-  return isSeen(x) ? end : endFor(head, nowX() / 2, span);
+  return isSeen(placeAt(head, end ?? scene.now, span)) ? end : endFor(head, reach() / 2, span);
 }
-function lastDay() {
-  const span = state.span === YEAR ? state.near : state.span;
-  return dayOf(state.end ? timeOf(scaled(state.end, span) + (widthOf() - nowX()) / reach(), span) - MINUTE : scene.now);
-}
-const endOn = (day, span) => (day >= dayOf(scene.now) ? null : endFor(dayOf(day, 1), widthOf(), span));
 
 function look(span) {
   if (span === YEAR) return choose({ span }, 800);
   const { head } = state, held = head && state.span !== YEAR && isSeen(X(head));
-  const end = !state.end ? endWith(head, span, null) : held ? endFor(head, X(head), span) : endOn(lastDay(), span);
+  const end = !state.end ? endWith(head, span, null) : held ? endFor(head, X(head), span) : Math.max(state.end, firstEnd(span));
   choose({ span, near: span, end }, 560 + 80 * Math.abs(span - state.span));
 }
 /** A day nobody worked on has no width to stop at. */
 function page(way) {
-  let day = dayOf(lastDay(), way * SPANS[state.span]);
+  let day = dayOf(endNow(scene.now) - MINUTE, way * SPANS[state.span]);
   while (beganAt(day, scene.worked) === null && day > farFrom(scene.now) && day < scene.now) day = dayOf(day, way);
-  choose({ end: endOn(day, state.span) });
+  choose({ end: day >= dayOf(scene.now) ? null : Math.max(dayOf(day, 1), firstEnd(state.span)) });
 }
 
 function zoom(by, x) {
@@ -631,7 +630,7 @@ function zoom(by, x) {
     return;
   }
   const t = timeAt(x), span = clamp(seen.span + by, TODAY, YEAR - 0.6), next = span > YEAR - 0.8 ? YEAR : Math.min(Math.round(span), MONTH);
-  hold(span, endFor(t, x, span));
+  hold(span, endFor(t, x, span, seen.rooms));
   const near = Math.min(next, MONTH);
   settle({ span: next, near, end: endFor(t, x, near) });
 }

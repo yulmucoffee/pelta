@@ -52,6 +52,7 @@ pub struct Pull {
     is_draft: bool,
     pub branch: String,
     tip: String,
+    pub began: i64,
     pub at: i64,
     pub files: Vec<String>,
     pub altered: Vec<Altered>,
@@ -76,9 +77,13 @@ pub fn name(number: u64) -> String {
 }
 
 impl Open {
+    pub fn file(desk: &Desk) -> PathBuf {
+        desk.at.join("open.json")
+    }
+
     pub fn of(desk: &Desk) -> Open {
         match is_wanted(desk) {
-            true => desk::read(&desk.at.join("open.json")),
+            true => desk::read(&Open::file(desk)),
             false => Open::default(),
         }
     }
@@ -138,7 +143,7 @@ fn patches(desk: &Desk, number: u64) -> PathBuf {
 }
 
 pub fn forget(desk: &Desk) {
-    let _ = std::fs::remove_file(desk.at.join("open.json"));
+    let _ = std::fs::remove_file(Open::file(desk));
     let _ = std::fs::remove_dir_all(desk.at.join("open"));
 }
 
@@ -196,7 +201,7 @@ fn exchange(desk: &Desk, every: i64, is_all_wanted: bool) -> Option<()> {
             }
         });
     }
-    let written = desk::write(&desk.at.join("open.json"), &open).ok();
+    let written = desk::write(&Open::file(desk), &open).ok();
     // The person may have turned it off while GitHub was asked.
     if !is_wanted(desk) {
         forget(desk);
@@ -287,6 +292,7 @@ fn read(pull: &Value, me: &str, place: &str) -> Option<Pull> {
             String::new()
         },
         tip: head["sha"].as_str()?.to_string(),
+        began: time(&pull["created_at"]).unwrap_or_default(),
         at: time(&pull["updated_at"]).unwrap_or_default(),
         by,
         is_mine,

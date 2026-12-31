@@ -22,6 +22,7 @@ pub enum State {
     Merged,
     Direct,
     Dropped,
+    Reverted,
 }
 
 #[derive(Debug, Clone)]
@@ -205,11 +206,16 @@ impl History {
             .collect()
     }
 
-    /// The branches teammates say they are on that were not fetched.
+    /// The branches of my pull requests, and those teammates say they are on, that were not fetched.
     pub fn elsewhere<'a>(&'a self, told: &'a Told, now: i64) -> impl Iterator<Item = &'a str> {
         let jobs = told.mates.iter().flat_map(|mate| &mate.records.work);
-        jobs.filter(move |job| job.is_under_way() && now - job.at < WAITS)
-            .map(|job| job.branch.as_str())
+        let jobs = jobs.filter(|job| job.is_under_way());
+        let jobs = jobs.map(|job| (job.branch.as_str(), job.at));
+        let pulls = told.pulls.iter();
+        let pulls = pulls.map(|pull| (pull.branch.as_str(), pull.at));
+        jobs.chain(pulls)
+            .filter(move |(_, at)| now - at < WAITS)
+            .map(|(branch, _)| branch)
             .filter(|branch| self.branches.is_of_its_own(branch))
             .filter(|branch| !self.branches.shared.contains_key(*branch))
     }
@@ -296,6 +302,18 @@ impl History {
         tell(&mut tasks, &told.mine, None, self.since);
         for mate in &mates {
             tell(&mut tasks, &mate.records, Some(&mate.name), self.since);
+        }
+        for pull in &told.pulls {
+            let is_here = self.branches.shared.contains_key(&pull.branch)
+                || tasks.iter().any(|task| task.branch == pull.branch);
+            if !is_here && pulls.pull(&waiting(&pull.branch, "")).is_some() {
+                tasks.push(Task {
+                    title: pull.title.clone(),
+                    at: vec![pull.began, pull.at],
+                    branch: pull.branch.clone(),
+                    ..Task::default()
+                });
+            }
         }
         for task in tasks.iter_mut().filter(|task| task.state == State::Open) {
             let tip = task.tip.clone().unwrap_or_default();
@@ -806,7 +824,7 @@ fn take_back(tasks: &mut Vec<Task>) {
             .filter(|task| task.title == title && task.at[0] <= before)
             .max_by_key(|task| task.at[0]);
         if let Some(task) = found {
-            task.state = State::Dropped;
+            task.state = State::Reverted;
             gone.push(at);
         }
     }
@@ -1200,7 +1218,7 @@ mod tests {
         repo.commit(200, "Revert \"Round the total (#3)\" (#4)", Some(CLAUDE));
         assert_eq!(
             drawn(&repo.read()),
-            ["Round the total, Dropped, claude, 300-300"]
+            ["Round the total, Reverted, claude, 300-300"]
         );
     }
 
