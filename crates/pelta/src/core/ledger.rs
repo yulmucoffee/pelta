@@ -232,10 +232,15 @@ impl Ledger {
                 topic,
                 blocked,
                 is_across,
+                with,
             } => {
                 self.part_ways(line, goal);
                 let work = self.begin(line);
                 work.is_across |= is_across;
+                // Something else is not done together because what came before it was.
+                if !with.is_empty() || (!goal.is_empty() && work.goal != *goal) {
+                    work.with.clone_from(with);
+                }
                 if !goal.is_empty() {
                     work.goal.clone_from(goal);
                     work.said = line.at;
@@ -688,6 +693,7 @@ mod tests {
             topic: String::new(),
             blocked: None,
             is_across: false,
+            with: String::new(),
         }
     }
 

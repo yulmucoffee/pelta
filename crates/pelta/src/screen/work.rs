@@ -128,7 +128,7 @@ struct Task {
     why: String,
     job: Option<String>,
     branch: String,
-    is_for: String,
+    is_for: [String; 2],
     same: usize,
     pull: Option<Pull>,
     failures: Vec<(i64, Vec<String>)>,
@@ -936,8 +936,9 @@ fn tell(tasks: &mut Vec<Task>, told: &Records, person: Option<&str>, since: i64)
     }
 }
 
-/// Open work is one task when it is for the same issue or request, or on the same branch. Titles say
-/// too little: two people name the same work differently, and other work alike.
+/// Open work is one task when it is for the same issue or request, when one of the two said that it
+/// is, or on the same branch. Titles say too little: two people name the same work differently, and
+/// other work alike.
 fn join(tasks: &mut [Task]) {
     let mut known: HashMap<String, usize> = HashMap::new();
     for at in 0..tasks.len() {
@@ -947,8 +948,10 @@ fn join(tasks: &mut [Task]) {
         }
         let task = &tasks[at];
         let issue = task.pull.as_ref().map_or(0, |pull| pull.issue);
+        let [known_as, is_for] = task.is_for.clone();
         let names = [
-            task.is_for.clone(),
+            known_as,
+            is_for,
             match issue {
                 0 => String::new(),
                 issue => format!("#{issue}"),
@@ -1310,7 +1313,7 @@ mod tests {
     fn open_work_for_one_issue_or_on_one_branch_is_one_task_and_a_like_name_is_not_enough() {
         let task = |title: &str, is_for: &str, issue: u64, branch: &str| Task {
             title: title.to_string(),
-            is_for: is_for.to_string(),
+            is_for: [format!("me {title}"), is_for.to_string()],
             branch: branch.to_string(),
             pull: (issue != 0).then(|| Pull {
                 issue,
@@ -1322,11 +1325,12 @@ mod tests {
         let mut tasks = [
             task("Round down", "#12", 0, ""),
             task("Test the total", "", 0, "round"),
-            task("Round down", "", 0, "other"),
+            task("Round it down", "", 0, "other"),
             task("Refunds", "", 12, "round"),
+            task("Lower the refund", "me Refunds", 0, ""),
         ];
         join(&mut tasks);
-        assert_eq!(tasks.map(|task| task.same), [0, 0, 2, 0]);
+        assert_eq!(tasks.map(|task| task.same), [0, 0, 2, 0, 0]);
     }
 
     #[test]

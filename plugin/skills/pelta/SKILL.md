@@ -16,6 +16,7 @@ it is told stays on this computer, unless your person shares the project with th
 | something kept for later | `pelta later "<what>"`, with `--after <id>` when it waits for something listed |
 | another agent to look at something | `pelta ask <agent> "<what, and how it can tell that it is done>"` |
 | something done or answered by a teammate | `pelta ask <name> "<what, and how they can tell that it is done>"`, with `--with <id>` to hand over work that `pelta status` lists |
+| to do together what a teammate has begun | `pelta goal "<your part of it>" --with <id>`, with the id that `pelta status` begins its line with |
 | something done by whoever in the team takes it first | `pelta ask team "<what>"` |
 | one of those to be urgent, or to be able to wait | add `--priority urgent` or `--priority low`. Only when they say so: do not ask, and do not guess |
 | one of those to be an issue on GitHub | add `--issue new`, or `--issue <number>` for one that is there |

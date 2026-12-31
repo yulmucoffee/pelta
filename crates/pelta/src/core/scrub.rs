@@ -314,11 +314,13 @@ pub fn clean(what: What, folder: &Path) -> What {
             topic,
             blocked,
             is_across,
+            with,
         } => What::Goal {
             goal: brief(goal, GOAL),
             topic: brief(topic, TOPIC),
             blocked: blocked.map(|why| brief(why, GOAL)),
             is_across,
+            with,
         },
         What::Learned { id, kind, line } => What::Learned {
             id,

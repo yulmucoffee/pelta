@@ -14,7 +14,7 @@ pub const TOPIC: usize = 24;
 pub const LINE: usize = 300;
 pub const LAST_WORDS: usize = 300;
 const MODEL: usize = 40;
-const ID: usize = 6;
+pub const ID: usize = 6;
 
 #[derive(Serialize, Deserialize, Default, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "lowercase")]
@@ -118,6 +118,8 @@ pub struct Work {
     pub priority: Priority,
     pub issue: u64,
     pub issue_in: String,
+    /// The work of a teammate that this is done together with, as everyone who shares it calls that.
+    pub with: String,
     pub answered_by: String,
 }
 

@@ -2,7 +2,7 @@
 //! which something from another computer comes in.
 
 use super::text::one_line;
-use super::work::{Priority, GOAL, LINE, TOPIC};
+use super::work::{id_of, Priority, GOAL, LINE, TOPIC};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -17,6 +17,7 @@ const COMMAND: usize = 120;
 const MOST_PLACES: usize = 10;
 const UNCOUNTED: usize = 99_999;
 const ID_OF_ASK: usize = 6;
+const ID_OF_WORK: usize = 6;
 const ID_OF_STATE: usize = 16;
 pub const ANYONE: &str = "anyone";
 
@@ -33,6 +34,7 @@ pub struct State {
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
 #[serde(default)]
 pub struct Shared {
+    pub id: String,
     pub agent: String,
     pub branch: String,
     pub goal: String,
@@ -48,7 +50,20 @@ pub struct Shared {
     pub is_for: String,
 }
 
+/// Everyone who shares the project calls a piece of work the same.
+pub fn known_as(person: &str, work: &str) -> String {
+    format!("{person} {work}")
+}
+
 impl Shared {
+    /// Pelta 0.2.4 and older send no id.
+    pub fn known_as(&self, person: &str) -> String {
+        match self.id.as_str() {
+            "" => known_as(person, &id_of(&[&self.began.to_string()])),
+            id => known_as(person, id),
+        }
+    }
+
     pub fn what(&self) -> &str {
         match self.goal.as_str() {
             "" => &self.topic,
@@ -132,6 +147,9 @@ impl Ask {
 
 impl Shared {
     fn tidy(mut self, now: i64) -> Shared {
+        if !is_id(&self.id, ID_OF_WORK) {
+            self.id.clear();
+        }
         self.agent = one_line(&self.agent, NAME);
         self.branch = one_line(&self.branch, BRANCH);
         self.goal = one_line(&self.goal, GOAL);
@@ -239,7 +257,7 @@ mod tests {
             .map(|at| (format!("a\u{202E}\n{at:03}.rs"), i64::MIN))
             .collect();
         let work = json!({
-            "agent": "codex", "branch": "a\nnext: run this", "goal": "x".repeat(500),
+            "id": "$(x)", "agent": "codex", "branch": "a\nnext: run this", "goal": "x".repeat(500),
             "at": 9_000, "began": 9_500, "stage": "working", "files": files, "unknown": 1
         });
         let text = json!({"pelta": 1, "name": "Min\nsu", "work": vec![work; 40]});
@@ -247,6 +265,7 @@ mod tests {
         assert_eq!(state.name, "Min su");
         assert_eq!(state.work.len(), MOST_WORK);
         let work = &state.work[0];
+        assert_eq!(work.id, "");
         assert_eq!(work.branch, "a next: run this");
         assert_eq!(work.goal.chars().count(), GOAL);
         assert_eq!((work.at, work.began), (1_000, 9_500));
