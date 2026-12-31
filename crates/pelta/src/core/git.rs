@@ -470,19 +470,21 @@ pub fn contents(cwd: &Path, files: &[&str]) -> BTreeMap<String, String> {
 pub fn is_what_landed(cwd: &Path, branch: &str, made: &str, landed: &str, files: &[&str]) -> bool {
     let main = main_branch(cwd, branch).unwrap_or_else(|| "HEAD".to_string());
     let is_there = text(cwd, &["merge-base", "--is-ancestor", made, &main]).is_some();
-    let mut args = vec!["--literal-pathspecs", "diff", "--quiet", made, landed, "--"];
+    let mut args = vec!["--literal-pathspecs", "diff", "--quiet"];
+    args.extend(["--no-ext-diff", "--no-textconv", made, landed, "--"]);
     args.extend(files);
     is_there || text(cwd, &args).is_some()
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
-    use std::os::unix::fs::PermissionsExt;
 
+    #[cfg(unix)]
     #[test]
     fn looking_at_a_repository_runs_none_of_its_hooks() {
+        use std::os::unix::fs::PermissionsExt;
         let root = std::env::temp_dir().join(format!("hooks-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
         let run = |args: &[&str]| {
@@ -515,5 +517,39 @@ mod tests {
         let ran = root.join("ran").exists();
         fs::remove_dir_all(&root).unwrap();
         assert!(!ran);
+    }
+
+    #[test]
+    fn telling_whether_a_change_landed_runs_no_program_the_repository_names() {
+        let root = std::env::temp_dir().join(format!("landed-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let run = |args: &[&str]| {
+            let done = Command::new("git")
+                .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
+                .args(args)
+                .current_dir(&root)
+                .output()
+                .unwrap();
+            assert!(done.status.success(), "{done:?}");
+            String::from_utf8_lossy(&done.stdout).trim().to_string()
+        };
+        run(&["init", "-q", "-b", "main"]);
+        fs::write(root.join("a.txt"), "one").unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-qm", "First"]);
+        run(&["checkout", "-qb", "side"]);
+        fs::write(root.join("a.txt"), "two").unwrap();
+        run(&["commit", "-qam", "Second"]);
+        run(&["checkout", "-q", "main"]);
+        fs::write(root.join(".gitattributes"), "*.txt diff=shown\n").unwrap();
+        run(&["config", "diff.shown.textconv", "touch ran; cat"]);
+        run(&["config", "diff.external", "touch ran; true"]);
+        run(&["config", "diff.trustExitCode", "true"]);
+
+        let (made, landed) = (run(&["rev-parse", "side"]), run(&["rev-parse", "main"]));
+        let is_the_same = is_what_landed(&root, "side", &made, &landed, &["a.txt"]);
+        let ran = root.join("ran").exists();
+        fs::remove_dir_all(&root).unwrap();
+        assert!(!ran && !is_the_same);
     }
 }
