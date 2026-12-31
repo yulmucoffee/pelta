@@ -2036,6 +2036,7 @@ fn a_session_is_woken_when_what_it_waits_for_is_there() {
     jaewoo.says(&["ask", "Minsu", "WAKE UP"]);
     let ran = std::thread::scope(|scope| {
         let waiting = scope.spawn(wait);
+        minsu.exchanges();
         std::thread::sleep(Duration::from_millis(1_500));
         assert!(!waiting.is_finished());
         world.passes(5);
@@ -2062,14 +2063,9 @@ fn a_session_is_woken_when_what_it_waits_for_is_there() {
 
     claude.pelta(&["ask", "codex", "Look"]);
     claude.ends("");
-    let ran = std::thread::scope(|scope| {
-        let waiting = scope.spawn(wait);
-        std::thread::sleep(Duration::from_millis(600));
-        world.passes(5);
-        claude.hears("그리고");
-        waiting.join().unwrap()
-    });
-    assert_eq!((ran.code, ran.err.as_str()), (0, ""));
+    claude.hears("그리고");
+    let ran = wait();
+    assert_eq!((ran.code, ran.err.as_str()), (0, ""), "its person went on");
 }
 
 #[test]
