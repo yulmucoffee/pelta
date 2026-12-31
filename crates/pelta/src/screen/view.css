@@ -151,8 +151,8 @@ header { display: flex; align-items: flex-start; gap: 24px; padding-bottom: 40px
 #none { position: absolute; left: 8px; top: 20px; margin: 0; color: var(--dim); }
 #folds { display: grid; justify-items: start; padding-top: 24px; }
 #folds .more { position: static; }
-#folds [aria-expanded]::after { content: ''; display: inline-block; width: 5px; height: 5px; margin: 0 4px 3px 8px; border: solid; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
-#folds [aria-expanded=true]::after { margin-bottom: 0; transform: rotate(225deg); }
+#folds [aria-expanded]::after, .row[aria-expanded] .title::after { content: ''; display: inline-block; width: 5px; height: 5px; margin: 0 4px 3px 8px; flex: none; align-self: center; border: solid; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+#folds [aria-expanded=true]::after, .row[aria-expanded=true] .title::after { margin-bottom: 0; transform: rotate(225deg); }
 #stopped { width: 100%; }
 #stopped .entry:hover { background: var(--ground); border-radius: 8px; }
 .gone { display: flex; align-items: center; gap: 16px; min-height: 40px; padding-left: 8px; }

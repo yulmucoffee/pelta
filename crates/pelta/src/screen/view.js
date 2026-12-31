@@ -180,7 +180,7 @@ function arrange(span = state.span) {
   const isInView = (task) => task.parts.some(([from, to]) => isIn(from, to)) || task.marks.some(({ at }) => isIn(at, at)) || (isNow && (task.live || needsMe(task)));
   const at = new Map(), labels = [], boxes = [], rowOf = new Map(), lineUp = narrow ? 24 : 0, gap = narrow ? 56 : 32;
   const put = (label, y) => {
-    labels.push(label);
+    labels.push({ ...label, y: y + lineUp });
     at.set(`label ${label.key}`, { y, o: 1 });
     for (const task of label.task ? [label.task] : label.tasks || []) {
       rowOf.set(task.id, { task, row: label.key });
@@ -192,13 +192,11 @@ function arrange(span = state.span) {
     let y = from;
     group.sections.forEach(({ key, name, tasks, alone, isLine, isUnfolded }, i) => {
       if (i) y += SECTION;
-      if (isLine && !isUnfolded) { put({ key, group, tasks, who: name, unfolds: key }, y); y += gap; }
+      const isShared = isLine || isUnfolded;
+      if (isShared) { put({ key, group, tasks, who: name, unfolds: key, isUnfolded }, y); y += gap; }
       const most = state.unfolded.has(`${key} all`) ? Infinity : ROOM, own = isLine && !isUnfolded ? alone : tasks.slice(0, most);
-      own.forEach((task, n) => { put({ key: task.id, task, group, who: n || (isLine && !isUnfolded) ? '' : name }, y); y += gap; });
-      if (!isUnfolded) return;
-      if (tasks.length > own.length) { put({ key: `${key} all`, group, title: T.fold(tasks.length - own.length), unfolds: `${key} all` }, y); y += REST_ROW; }
-      put({ key: `${key} less`, group, title: T.less, unfolds: key }, y);
-      y += REST_ROW;
+      own.forEach((task, n) => { put({ key: task.id, task, group, who: n || isShared ? '' : name }, y); y += gap; });
+      if (isUnfolded && tasks.length > own.length) { put({ key: `${key} all`, group, title: T.fold(tasks.length - own.length), unfolds: `${key} all` }, y); y += REST_ROW; }
     });
     return y;
   };
@@ -317,7 +315,7 @@ const waitOf = (task) => (task.year ? null : statusOf(task) || (laterOf(task) &&
 
 function draw() {
   const nowLine = Math.min(X(scene.now), widthOf()), at = seen.at, labels = [...seen.labels.values()], shown = [...seen.tasks.values()].filter(({ task }) => at.has(task.id));
-  const lit = scene.labels.find(({ key }) => key === state.hover?.row)?.key, dim = (id) => dimOf(seen.tasks.get(id).row), dimOf = (key) => (lit && key !== lit ? 0.5 : 1);
+  const lit = scene.labels.find(({ key, isUnfolded }) => key === state.hover?.row && !isUnfolded)?.key, dim = (id) => dimOf(seen.tasks.get(id).row), dimOf = (key) => (lit && key !== lit ? 0.5 : 1);
   const isOf = (one) => !state.who || !isTogether() || one.people.includes(state.who), isLit = (task) => isUnder(task.start, task.end) && isOf(task);
 
   keep($('svg'), shown.flatMap(({ task }) => pathsOf(task, at.get(task.id).y)), () => s('path', {}), (el, { d, task }) => {
@@ -360,7 +358,8 @@ function draw() {
     el.style.cssText = `top:${y}px;opacity:${o * dimOf(label.key) * ((label.tasks || [task]).some((one) => !one || (isOf(one) && isThere(one.project))) ? 1 : ABSENT)}`;
     el.className = `row${label.title ? ' rest' : ''}${(label.tasks || [task]).some((one) => one?.live && !one.year) ? ' live' : ''}${task?.year || label.isProject ? ' year' : ''}${group.isNamed || task?.year || label.isProject ? '' : ' plain'}`;
     el.inert = !scene.at.has(`label ${label.key}`);
-    el.setAttribute('aria-pressed', String(Boolean(scene.opened) && state.row === label.key));
+    el.setAttribute('aria-pressed', String(state.row === label.key));
+    if (label.unfolds && label.tasks) el.setAttribute('aria-expanded', Boolean(label.isUnfolded));
     const text = labelOf(label), sign = signOf(task?.agent, text, group.isNamed);
     if (el.sign === sign) return;
     el.sign = sign;
@@ -533,11 +532,11 @@ const toldOf = (job, title) => [job.goal !== title && h('p', { class: 'goal' }, 
   job.files.length > 0 && h('p', { class: 'fine', title: job.files.join('\n') }, job.files.slice(0, FILES).map(pathOf).join(', ') + (job.files.length > FILES ? T.others(job.files.length - FILES) : '')), job.check && h('p', { class: 'fine' }, h('code', {}, job.check.command), ` ${job.check.passed ? T.passed : T.failed}`)].filter(Boolean);
 /** What is known of the task that was pressed, beside the timeline. It stays while the timeline is moved. */
 function side() {
-  const task = !isPanel() && state.span !== YEAR && state.row && scene.opened?.sections?.flatMap(({ tasks }) => tasks).find(({ id }) => id === state.row);
-  $('side').hidden = !task;
-  $('page').classList.toggle('split', Boolean(task));
-  if (!task) return;
-  const { id: key, works, people, title } = task, status = isCurrent(task) && statusOf(task), parts = [];
+  const found = !isPanel() && state.span !== YEAR && state.row && (scene.opened ? [scene.opened] : scene.week).flatMap((group) => (group.sections || []).flatMap(({ tasks }) => tasks.map((task) => ({ task, group })))).find(({ task }) => task.id === state.row);
+  $('side').hidden = !found;
+  $('page').classList.toggle('split', Boolean(found));
+  if (!found) return;
+  const { task, group } = found, { id: key, works, people, title } = task, status = isCurrent(task) && statusOf(task), parts = [];
   $('shut').replaceChildren(icon(isWhole() ? 'back' : 'shut'));
   $('title').textContent = title;
   $('status').textContent = own(T.waits, status) || own(T.work, task.state) || '';
@@ -558,7 +557,7 @@ function side() {
     if (part.more) return el.replaceChildren(h('button', { class: 'more', 'data-key': part.key }, part.more));
     el.replaceChildren(...[part.agents && h('p', { class: 'by' }, pill(part.person, part.agents), part.status && h('span', {}, T.waits[part.status])), ...part.jobs.flatMap((job) => toldOf(job, title))].filter(Boolean));
   });
-  list($('its-log'), $('its-rest'), `${key} log`, logOf(scene.opened, [task]), ENTRIES);
+  list($('its-log'), $('its-rest'), `${key} log`, logOf(group, [task]), ENTRIES);
 }
 
 /** Of many, those who moved last. */
@@ -669,7 +668,7 @@ function hoverAt(event) {
   const label = event.target.closest?.('.row');
   if (label) return { row: label.dataset.key };
   if (x < 0) return null;
-  const row = scene.labels.find((one) => (one.task || one.tasks) && Math.abs(seen.at.get((one.task || one.tasks[0]).id).y - y) <= 14);
+  const row = scene.labels.find((one) => (one.task || one.tasks) && Math.abs(one.y - y) <= 14);
   if (!row) return null;
   const tasks = row.tasks || [row.task], mark = marksOf(tasks).find((one) => Math.abs(one.x - x) <= 13), partOf = (one) => one.parts.find(([from, to]) => x >= Math.min(X(from), X(to) - SHORTEST) - 4 && x <= X(to) + 4);
   if (mark) return { row: row.key, x: mark.x, y, task: mark.task, text: wordsFor(mark), time: when(mark.at) };
@@ -767,10 +766,13 @@ function choose(change, ms = 560) {
 }
 /** Opening is a step in the browser's history, so its own Back button closes it. */
 function visit(place) {
-  // So that going back is also back to the time that was looked at.
-  if ('end' in place) history.replaceState({ ...HOME, ...history.state, end: state.end }, '');
-  history.pushState({ ...HOME, ...place }, '');
-  arrive(history.state);
+  history.pushState({ ...HOME, ...place, from: history.state }, '');
+  arrive(place);
+}
+function leave() {
+  const { from } = history.state || {};
+  history.replaceState(from, '');
+  arrive(from);
 }
 function arrive(place) {
   scrollTo(0, 0);
@@ -783,7 +785,7 @@ $('gear').setAttribute('aria-label', T.settings);
 $('gear').onclick = () => visit({ settings: true });
 $('back').append(icon('back'));
 $('back').setAttribute('aria-label', T.back);
-$('back').onclick = () => history.back();
+$('back').onclick = leave;
 $('together').onclick = () => choose({ together: !state.together, who: null, ...(state.by === 'agent' && { open: null, row: null }) }, 240);
 $('mates').onclick = ({ target }) => { const key = target.closest('button')?.dataset.key; if (key) choose({ who: key === state.who ? null : key }, 0); };
 $('bys').onclick = ({ target }) => target.dataset.key && choose({ by: target.dataset.key, all: false });
@@ -807,7 +809,7 @@ $('page').addEventListener('click', ({ target }) => {
 $('start').onclick = () => setHidden(true, D.all.map(({ key }) => key).filter((key) => !picked.has(key)));
 $('asks').onclick = ({ target }) => {
   const found = asked().find(({ key }) => key === target.closest('.ask')?.dataset.key);
-  if (found) visit({ by: 'project', open: found.task.project.folder, row: found.key, end: null });
+  if (found && state.row !== found.key) press(found.key, null);
 };
 $('asks-more').onclick = () => unfold('asks');
 $('hidden-more').onclick = () => unfold('hidden');
@@ -815,22 +817,21 @@ $('stopped').addEventListener('click', (event) => {
   const task = scene.stopped.find(({ id }) => id === event.target.closest('.entry')?.dataset.key);
   if (!task) return;
   event.stopPropagation();
-  visit({ by: 'project', open: task.project.folder, row: task.id, end: endFor(task.last, reach() / 2) });
+  if (state.row !== task.id) press(task.id, endFor(task.last, reach() / 2));
 });
 $('boxes').onclick = ({ target }) => { const box = target.closest('.open'); if (box) visit({ open: box.dataset.key }); };
 /** Where the timeline was before the panel, to go back to. */
 let before = null;
-function press(row) {
+function press(row, end = state.end) {
   if (state.row === row) return shut();
   if (!state.row) {
     before = state.end;
     if (isWhole()) history.pushState({ ...HOME, ...history.state, row, isWhole: true }, '');
   }
-  choose({ row }, 320);
+  choose({ row, end }, 320);
 }
 function shut() {
-  if (history.state?.isWhole) return history.back();
-  history.replaceState({ ...HOME, ...history.state, row: null }, '');
+  history.replaceState({ ...HOME, ...history.state, row: null, isWhole: false }, '');
   choose({ row: null, end: before ?? state.end }, 320);
 }
 $('shut').onclick = shut;
@@ -840,8 +841,8 @@ $('names').onclick = ({ target }) => {
   if (!label) return;
   if (label.isProject) visit({ open: label.group.key });
   else if (label.unfolds) unfold(label.unfolds);
-  else if (!scene.opened) visit({ open: label.group.key, ...(!label.task.year && { row: label.key }) });
-  else if (state.span !== YEAR) press(label.key);
+  else if (!label.task.year) press(label.key);
+  else if (!scene.opened) visit({ open: label.group.key });
 };
 const unfold = (key) => { if (!state.unfolded.delete(key)) state.unfolded.add(key); render(320); };
 $('more').onclick = () => choose({ all: !state.all });
@@ -906,7 +907,7 @@ $('time').addEventListener('click', (event) => {
   if (event.target.closest('.now')) choose({ end: null, head: null });
   else if (row) {
     const label = scene.labels.find(({ key }) => key === row);
-    if (!label?.task) unfold(row); else if (scene.opened) press(row); else visit({ open: label.group.key, row });
+    if (!label?.task) unfold(row); else press(row);
   }
   else if (event.target.closest('#lines') && state.span !== YEAR) point(timeAt(clamp(placeOf(event), 0, widthOf())));
 }, true);
@@ -927,7 +928,7 @@ addEventListener('popstate', ({ state: place }) => {
 });
 addEventListener('keydown', ({ key, altKey, ctrlKey, metaKey, target }) => {
   if (!scene || target === $('span') || altKey || ctrlKey || metaKey) return;
-  if (key === 'Escape' && !isAsking()) { if (state.head) choose({ head: null }, 0); else if (!$('side').hidden) shut(); else if (state.open || state.settings) history.back(); }
+  if (key === 'Escape' && !isAsking()) { if (state.head) choose({ head: null }, 0); else if (!$('side').hidden) shut(); else if (state.open || state.settings) leave(); }
   const way = { ArrowLeft: -1, ArrowRight: 1 }[key];
   if (!way || isPanel() || state.span === YEAR) return;
   const t = Math.max((state.head ?? scene.now) + way * SPANS[state.span] * HOUR, farFrom(scene.now));
