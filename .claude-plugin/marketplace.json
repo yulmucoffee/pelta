@@ -9,7 +9,7 @@
         "source": "git-subdir",
         "url": "https://github.com/yulmucoffee/pelta.git",
         "path": "plugin",
-        "sha": "597707cf9813406427eb3e37d12c3f4f2528ed78"
+        "sha": "26a26093f694625d113aee70e3cbfbf45575708c"
       },
       "description": "One memory for all your coding agents: what each works on in a project, where it left off, and what it learned."
     }
