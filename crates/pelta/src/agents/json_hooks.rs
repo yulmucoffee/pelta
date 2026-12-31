@@ -3,6 +3,8 @@
 
 use crate::core::agent::{Event, Moment, Reply};
 use serde_json::{json, Map, Value};
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::time::Duration;
 
@@ -15,6 +17,9 @@ const WAKING: u32 = 8 * 60 * 60;
 
 /// How long a command is taken to have run where the agent does not say.
 const UNTOLD: Duration = Duration::from_secs(2);
+
+/// How much of a transcript is read. A long session's is many megabytes.
+const END_OF_TRANSCRIPT: u64 = 64 * 1024;
 
 /// One thing an agent runs at one of its events.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -211,7 +216,25 @@ pub fn read<'a>(event: &str, input: &'a Value) -> Option<Event<'a>> {
     Some(Event {
         session: text("session_id")?,
         cwd: text("cwd").unwrap_or(""),
+        model: text("model").map(str::to_string),
         moment,
+    })
+}
+
+/// The latest that `find` sees in the lines at the end of the session's transcript.
+pub fn last_in_transcript(input: &Value, find: impl Fn(&Value) -> Option<&str>) -> Option<String> {
+    let file = input
+        .get("transcript_path")
+        .or(input.get("transcriptPath"))?;
+    let mut file = File::open(file.as_str()?).ok()?;
+    let length = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(length.saturating_sub(END_OF_TRANSCRIPT)))
+        .ok()?;
+    let mut end = Vec::new();
+    file.take(END_OF_TRANSCRIPT).read_to_end(&mut end).ok()?;
+    end.rsplit(|b| *b == b'\n').find_map(|line| {
+        let line: Value = serde_json::from_slice(line).ok()?;
+        find(&line).map(str::to_string)
     })
 }
 

@@ -1369,3 +1369,77 @@ fn the_person_says_what_is_one_project_and_what_is_not() {
         assert!(ran.err.contains("\nnext: "), "{args:?} {}", ran.err);
     }
 }
+
+#[test]
+fn a_model_of_the_persons_own_choice_goes_by_its_name() {
+    let world = World::new();
+    let transcript = world.home.join("transcript.jsonl");
+    let answer = |model: &str, is_beside: bool| json!({"type": "assistant", "isSidechain": is_beside, "message": {"model": model}});
+    let signed = |models: &[(&str, bool)]| {
+        let lines = models
+            .iter()
+            .map(|(model, beside)| answer(model, *beside).to_string());
+        let lines: Vec<String> = lines.chain(["{\"type\":\"last-prompt\"}".into()]).collect();
+        std::fs::write(&transcript, "x".repeat(70_000) + "\n" + &lines.join("\n")).unwrap();
+    };
+    let claude = world.claude("c1");
+    let ends = || {
+        claude.hook("Stop", json!({"transcript_path": transcript}));
+        let said = world.person(&["status"]).out;
+        said.lines().find(|line| line.contains("left off")).unwrap()[7..].to_string()
+    };
+    claude.edits("src/pay.ts");
+    signed(&[
+        ("/home/kim/models/Qwen3-Coder-30B.gguf", false),
+        ("other", true),
+        ("<synthetic>", false),
+    ]);
+    assert_eq!(
+        ends(),
+        "Claude Code (Qwen3-Coder-30B) left off on branch main, just now"
+    );
+    // An event that does not tell changes nothing.
+    claude.edits("src/pay.ts");
+    claude.ends("");
+    assert!(world
+        .person(&["status"])
+        .out
+        .contains("Claude Code (Qwen3-Coder-30B) left off"));
+
+    let codex = world.codex("x1");
+    let path = world.shop.join("src/pay.ts");
+    let edit = |model: &str| json!({"model": model, "tool_name": "Write", "tool_input": {"file_path": path, "content": "x"}});
+    let told = codex.told("PreToolUse", edit("openai/gpt-oss-20b"));
+    assert!(
+        told.contains("work that Claude Code (Qwen3-Coder-30B) left off"),
+        "{told}"
+    );
+    assert!(world
+        .person(&["status"])
+        .out
+        .contains("Codex (gpt-oss-20b) at work"));
+    codex.hook("PreToolUse", edit("gpt-5.5"));
+    assert!(world.person(&["status"]).out.contains("Codex at work"));
+
+    claude.edits("src/log.ts");
+    signed(&[("Qwen3", false), ("claude-opus-5-6", false)]);
+    assert!(ends().starts_with("Claude Code left off"));
+}
+
+#[test]
+fn grok_names_its_model_in_its_transcript() {
+    let world = World::new();
+    let grok = Session {
+        agent: "grok",
+        ..world.claude("g1")
+    };
+    let transcript = world.home.join("updates.jsonl");
+    let sent = json!({"params": {"update": {"_meta": {"modelId": "qwen3-coder:30b"}}}});
+    std::fs::write(&transcript, sent.to_string()).unwrap();
+    grok.edits("src/pay.ts");
+    grok.hook("Stop", json!({"transcriptPath": transcript}));
+    assert!(world
+        .person(&["status"])
+        .out
+        .contains("Grok (qwen3-coder:30b) left off"));
+}

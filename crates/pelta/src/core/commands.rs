@@ -369,6 +369,7 @@ pub fn note(
         at: now(),
         agent: agent.to_string(),
         session: session.to_string(),
+        model: None,
         folder: checkout.folder.clone(),
         branch: checkout.branch(),
         told: Vec::new(),
@@ -872,7 +873,7 @@ pub fn status_of(cwd: &Path, file: &str) -> Outcome {
         .filter(|work| work.is_under_way() && work.files.contains_key(&file))
         .filter(|work| !agent::running_this().any(|(_, session)| work.is_on(&session)))
         .map(|work| {
-            let (who, when) = (title(&work.agent), ago(at - work.at));
+            let (who, when) = (work.who(), ago(at - work.at));
             let what = say::named(work);
             format!("{} {who} {}, {when}: {what}", work.id, say::place(work))
         })
@@ -954,7 +955,7 @@ impl Own {
                 State::Yours if open.has_mine_from(&work.branch) => {}
                 State::Yours if !files.is_empty() => self.finished.push(format!(
                     "{line} ({}, {}, {})",
-                    title(&work.agent),
+                    work.who(),
                     ago(at - work.at),
                     some_of(&files, FILES, 0)
                 )),
@@ -994,7 +995,7 @@ fn under_way(some: &[Work]) -> Vec<String> {
         lines.push(format!(
             "{} {} {state} {}, {}",
             work.id,
-            title(&work.agent),
+            work.who(),
             say::place(work),
             ago(at - work.at)
         ));

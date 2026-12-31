@@ -59,6 +59,7 @@ pub struct Reply {
 #[serde(default)]
 pub struct Session {
     pub agent: String,
+    pub model: String,
     pub at: i64,
     /// The work it is at.
     pub work: String,
@@ -74,6 +75,7 @@ pub struct Session {
 #[serde(default)]
 pub struct TookOver {
     pub agent: String,
+    pub model: String,
     pub session: String,
     /// What this session has touched since.
     pub touched: Vec<String>,
@@ -181,6 +183,9 @@ impl Ledger {
         if !line.session.is_empty() {
             let session = self.sessions.entry(line.session.clone()).or_default();
             session.agent.clone_from(&line.agent);
+            if let Some(model) = &line.model {
+                session.model.clone_from(model);
+            }
             session.at = line.at;
             session.told.extend(line.told.iter().cloned());
             let old = session.told.len().saturating_sub(MOST_TOLD);
@@ -388,6 +393,11 @@ impl Ledger {
             }
             What::Crossed(id) => self.end(id, line.at, State::Dropped, ""),
         }
+        let session = self.sessions.get(&line.session);
+        let model = session.map(|session| session.model.clone());
+        if let Some((work, model)) = self.own(line).zip(model) {
+            work.model = model;
+        }
     }
 
     fn stand(&mut self, others: &[Beside], is_one: bool) {
@@ -522,6 +532,7 @@ impl Ledger {
         };
         let before = TookOver {
             agent: work.agent.clone(),
+            model: work.model.clone(),
             session: work.session.clone(),
             touched: Vec::new(),
         };
@@ -565,6 +576,7 @@ impl Ledger {
         };
         if let Some(work) = self.own(line) {
             work.agent = before.agent;
+            work.model = before.model;
             work.session = before.session;
             work.state = State::Yours;
         }

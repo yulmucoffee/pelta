@@ -412,7 +412,7 @@ fn drawn(work: &work::Work) -> Value {
     };
     json!({
         "tasks": work.tasks.iter().map(|task| json!({
-            "agent": task.agent, "person": task.person, "title": task.title, "topic": task.topic, "state": state(task.state),
+            "agent": task.agent, "model": task.model, "person": task.person, "title": task.title, "topic": task.topic, "state": state(task.state),
             "working": task.is_working, "parts": task.parts, "why": task.why, "of": task.job,
         })).collect::<Vec<_>>(),
         "log": work.log.iter().map(|entry| json!({

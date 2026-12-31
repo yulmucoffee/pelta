@@ -40,6 +40,8 @@ pub enum State {
 #[derive(Debug, Clone)]
 pub struct Shown {
     pub agent: Option<String>,
+    /// The model it ran on, where that is not one of the agent's own.
+    pub model: String,
     /// Nobody is named where it is the person at this computer.
     pub person: Option<String>,
     pub title: String,
@@ -121,6 +123,7 @@ struct Task {
     title: String,
     state: State,
     agent: Option<String>,
+    model: String,
     /// Whose it is, as they sign, where it is not mine.
     author: Option<String>,
     person: Option<String>,
@@ -722,6 +725,7 @@ fn done(mut tasks: Vec<Task>, commits: &Commits, since: i64) -> Work {
         }
         work.tasks.push(Shown {
             agent: task.agent.clone(),
+            model: task.model.clone(),
             person: task.person.clone(),
             title: task.title.clone(),
             topic: task.topic.clone().unwrap_or(folder),
@@ -872,6 +876,9 @@ fn say(task: &mut Task, job: &Job, told: &Records) {
     }
     if task.agent.is_none() && !job.agent.is_empty() {
         task.agent = Some(job.agent.clone());
+    }
+    if task.agent.as_ref() == Some(&job.agent) {
+        task.model.clone_from(&job.model);
     }
     task.is_working = Some(job.state == Stage::Working);
     task.why = told.why(job).to_string();

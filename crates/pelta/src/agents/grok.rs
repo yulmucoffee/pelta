@@ -40,6 +40,11 @@ pub fn is_running_this_hook() -> bool {
     std::env::var_os(EVENT).is_some()
 }
 
+/// Its hooks are not told the model. Its transcript names it with each thing its person sends.
+fn model_of(line: &Value) -> Option<&str> {
+    line.pointer("/params/update/_meta/modelId")?.as_str()
+}
+
 impl Agent for Grok {
     fn name(&self) -> &'static str {
         "grok"
@@ -78,8 +83,13 @@ impl Agent for Grok {
     fn is_current(&self, file: &Path) -> bool {
         HOOKS.is_current(file)
     }
+    fn comes_with(&self, model: &str) -> bool {
+        model.starts_with("grok")
+    }
     fn read<'a>(&self, event: &str, input: &'a Value) -> Option<Event<'a>> {
-        json_hooks::read(event, input)
+        let event = json_hooks::read(event, input)?;
+        let model = json_hooks::last_in_transcript(input, model_of);
+        Some(Event { model, ..event })
     }
     fn say(&self, event: &str, reply: Reply) -> Option<Value> {
         json_hooks::say(event, reply, Can::OnlyTell)

@@ -8,7 +8,7 @@ memory: what each is working on, where it left off, and what it learned.
 > priorities, GitHub issues, open pull requests and one project in several repositories.
 
 You keep using Claude Code, Codex and Grok as you do now. There is no account, no server, nothing running
-in the background, and no model that Pelta calls. It is one program of 1.9 MB.
+in the background, and no model that Pelta calls. It is one program of 2.0 MB.
 
 ## What changes for you
 
@@ -199,6 +199,10 @@ asked, as b08b90. Codex is told when your person next speaks to it, so do not wa
 | Claude Code | a plugin, or its hooks | Yes, with real sessions: [measurements](docs/measurements.md#three-real-sessions) |
 | Codex | a plugin, or its hooks | Yes, signed in on a Mac, carrying on from Claude Code: [measurements](docs/measurements.md#codex) |
 | Grok | its hooks | Yes, signed in on a Mac, carrying on from Claude Code: [measurements](docs/measurements.md#grok) |
+
+A model you serve yourself, or any other that is not the agent's own, goes by its name: `Claude Code
+(qwen3-coder:30b)` in what your agents and you read, and a line of its own under "Agents" on the screen. There
+is nothing to set up. Teammates see the agent only.
 
 An agent that has no hooks can still run the commands. `pelta init AGENTS.md` adds a few lines to the
 project's `AGENTS.md` that tell it when. It then looks for itself: it is not told in the moment it

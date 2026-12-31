@@ -17,6 +17,9 @@ pub struct Line {
     pub at: i64,
     pub agent: String,
     pub session: String,
+    /// The model it ran on, or nothing for one of the agent's own. `None` where that is not known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     /// The checkout it happened in. Empty where the event names none.
     #[serde(skip_serializing_if = "is_empty")]
     pub folder: PathBuf,

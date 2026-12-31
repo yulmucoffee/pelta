@@ -32,12 +32,15 @@ after each command, before each change and each file it reads, and at the start 
   request. The target is the program's own work, not a fixed total.
 - On a Mac, with the version before sharing (arm64, macOS 26.7, 300 runs, 2026-12-30) the medians were 1.20, 1.23, 1.36 and 1.50 ms, and
   the slowest 1.72 ms.
+- Claude Code and Grok name the model only in the session's transcript, so the hook reads up to its last
+  64 KB. That took 0.11 ms more with an answer near the end and 0.18 ms with none in reach: medians of
+  600 runs each, taken in turn, 2026-12-31. The rows above are without a transcript.
 - What asks git runs beside the agent, as `pelta tend`, and is not in these numbers.
 - Not measured: a cold first run.
 
 ## Binary size
 
-1.90 MB: `pelta` with the screen's page built in, Linux x86_64, glibc. Release profile:
+2.00 MB: `pelta` with the screen's page built in, Linux x86_64, glibc. Release profile:
 `opt-level = "s"`, fat LTO, one codegen unit, `panic = "abort"`, stripped. With `opt-level = 3` it is a fifth larger, and no
 faster in the runs above.
 
@@ -118,6 +121,17 @@ shows what Codex passes on, not what a model does with it. One run, 2026-12-30, 
   Code's. Checks that ended with 0 and with 1 were written down as passed and as failed.
 - In the run that took the work over Grok could also read Claude Code's own record of its session, and
   did. So this shows that it was told, not that it needed nothing else.
+
+## A model of one's own
+
+Each agent with its model set to a made-up server on the same computer that sends a fixed list of steps
+under the name of a local model. Linux, 2026-12-31. So this shows that the name arrives, not how such a
+model works with Pelta.
+
+- Claude Code 2.1.358 with `ANTHROPIC_BASE_URL` and `--model qwen3-coder:30b`: `pelta status` names it.
+- `codex-cli 0.180.0` with a `model_provider` of its own and `-m gpt-oss:20b`: the same.
+- Grok 1.0.122 with a `base_url` of its own: the name is in its transcript, in the form the test in
+  `scenes.rs` gives Pelta. Pelta itself was not run in it.
 
 ## The screen
 
