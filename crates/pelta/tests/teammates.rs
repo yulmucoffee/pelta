@@ -688,6 +688,31 @@ fn what_a_teammates_agent_takes_out_goes_from_everyone_but_not_what_a_person_sai
 }
 
 #[test]
+fn what_one_does_on_another_computer_is_ones_own_and_no_teammates() {
+    let world = World::new();
+    let (desk, laptop) = (world.person("Minsu"), world.person("laptop"));
+    laptop.git(&["config", "user.name", "Minsu"]);
+    desk.shares();
+    laptop.shares();
+    desk.claude("m1")
+        .pelta(&["learned", "--rule", "Totals are whole won"]);
+    desk.fixes_the_cart();
+    world.passes(120);
+    laptop.exchanges();
+    let status = laptop.says(&["status"]);
+    assert!(
+        status.contains("\nyours on another computer:\n> ") && status.contains(" Minsu, Claude Code at work on branch main, 2m ago: Fix the cart total\n>   changed: src/cart.ts\nteammates, through")
+            && status.contains("\nnobody else shares anything here yet\n"),
+        "{status}"
+    );
+    let rule = &laptop.says(&["learned"])[2..8].to_string();
+    laptop.says(&["learned", "drop", rule]);
+    laptop.exchanges();
+    desk.exchanges();
+    assert_eq!(desk.says(&["learned"]), "nothing was learned here yet\n");
+}
+
+#[test]
 fn a_file_a_teammate_was_at_first_is_told_of_once_and_not_held_back() {
     let world = World::new();
     let (minsu, jaewoo) = (world.person("Minsu"), world.person("Jaewoo"));

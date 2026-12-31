@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::work::Note;
 
 /// A word where words are set apart. Where they are written without a gap, each two letters that
-/// follow one another.
+/// follow one another, and the letter a run begins with.
 fn parts(text: &str) -> BTreeSet<String> {
     let mut parts = BTreeSet::new();
     let lower = text.to_lowercase();
@@ -20,7 +20,11 @@ fn parts(text: &str) -> BTreeSet<String> {
             let letters: Vec<char> = piece.chars().collect();
             match is_plain || letters.len() == 1 {
                 true => drop(parts.insert(piece.to_string())),
-                false => parts.extend(letters.windows(2).map(|two| two.iter().collect())),
+                false => {
+                    parts.extend(letters.windows(2).map(|two| two.iter().collect()));
+                    // Such a word changes its ending with its place in the sentence.
+                    parts.insert(format!("^{}", letters[0]));
+                }
             }
         }
     }
