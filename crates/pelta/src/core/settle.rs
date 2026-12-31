@@ -58,7 +58,11 @@ pub fn settle(ledger: &mut Ledger, now: i64) -> Vec<Work> {
         if !work.files.is_empty() {
             return true;
         }
-        match end(work, somewhere.as_deref()) {
+        let ended = end(work, somewhere.as_deref());
+        if ended != Some(State::Done) && is_put_away(work) {
+            return true;
+        }
+        match ended {
             Some(ended) => {
                 work.state = ended;
                 if work.ended == 0 {
@@ -254,6 +258,12 @@ fn end(work: &mut Work, somewhere: Option<&Path>) -> Option<State> {
     }
     let was_meant = work.was_seen && !work.goal.is_empty();
     was_meant.then_some(State::Dropped)
+}
+
+/// What `git stash` holds was not taken back, and comes back as it went.
+fn is_put_away(work: &Work) -> bool {
+    let files: Vec<&str> = work.touched.keys().map(String::as_str).collect();
+    work.was_seen && git::is_put_away(&work.folder, work.began, &files)
 }
 
 fn changed_at(file: &Path) -> i64 {

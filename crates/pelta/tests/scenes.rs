@@ -804,6 +804,25 @@ fn work_that_is_undone_is_dropped_and_its_agent_asked_why() {
 }
 
 #[test]
+fn work_that_was_put_away_for_a_moment_is_not_dropped() {
+    let world = World::new();
+    let claude = world.claude("c1");
+    claude.edits("src/pay.ts");
+    claude.says(&["goal", "Round refunds"]);
+    let id = id_in(&world.person(&["status"]).out);
+    world.git(&["stash", "-q"]);
+    assert_eq!(
+        world.person(&["status"]).out,
+        format!("{id} Claude Code at work on branch main, just now\n  goal: Round refunds\n")
+    );
+    world.git(&["stash", "pop", "-q"]);
+    assert_eq!(
+        world.person(&["status"]).out,
+        format!("{id} Claude Code at work on branch main, just now\n  goal: Round refunds\n  changed: src/pay.ts (1 not committed)\n")
+    );
+}
+
+#[test]
 fn a_branch_that_was_squashed_and_deleted_is_done() {
     let world = World::new();
     let claude = world.claude("c1");
