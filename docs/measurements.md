@@ -8,6 +8,7 @@ target/release/pelta-probe target/release/pelta 1000   # hook time and binary si
 measure/sessions/run.sh                                # three real Claude Code sessions
 measure/sessions/two-people.sh                         # two people who share a project
 python3 measure/again/run.py                           # whether a failure comes back in the next session
+measure/sessions/names.sh                              # a name that is changed elsewhere
 measure/screen/run.sh                                  # the screen
 ```
 
@@ -18,17 +19,17 @@ after each command, before each change and each file it reads, and at the start 
 
 | What runs | Median | 95th | 99th | Slowest |
 | --- | --- | --- | --- | --- |
-| The program starts and exits (`pelta --version`) | 1.43 ms | 1.81 ms | 2.63 ms | 18.05 ms |
-| The hook before a command that is not Pelta's | 1.57 ms | 1.92 ms | 2.24 ms | 18.13 ms |
-| The hook before a change, in a project with nothing else on record | 1.69 ms | 2.07 ms | 2.38 ms | 4.18 ms |
-| The hook before a change, in a project with 50 pieces of unfinished work and 50 notes | 2.13 ms | 2.67 ms | 3.26 ms | 4.76 ms |
-| The same, shared with 5 teammates who each have 10 pieces of work under way | 2.37 ms | 3.05 ms | 3.72 ms | 4.29 ms |
-| The same, with 50 pull requests open that change 20 files each | 2.32 ms | 2.82 ms | 3.18 ms | 4.80 ms |
+| The program starts and exits (`pelta --version`) | 1.22 ms | 1.42 ms | 1.67 ms | 2.12 ms |
+| The hook before a command that is not Pelta's | 1.28 ms | 1.51 ms | 1.70 ms | 2.06 ms |
+| The hook before a change, in a project with nothing else on record | 1.37 ms | 1.55 ms | 1.79 ms | 2.17 ms |
+| The hook before a change, in a project with 50 pieces of unfinished work and 50 notes | 1.84 ms | 2.27 ms | 2.53 ms | 2.85 ms |
+| The same, shared with 5 teammates who each have 10 pieces of work under way | 2.01 ms | 2.38 ms | 2.79 ms | 3.44 ms |
+| The same, with 50 pull requests open that change 20 files each | 2.34 ms | 2.69 ms | 3.01 ms | 5.50 ms |
 
 - 1,000 runs after 20 warm-up runs. On the same computer the version before this one gave medians of
-  1.44, 1.50, 1.69, 2.05 and 2.25 ms for the first five rows, in 400 runs.
-- Pelta's own work is the difference from the first row: up to 0.9 ms.
-- Linux 6.18 x86_64, 4 virtual cores, release build, 2026-12-30.
+  1.21, 1.24, 1.27, 1.79, 2.03 and 2.20 ms.
+- Pelta's own work is the difference from the first row: up to 1.1 ms.
+- Linux 6.18 x86_64, 4 virtual cores, release build, 2026-12-31.
 - The `check` workflow prints the same rows for Linux, macOS and Windows runners on every pull
   request. The target is the program's own work, not a fixed total.
 - On a Mac, with the version before sharing (arm64, macOS 26.7, 300 runs, 2026-12-30) the medians were 1.20, 1.23, 1.36 and 1.50 ms, and
@@ -41,7 +42,7 @@ after each command, before each change and each file it reads, and at the start 
 
 ## Binary size
 
-2.01 MB: `pelta` with the screen's page built in, Linux x86_64, glibc. Release profile:
+2.07 MB: `pelta` with the screen's page built in, Linux x86_64, glibc. Release profile:
 `opt-level = "s"`, fat LTO, one codegen unit, `panic = "abort"`, stripped. With `opt-level = 3` it is a fifth larger, and no
 faster in the runs above.
 
@@ -113,6 +114,28 @@ program checks whether it does.
   session, with Pelta or without. Pelta saves little there.
 - Claude Code's own memory was off. The project is small and the failures were made up, so this shows that a
   failure can be kept from coming back, not how often that happens in your work.
+
+## A name that is changed elsewhere
+
+Claude Code 2.1.358, non-interactive, Linux, 2026-12-31. `measure/sessions/names.sh` asks for a small function
+that uses a field or a function, in a made-up project of three files. Unfinished work elsewhere has renamed that
+field or given that function another argument: a second agent on its own branch, or an open pull request. The
+two then merge without a conflict, and a few lines run what came of it.
+
+| | Told | Works after the merge |
+| --- | --- | --- |
+| The version before this one, Sonnet 5.6 | 0 of 8 | 0 of 8 |
+| This version, Sonnet 5.6 | 8 of 8 | 8 of 8 |
+| This version, Opus 5.6 | 4 of 4 | 4 of 4 |
+
+- Of a pull request the agent is told that it changes the name, and looks with `pelta status <file>`. Where it may
+  not run that, it cannot: the script allows it.
+- A few of the agents wrote code that takes both forms, and said so.
+- How often it would be told of something: of the pull requests to this repository that were open at the same time,
+  3 of 94 pairs, each one a changed definition that the other uses. This is counted from the changes with the same rules,
+  not from sessions.
+- What changes inside a function whose first line stays the same is not told. Neither is a changed field of a
+  Rust struct or a TypeScript type.
 
 ## Codex
 

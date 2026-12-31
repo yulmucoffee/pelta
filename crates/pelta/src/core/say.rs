@@ -2,6 +2,7 @@
 //! are in one place and tested to the letter.
 
 use super::agent::title;
+use super::altered::Altered;
 use super::issues;
 use super::ledger::{Failed, Ledger};
 use super::open::Pull;
@@ -467,11 +468,15 @@ pub fn held_by_a_teammate(file: &str, name: &str, work: &Shared, more: usize, no
     }
 }
 
-pub fn in_a_pull(pull: &Pull, file: &str) -> Word {
-    let whose = match pull.is_mine {
+fn whose(pull: &Pull) -> String {
+    match pull.is_mine {
         true => "your person's own".to_string(),
         false => format!("{}'s", pull.by),
-    };
+    }
+}
+
+pub fn in_a_pull(pull: &Pull, file: &str) -> Word {
+    let whose = whose(pull);
     let more = match pull.files.len() - 1 {
         0 => String::new(),
         1 => ", along with 1 other file".to_string(),
@@ -490,6 +495,39 @@ pub fn in_a_pull(pull: &Pull, file: &str) -> Word {
             by: (!pull.is_mine).then(|| pull.by.clone()),
             file: file.to_string(),
         }],
+    }
+}
+
+pub fn altered(work: &Work, one: &Altered, now: i64) -> Word {
+    let new: String = one.now.iter().map(|line| format!("+ {line}\n")).collect();
+    Word {
+        key: format!("altered {} {}", work.id, one.name),
+        agent: format!(
+            "Pelta: `{}`, which you use here, is changed in {} by {}, {} ({}), and not in the main branch yet:\n- {}\n{new}Make yours work once both are merged, and tell your person in a line.",
+            one.name,
+            one.file,
+            work.who(),
+            place(work),
+            about(work, now),
+            one.was
+        ),
+        person: Vec::new(),
+    }
+}
+
+/// How is in the words of others, so no hook brings it: the agent asks for it.
+pub fn altered_in_a_pull(pull: &Pull, one: &Altered) -> Word {
+    Word {
+        key: format!("altered {} {}", pull.number, one.name),
+        agent: format!(
+            "Pelta: `{}`, which you use here, is changed in {} by pull request {}. It is {}, open, and not in the main branch. Before you go on, run `pelta status {}`, in a command of its own, to see how. Make yours work once both are merged, and tell your person in a line.",
+            one.name,
+            one.file,
+            pull.number,
+            whose(pull),
+            shell::quoted(&one.file)
+        ),
+        person: Vec::new(),
     }
 }
 

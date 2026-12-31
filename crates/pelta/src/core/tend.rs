@@ -1,4 +1,5 @@
 use super::agent::{self, Moment};
+use super::altered;
 use super::checkout::Checkout;
 use super::desk::{self, now, Desk};
 use super::git;
@@ -39,7 +40,7 @@ pub fn beside(id: &str, event: &str) {
         if at.moment == Moment::Compacted {
             let _ = desk.add(&Hook::of(agent, &at).line(None, What::Compacted));
         }
-        let _ = tend(desk, Duration::ZERO);
+        let _ = tend(desk, Duration::ZERO, at.session);
     }
     share::beside(&at.moment, &desks);
     issues::beside(&desks);
@@ -78,7 +79,7 @@ fn find_changes(hook: &Hook, took: Duration) -> Option<()> {
 
 /// One tends and one waits. A third would only repeat what the waiting one will do, so it stands in
 /// that line no longer than its patience.
-fn tend(desk: &Desk, patience: Duration) -> Result<(), String> {
+fn tend(desk: &Desk, patience: Duration, session: &str) -> Result<(), String> {
     let next = desk.alone("next", patience)?;
     let _tending = desk.alone("tending", PATIENCE)?;
     drop(next);
@@ -97,12 +98,14 @@ fn tend(desk: &Desk, patience: Duration) -> Result<(), String> {
             ledger.read_to = 0;
         }
     }
-    desk.keep(&ledger)
+    desk.keep(&ledger)?;
+    altered::look(desk, &ledger, session);
+    Ok(())
 }
 
 /// Kept if it can be: an agent's sandbox may not let its commands write here.
 pub fn look(desk: &Desk) -> Ledger {
-    if tend(desk, PATIENCE).is_ok() {
+    if tend(desk, PATIENCE, "").is_ok() {
         return desk.ledger();
     }
     let mut ledger = desk.caught_up(true);

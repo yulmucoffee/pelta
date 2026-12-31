@@ -3,6 +3,7 @@
 //! the journal, adds a line to the journal, and starts no other program.
 
 use super::agent::{self, Agent, Event, Moment, Reply};
+use super::altered;
 use super::check::{check_in, says_it_failed};
 use super::checkout::Checkout;
 use super::commands;
@@ -34,6 +35,7 @@ const MOST_FROM_BESIDE: usize = 6;
 const MOST_NAMED: usize = 400;
 const UNTIL_TOLD: Duration = Duration::from_millis(500);
 const MOST_HELD: usize = 1;
+const MOST_ALTERED: usize = 2;
 /// What a person asks about where things stand is short in any language. A task takes more words.
 const A_QUESTION: usize = 40;
 const DROPPED: i64 = 24 * 60 * 60;
@@ -181,6 +183,7 @@ impl<'a> Hook<'a> {
             let mut words = self.held(&ledger, &checkout, &names);
             words.extend(self.held_by_teammates(&desk, &ledger, &names));
             words.extend(self.in_a_pull(&desk, &ledger, &checkout, &names));
+            words.extend(self.altered(&desk, &ledger, &checkout, text));
             words.extend(from_teammates(&desk, &ledger, false));
             if let Some(work) = ledger.left_off(&line, &names) {
                 words.push(say::card(work, self.agent.name(), now()));
@@ -249,6 +252,13 @@ impl<'a> Hook<'a> {
         let words = open::words(desk, ledger, checkout, files);
         let mut words = self.new_to_it(ledger, words);
         words.truncate(MOST_HELD);
+        words
+    }
+
+    fn altered(&self, desk: &Desk, ledger: &Ledger, checkout: &Checkout, text: &str) -> Vec<Word> {
+        let words = altered::words(desk, ledger, checkout, self.session, text, now());
+        let mut words = self.new_to_it(ledger, words);
+        words.truncate(MOST_ALTERED);
         words
     }
 
@@ -379,6 +389,7 @@ impl<'a> Hook<'a> {
             words.extend(self.held(&ledger, &checkout, &files));
             words.extend(self.held_by_teammates(&desk, &ledger, &files));
             words.extend(self.in_a_pull(&desk, &ledger, &checkout, &files));
+            words.extend(self.altered(&desk, &ledger, &checkout, ""));
             // Changes that no command named are found beside the agent, after the one that made them.
             words.extend(nobody_is_at(&desk, &ledger, self.session));
             words.extend(ask_for_a_goal(&ledger, self.session));
