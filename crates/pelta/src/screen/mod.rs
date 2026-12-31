@@ -10,6 +10,7 @@ mod hidden;
 mod repositories;
 mod settings;
 mod told;
+mod topics;
 mod work;
 
 use crate::core::desk::{self, now};
@@ -18,7 +19,7 @@ use crate::core::open;
 use crate::core::pulls::Pulls;
 use crate::core::{agent, apart, init};
 use hidden::Hidden;
-use repositories::Repositories;
+use repositories::{Repositories, Unsorted};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -212,6 +213,7 @@ fn watch(server: &Server) {
     let mut repositories = Repositories::default();
     repositories.learn(Pulls::known(), Faces::known());
     let mut asking = Asking::default();
+    let mut sorting = None;
     let mut looked: Option<Instant> = None;
     let mut alone_since = Instant::now();
     let mut had_a_page = false;
@@ -238,8 +240,9 @@ fn watch(server: &Server) {
         // Until the person chose what to look at, there is nothing on the page to ask for.
         let is_chosen = || hidden.was_asked() || repositories.shown().len() < 2;
         let is_wanted = had_a_page && is_chosen();
-        let is_more =
-            repositories.hear() | (is_wanted && asking.goes_on(&mut repositories, &hidden));
+        let is_more = repositories.hear()
+            | (is_wanted && asking.goes_on(&mut repositories, &hidden))
+            | (is_wanted && sort(&mut sorting, &mut repositories, &hidden));
         let acted = server.acted.swap(false, Ordering::SeqCst);
         // It is changed in the terminal too.
         let before = std::mem::replace(&mut hidden, Hidden::kept());
@@ -290,6 +293,29 @@ impl Asking {
         }
         false
     }
+}
+
+/// One project after the other, since each starts an agent.
+fn sort(
+    under_way: &mut Option<JoinHandle<Unsorted>>,
+    repositories: &mut Repositories,
+    hidden: &Hidden,
+) -> bool {
+    if under_way.as_ref().is_some_and(|one| !one.is_finished()) {
+        return false;
+    }
+    let sorted = under_way.take().and_then(|one| one.join().ok());
+    if let Some(one) = &sorted {
+        repositories.sorted(one);
+    }
+    let next = repositories.next_to_sort(hidden);
+    *under_way = next.map(|one| {
+        std::thread::spawn(move || {
+            one.sort();
+            one
+        })
+    });
+    sorted.is_some() || under_way.is_some()
 }
 
 struct Request {
@@ -485,6 +511,7 @@ fn data(repositories: &Repositories, hidden: &Hidden) -> Value {
     let projects = shown.map(|repository| {
         json!({
             "key": repository.key, "name": repository.name, "folder": repository.folder.to_string_lossy(),
+            "place": repository.place, "sorting": repository.is_being_sorted,
             "work": drawn(repository.work), "told": repository.told.drawn(|name| repositories.faces.of(repository.place, name)),
         })
     });
@@ -505,11 +532,11 @@ fn drawn(work: &work::Work) -> Value {
     };
     json!({
         "tasks": work.tasks.iter().map(|task| json!({
-            "agent": task.agent, "model": task.model, "person": task.person, "title": task.title, "state": state(task.state),
+            "agent": task.agent, "model": task.model, "person": task.person, "title": task.title, "topic": task.topic, "from": task.from, "state": state(task.state),
             "working": task.is_working, "parts": task.parts, "why": task.why, "of": task.job,
             "agents": task.agents, "same": task.same, "failures": task.failures,
             "pull": task.pull.as_ref().map(|pull| json!({
-                "draft": pull.is_draft, "toMe": pull.is_put_to_me,
+                "number": pull.number, "draft": pull.is_draft, "toMe": pull.is_put_to_me,
                 "review": pull.waits_for_review, "title": pull.issue_title,
                 "checked": pull.stands.is_checked, "conflicts": pull.stands.conflicts,
                 "failed": pull.stands.failed, "failedAt": pull.stands.failed_at,

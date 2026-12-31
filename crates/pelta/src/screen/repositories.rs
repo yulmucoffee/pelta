@@ -1,6 +1,7 @@
 use super::hidden::Hidden;
 use super::told::{self, Stage, Told, Written};
-use super::work::{History, Work};
+use super::topics::Topics;
+use super::work::{History, Untold, Work};
 use crate::core::checkout::Checkout;
 use crate::core::courier::on_github;
 use crate::core::desk::{self, Desk};
@@ -17,11 +18,13 @@ const MOST: usize = 64;
 const AT_ONCE: usize = 8;
 pub struct Repository<'a> {
     pub key: String,
+    project: &'a Path,
     pub folder: &'a Path,
     pub name: &'a str,
     pub work: &'a Work,
     pub told: &'a Told,
     pub place: &'a str,
+    pub is_being_sorted: bool,
 }
 
 struct Read {
@@ -33,6 +36,7 @@ struct Read {
     desk: Option<Desk>,
     written: Written,
     told: Told,
+    topics: Topics,
     work: Work,
 }
 
@@ -44,6 +48,19 @@ pub struct Repositories {
     read: HashMap<PathBuf, Read>,
     pulls: Pulls,
     pub faces: Faces,
+    sorting: Option<PathBuf>,
+}
+
+pub struct Unsorted {
+    project: PathBuf,
+    desk: Desk,
+    untold: Vec<Untold>,
+}
+
+impl Unsorted {
+    pub fn sort(&self) {
+        let _ = Topics::sort(&self.desk, &self.untold);
+    }
 }
 
 impl Repositories {
@@ -84,6 +101,33 @@ impl Repositories {
         waiting.sort();
         waiting.dedup();
         (self.pulls.clone(), self.pulls.due(waiting))
+    }
+
+    /// The next project with work that is about no part of it yet.
+    pub fn next_to_sort(&mut self, hidden: &Hidden) -> Option<Unsorted> {
+        let shown = self.shown();
+        let mut shown: Vec<_> = shown.iter().filter(|one| !hidden.has(&one.key)).collect();
+        shown.sort_by_key(|one| std::cmp::Reverse(one.work.last));
+        let unsorted = shown.into_iter().find_map(|one| {
+            let read = &self.read[one.project];
+            let is_due = read.topics.is_due(&one.work.untold);
+            let desk = Desk::around(one.folder).filter(|_| is_due)?;
+            Some(Unsorted {
+                project: one.project.to_path_buf(),
+                desk,
+                untold: one.work.untold.clone(),
+            })
+        })?;
+        self.sorting = Some(unsorted.project.clone());
+        Some(unsorted)
+    }
+
+    pub fn sorted(&mut self, one: &Unsorted) {
+        self.sorting = None;
+        if let Some(read) = self.read.get_mut(&one.project) {
+            read.topics = Topics::of(&one.desk);
+            read.tell(&self.pulls);
+        }
     }
 
     pub fn places(&self, hidden: &Hidden) -> Vec<(Desk, String)> {
@@ -177,6 +221,8 @@ impl Repositories {
                 }
                 Some(Repository {
                     key: key(read.origin.as_deref(), project),
+                    project,
+                    is_being_sorted: self.sorting.as_ref() == Some(project),
                     folder,
                     name: &read.name,
                     work: &read.work,
@@ -265,7 +311,7 @@ impl Read {
     fn tell(&mut self, pulls: &Pulls) {
         if let Some(history) = &self.history {
             let place = self.on_github.as_deref().unwrap_or_default();
-            self.work = history.with(&self.told, pulls, place);
+            self.work = history.with(&self.told, &self.topics, pulls, place);
         }
     }
 
@@ -293,6 +339,9 @@ fn read_one(folder: &Path, refs: String, pulls: &Pulls, now: i64) -> Read {
         origin: origin.map(|origin| origin.to_lowercase()),
         written: desk.as_ref().map(told::written).unwrap_or_default(),
         told,
+        topics: Desk::around(folder)
+            .map(|desk| Topics::of(&desk))
+            .unwrap_or_default(),
         work: Work::default(),
         desk,
         name,

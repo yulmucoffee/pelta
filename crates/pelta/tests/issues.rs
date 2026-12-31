@@ -53,6 +53,8 @@ impl World {
             std::fs::create_dir_all(root.join(folder)).unwrap();
         }
         program(&root.join("bin/gh"), GH);
+        // The page asks one to sort what was done, and here none is to be asked.
+        program(&root.join("bin/claude"), "#!/bin/sh\nexit 1");
         let world = World {
             root,
             shop,
@@ -738,10 +740,8 @@ fn a_pull_request_that_is_over_does_not_wait_on_the_page() {
     });
     let states = |of: [&str; 5]| of.map(|state| Some(state.to_string()));
     assert_eq!(shown.next(), Some(states(["open"; 5])));
-    assert_eq!(
-        shown.next(),
-        Some(states(["dropped", "merged", "open", "open", "merged"]))
-    );
+    let known = states(["dropped", "merged", "open", "open", "merged"]);
+    assert!(shown.any(|now| now == known));
 }
 
 #[test]

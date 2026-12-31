@@ -113,12 +113,19 @@ only when you agree. Codex runs a hook only after you allowed it: type
 | "Show me Pelta" | `pelta show`, a page in your browser |
 | "Keep the blog off that page" | `pelta settings hide blog`, and `pelta settings show blog` to have it back. `pelta settings` in your terminal lets you choose from a list. What is written down stays the same |
 
-![The page: what needs you, what is under way and what is done since last evening, each piece of work one line from its beginning to its end](docs/screen.png)
+![The page: a line for each piece of work under its project, bending from what it was begun on, what was going on at the upright line named at the left, and what is next after now](docs/screen.png)
+
+The names at the left are of what was going on where the upright line stands, which is now until you move it. From
+a week on they are the parts of the project. Agents name the part they work on. What was done before that is
+sorted once, when you first open the page, by your Claude Code with its smallest model: it is given the titles and
+nothing else. Later it is asked again only when five or more pieces of work have come that no agent named, and at
+most once a day.
 
 ## What it writes down, and where
 
 Everything is in `~/.pelta`, readable by your account only. None of it leaves this computer unless you share a
-project, or have a task put on GitHub, which goes there through the `gh` you are signed in with.
+project, or have a task put on GitHub, which goes there through the `gh` you are signed in with. The titles that
+the page has sorted go to the model of your Claude Code, as what you work on with it does.
 
 That `gh` is also asked which pull requests are open in the project you work in: at most every ten minutes while
 an agent works, and when you ask. It is told nothing by that but which repository is meant. How they change

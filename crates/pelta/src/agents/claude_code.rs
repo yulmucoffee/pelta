@@ -68,6 +68,14 @@ impl Agent for ClaudeCode {
     fn shuts_its_commands_in(&self) -> bool {
         false
     }
+    fn answers(&self) -> Option<Command> {
+        let mut command = Command::new("claude");
+        command
+            .args(["-p", "--model", "haiku", "--effort", "low", "--tools", ""])
+            .args(["--safe-mode", "--no-session-persistence"])
+            .args(["--system-prompt", "You sort lists."]);
+        Some(command)
+    }
     /// One that was started for a single answer would not end while something waits beside it.
     fn can_be_woken(&self) -> bool {
         let is_for_a_program = std::env::var("CLAUDE_CODE_ENTRYPOINT")

@@ -13,7 +13,7 @@
   --amber: light-dark(#b25e09, #e0a458);
   --green: light-dark(#23803a, #67ce4f);
   --shadow: 0 0 0 1px light-dark(#e2e2e299, #34343499), 0 8px 24px #00000014;
-  --left: clamp(26rem, 36vw, 38rem);
+  --left: clamp(24rem, 31vw, 34rem);
   --who: 136px;
   --side: clamp(20rem, 28vw, 27.5rem);
   --tall: 32px;
@@ -32,6 +32,15 @@ button { font: inherit; color: inherit; background: none; border: 0; border-radi
 :focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
 code { font: 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 h1 { margin: 0; font-size: 28px; line-height: 40px; font-weight: 600; letter-spacing: -.02em; text-wrap: pretty; }
+#say { display: flex; max-width: 100%; }
+#say b { font-weight: inherit; white-space: pre; }
+#say b:last-child { flex: none; max-width: 100%; }
+#say span { flex: none; margin-right: 10px; color: var(--dim); font-weight: 500; }
+#chips { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+#chips a { display: flex; gap: 8px; max-width: 220px; padding: 7px 11px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--edge); color: var(--dim); text-decoration: none; }
+#chips a:hover { background: var(--ground); }
+#chips b { font-weight: 600; color: var(--ink); }
+#chips:not([data-more='']):not(:empty)::after { content: attr(data-more); color: var(--dim); }
 h2 { margin: 0 0 8px; font-size: 14px; line-height: 20px; font-weight: 600; }
 .cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .icon { width: var(--tall); height: var(--tall); display: grid; place-items: center; }
@@ -72,10 +81,10 @@ header { display: flex; align-items: flex-start; gap: 24px; padding-bottom: 40px
 #area { position: relative; }
 #lines { position: absolute; left: var(--left); right: 0; top: 0; bottom: 0; }
 .year #lines, #heads { pointer-events: none; }
-#bars { position: absolute; inset: 0; }
-#bars i { position: absolute; height: 2px; margin-top: -1px; border-radius: 2px; background: var(--own); }
-#bars .mine { height: 4px; margin-top: -2px; }
-#bars .before { mask: linear-gradient(90deg, #0000, #000 min(72px, 50%)); }
+#svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; clip-path: inset(-400px 0); fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#svg .rest { stroke-dasharray: .1 6; }
+/* The evening is what leads up to today, so it is paler. */
+#past { position: absolute; left: 0; top: 0; bottom: 0; border-right: 1px dashed var(--line); background: color-mix(in srgb, var(--paper) 55%, #0000); }
 #axis .now, #axis .at { transform: translateX(-50%); color: var(--ink); font-weight: 600; }
 #axis .now { padding: 0 8px; cursor: pointer; }
 #axis .at { padding: 0 6px; border-radius: 4px; background: var(--ink); color: var(--paper); }
@@ -84,18 +93,15 @@ header { display: flex; align-items: flex-start; gap: 24px; padding-bottom: 40px
 #head { top: -14px; z-index: 1; border-left: 2px solid var(--ink); margin-left: -1px; }
 /* A line this thin is hard to take hold of. */
 #now::after, #head::after { content: ''; position: absolute; inset: 0 -8px; }
-.row { position: absolute; left: 0; width: calc(var(--left) - 24px); transform: translateY(-50%); min-height: 30px; padding-right: 8px; display: flex; align-items: center; gap: 12px; }
-.row:is(.asks, .working, .done, .year):hover { background: var(--ground); border-radius: 8px; }
+.row { position: absolute; left: 0; width: calc(var(--left) - 24px); height: 30px; margin-top: -15px; padding-right: 8px; display: flex; align-items: center; gap: 12px; }
+.row.task:hover { background: var(--ground); border-radius: 8px; }
 .row.on, .row.on:hover { background: color-mix(in srgb, var(--fill) 60%, var(--paper)); border-radius: 8px; }
-.row h2 { margin: 0; padding-left: 8px; font-size: 15px; }
-.row .who { flex: none; width: 112px; padding: 5px 0 5px 8px; color: var(--rest); text-align: left; }
-.row .who:hover { color: var(--ink); }
-.row .what { flex: 1; min-width: 0; min-height: 30px; padding-left: 8px; display: grid; align-content: center; text-align: left; color: var(--dim); }
-.row .who + .what { padding-left: 0; }
-.row.working .what, .row.asks .what > :first-child, .row.year .who { color: var(--ink); }
-.row.asks .what > :first-child { font-weight: 600; }
-.row.rest .what:hover { color: var(--ink); }
-.row .wait { flex: none; color: var(--dim); }
+.row .project { max-width: 100%; padding: 4px 8px; font-weight: 600; font-size: 15px; }
+.row .project:hover { background: var(--ground); }
+.row .what { flex: 1; min-width: 0; height: 100%; padding-left: 8px; display: flex; align-items: center; gap: 8px; text-align: left; color: var(--dim); }
+.row .what .cut { flex: 1; }
+.row .what .cut:not(:last-child) { flex: none; width: calc(var(--who) - 32px); padding-right: 4px; }
+.row.lit .what .cut:last-child { color: var(--ink); }
 .logo { width: 16px; height: 16px; flex: none; background: center/contain no-repeat; }
 .logo.claude { background-image: url("logos/claude-code.svg"); }
 .logo.codex { background-image: url("logos/codex.svg"); }
@@ -126,7 +132,13 @@ header { display: flex; align-items: flex-start; gap: 24px; padding-bottom: 40px
 #together[aria-checked=true] { color: var(--ink); }
 #together[aria-checked=true]::after { border-color: var(--ink); background: radial-gradient(circle at calc(100% - 5.5px) 50%, var(--ink) 3.5px, #0000 4px); }
 .mark { position: absolute; display: grid; place-items: center; width: 24px; height: 24px; margin: -12px 0 0 -12px; border-radius: 50%; background: var(--paper); pointer-events: auto; }
+#heads div { position: absolute; color: var(--own); }
 #heads i { position: absolute; width: 8px; height: 8px; transform: translate(-50%, -50%); border-radius: 50%; background: var(--own); box-shadow: 0 0 0 2px var(--paper); }
+#heads .idle i { width: 10px; height: 10px; border: 2px solid var(--rest); background: var(--paper); }
+#heads .asks i { display: grid; place-items: center; width: 24px; height: 24px; background: var(--paper); box-shadow: none; }
+#heads svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#heads b { position: absolute; left: 13px; width: 42px; height: 2px; margin-top: -1px; background: repeating-linear-gradient(90deg, var(--own) 0 7px, #0000 7px 12px); }
+#heads span { position: absolute; left: 62px; transform: translateY(-50%); color: var(--dim); }
 .more { height: var(--tall); padding: 0 8px; color: var(--dim); white-space: nowrap; }
 #none { position: absolute; left: 8px; top: 20px; margin: 0; color: var(--dim); }
 #folds { display: grid; justify-items: start; padding-top: 24px; }

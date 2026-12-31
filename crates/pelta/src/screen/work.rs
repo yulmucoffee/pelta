@@ -1,4 +1,5 @@
 use super::told::{self, Job, Mate, Records, Stage, Told};
+use super::topics::Topics;
 use crate::core::agent;
 use crate::core::git;
 use crate::core::pulls::{Fate, Pull, Pulls, Waiting};
@@ -14,6 +15,8 @@ const WAITS: i64 = 7 * DAY;
 const REST: i64 = 2 * HOUR;
 const SAME: f64 = 0.6;
 const LOG: usize = 200;
+/// How many commits back it is looked for what work was begun from.
+const FAR: usize = 100;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum State {
@@ -32,6 +35,9 @@ pub struct Shown {
     pub model: String,
     pub person: Option<String>,
     pub title: String,
+    pub topic: String,
+    /// The task on whose end this one was begun.
+    pub from: Option<usize>,
     pub state: State,
     pub is_working: Option<bool>,
     pub parts: Vec<(i64, i64)>,
@@ -61,9 +67,18 @@ pub struct Release {
     pub name: String,
 }
 
+/// Work of which nobody said what part of the project it is about.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Untold {
+    pub commit: String,
+    pub title: String,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Work {
     pub tasks: Vec<Shown>,
+    /// The newest first.
+    pub untold: Vec<Untold>,
     pub log: Vec<Entry>,
     pub releases: Vec<Release>,
     pub hours: Vec<(i64, Option<&'static str>, usize)>,
@@ -108,6 +123,7 @@ impl Me {
 #[derive(Default, Clone)]
 struct Task {
     title: String,
+    topic: String,
     state: State,
     agent: Option<String>,
     agents: Vec<String>,
@@ -117,6 +133,8 @@ struct Task {
     at: Vec<i64>,
     landed: Option<String>,
     tip: Option<String>,
+    /// The commit it was begun on, while it has none of its own.
+    begun_on: String,
     ended: Option<String>,
     commits: Vec<String>,
     /// What others wrote on the same branch.
@@ -284,7 +302,7 @@ impl History {
         }
     }
 
-    pub fn with(&self, told: &Told, pulls: &Pulls, place: &str) -> Work {
+    pub fn with(&self, told: &Told, topics: &Topics, pulls: &Pulls, place: &str) -> Work {
         let waiting = |branch: &str, tip: &str| Waiting {
             place: place.to_string(),
             branch: branch.to_string(),
@@ -340,6 +358,11 @@ impl History {
             }
         }
         join(&mut tasks);
+        for task in tasks.iter_mut().filter(|task| task.topic.is_empty()) {
+            if let Some(topic) = topics.about(task.landed.iter().chain(&task.commits)) {
+                task.topic.clone_from(topic);
+            }
+        }
         let mut work = done(tasks, &self.commits, &names, self.since);
         let ends = work.tasks.iter().filter_map(|task| task.parts.last());
         let last = ends.map(|(_, to)| *to).fold(self.year.last, i64::max);
@@ -761,6 +784,16 @@ fn done(
     tasks.sort_by_key(|task| task.at[0]);
 
     let mut work = Work::default();
+    let begun_from = begun_from(&tasks, commits);
+    for task in tasks.iter().rev() {
+        let last = task.landed.as_ref().or(task.commits.last());
+        if let Some(commit) = last.filter(|_| task.topic.is_empty()) {
+            work.untold.push(Untold {
+                commit: commit.clone(),
+                title: task.title.clone(),
+            });
+        }
+    }
     for (index, task) in tasks.iter().enumerate() {
         let own = task.commits.iter().map(|id| (id, task.person.clone()));
         let beside = task.beside.iter().filter_map(|id| {
@@ -791,6 +824,8 @@ fn done(
             model: task.model.clone(),
             person: task.person.clone(),
             title: task.title.clone(),
+            topic: task.topic.clone(),
+            from: begun_from[index],
             state: task.state,
             is_working: task.is_working,
             parts: parts(&task.at),
@@ -804,6 +839,29 @@ fn done(
     work.log.sort_by_key(|entry| std::cmp::Reverse(entry.at));
     work.log.truncate(LOG);
     work
+}
+
+/// A branch begins at a commit of the main branch, and with that on the work that brought it there.
+/// One that was moved onto newer commits later is on the last work that was over when it began.
+fn begun_from(tasks: &[Task], commits: &Commits) -> Vec<Option<usize>> {
+    let mut of_commit: HashMap<&str, usize> = HashMap::new();
+    for (at, task) in tasks.iter().enumerate() {
+        let own = task.commits.iter().chain(&task.landed);
+        of_commit.extend(own.map(|id| (id.as_str(), at)));
+    }
+    let parent = |id: &str| commits.get(id)?.parents.first().map(String::as_str);
+    let from = |(at, task): (usize, &Task)| {
+        let first = task.commits.iter().min_by_key(|id| commits[*id].committed);
+        let base = match first {
+            Some(first) => parent(first),
+            None => Some(task.begun_on.as_str()),
+        };
+        std::iter::successors(base, |id| parent(id))
+            .take(FAR)
+            .filter_map(|id| of_commit.get(id).copied())
+            .find(|other| *other != at && tasks[*other].at.last() <= task.at.first())
+    };
+    tasks.iter().enumerate().map(from).collect()
 }
 
 fn take_back(tasks: &mut Vec<Task>) {
@@ -915,6 +973,7 @@ fn tell(tasks: &mut Vec<Task>, told: &Records, person: Option<&str>, since: i64)
                     },
                     person: person.map(str::to_string),
                     at: vec![job.began, job.at],
+                    begun_on: job.tip.clone(),
                     ..Task::default()
                 };
                 say(&mut task, job, told);
@@ -968,6 +1027,9 @@ fn say(task: &mut Task, job: &Job, told: &Records) {
     }
     if task.agent.as_ref() == Some(&job.agent) {
         task.model.clone_from(&job.model);
+    }
+    if !job.topic.is_empty() {
+        task.topic.clone_from(&job.topic);
     }
     task.is_working = Some(job.state == Stage::Working);
     if !job.agent.is_empty() && !task.agents.contains(&job.agent) {
@@ -1141,6 +1203,7 @@ mod tests {
             let is_shared = !told.mates.is_empty();
             History::read(&self.0, &refs, is_shared, NOW).unwrap().with(
                 &told,
+                &Topics::default(),
                 &Pulls::default(),
                 "",
             )
@@ -1172,6 +1235,25 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn a_task_goes_on_from_the_one_that_its_branch_began_on() {
+        let repo = Repo::new("from");
+        repo.branch("a", "Prices", CLAUDE, &[90, 80]);
+        repo.merge("a", "Prices", 70);
+        repo.branch("b", "Refunds", CODEX, &[60]);
+        repo.branch("c", "Coupons", CLAUDE, &[50]);
+        let work = repo.read();
+        let from = |title: &str| {
+            let task = work.tasks.iter().find(|task| task.title == title)?;
+            Some(work.tasks[task.from?].title.as_str())
+        };
+        assert_eq!(from("Prices"), None);
+        assert_eq!(
+            (from("Refunds"), from("Coupons")),
+            (Some("Prices"), Some("Prices"))
+        );
     }
 
     #[test]
