@@ -10,7 +10,8 @@ pub fn on_its_own(command: &mut Command) {
     {
         use std::os::windows::io::AsRawHandle;
         use std::os::windows::process::CommandExt;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        // With no console at all, Windows would open a window for every program it starts in turn.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
         const HANDLE_FLAG_INHERIT: u32 = 1;
         #[link(name = "kernel32")]
@@ -30,6 +31,6 @@ pub fn on_its_own(command: &mut Command) {
                 SetHandleInformation(handle.cast(), HANDLE_FLAG_INHERIT, 0);
             }
         }
-        command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+        command.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
     }
 }
