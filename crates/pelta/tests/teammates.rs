@@ -2300,13 +2300,12 @@ fn whoever_holds_a_teammate_up_hears_of_it_once() {
         std::fs::write(jaewoo.folder.join("src/cart.ts"), why).unwrap();
         held.hook(
             "PostToolUse",
-            json!({"tool_name": "Bash", "tool_input": {"command": "x"}}),
+            json!({"tool_name": "Bash", "tool_input": {"command": "x"}, "tool_response": "", "duration_ms": 40}),
         );
         jaewoo.exchanges();
         minsu.exchanges();
         holder.hears("계속해")
     };
-    assert_eq!(stops_for("the minsuk library"), Value::Null);
     let said = stops_for("Minsu: up or down?");
     assert_eq!(
         told(&said),
@@ -2325,7 +2324,7 @@ fn whoever_holds_a_teammate_up_hears_of_it_once() {
 
     world.passes(60);
     held.edits("src/pay.ts");
-    jaewoo.exchanges();
-    minsu.exchanges();
-    assert!(!minsu.says(&["status", "all"]).contains("up or down"));
+    assert_eq!(stops_for("the minsuk library"), Value::Null);
+    let status = minsu.says(&["status", "all"]);
+    assert!(!status.contains("holds them up"), "{status}");
 }
