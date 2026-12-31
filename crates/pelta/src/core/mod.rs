@@ -23,6 +23,7 @@ pub mod joined;
 pub mod journal;
 pub mod ledger;
 pub mod nearby;
+pub mod newest;
 pub mod notes;
 pub mod open;
 pub mod person;

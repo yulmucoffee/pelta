@@ -2,7 +2,9 @@ use super::agent::{self, Agent};
 use super::checkout::Checkout;
 use super::desk;
 use super::guide;
+use super::newest;
 use super::share;
+use super::text::ago;
 use std::path::{Path, PathBuf};
 
 #[derive(Default)]
@@ -132,4 +134,32 @@ pub fn link(agent: &dyn Agent) -> &'static str {
         Some(_) => "not connected",
         None => "not installed",
     }
+}
+
+/// Whether Pelta runs here, for a person who asks: hooks that stand in an agent's settings and
+/// never ran are not at work.
+pub fn doctor() -> String {
+    let mut lines = vec![format!("pelta {}", env!("CARGO_PKG_VERSION"))];
+    lines.extend(newest::word(false));
+    let first = lines.len();
+    let mut is_one_left_out = false;
+    for agent in agent::all() {
+        let line = match (link(*agent), desk::heard(agent.id())) {
+            ("not installed", _) => continue,
+            ("connected", Some(at)) => format!("connected, heard from {}", ago(desk::now() - at)),
+            ("connected", None) => format!("{}, not heard from yet", agent.connected()),
+            (other, _) => {
+                is_one_left_out = true;
+                other.to_string()
+            }
+        };
+        lines.push(format!("{}: {line}", agent.title()));
+    }
+    if lines.len() == first {
+        lines.push("no agent that Pelta connects is on this computer".to_string());
+    }
+    if is_one_left_out {
+        lines.push("next: pelta init".to_string());
+    }
+    lines.join("\n")
 }

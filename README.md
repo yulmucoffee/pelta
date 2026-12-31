@@ -112,6 +112,7 @@ only when you agree. Codex runs a hook only after you allowed it: type
 | "Whoever has time should do this" | `pelta ask team "<what>"`, in a project you share. All see it until someone takes it on |
 | "Show me Pelta" | `pelta show`, a page in your browser |
 | "Keep the blog off that page" | `pelta settings hide blog`, and `pelta settings show blog` to have it back. `pelta settings` in your terminal lets you choose from a list. What is written down stays the same |
+| "Is Pelta working?" | `pelta doctor`: which agents are connected and when each was last heard from, and whether a newer Pelta is out |
 
 ![The page: under each project the parts of it that were worked on, with a line for each task, solid where it was worked on and dotted where it waited, and what is next after now](docs/screen.png)
 
@@ -141,6 +142,9 @@ it, and how your pull requests and your teammates' stand: reviews, checks, or ov
 when they were worked on, so that what was done elsewhere has its line before you fetch it. For a project you share it is also
 asked for people's GitHub pictures, which are fetched with `curl` and kept in `~/.pelta/faces`.
 `pelta issues off` stops all of it for a project.
+
+Once a day, beside an agent's work, `curl` asks GitHub which version of Pelta is the newest, and sends nothing
+with the question. A newer one is spoken of once, when you ask what there is to do.
 
 | | |
 | --- | --- |

@@ -246,6 +246,19 @@ pub fn home() -> Option<PathBuf> {
         .map(|home| PathBuf::from(home).join(".pelta"))
 }
 
+/// That its hooks run is known only from one of them having run.
+pub fn hear(agent: &str) {
+    if let Some(home) = home() {
+        let heard = home.join("heard");
+        let _ = make_folder(&heard).and_then(|()| write(&heard.join(agent), &now()));
+    }
+}
+
+pub fn heard(agent: &str) -> Option<i64> {
+    let at: i64 = read(&home()?.join("heard").join(agent));
+    (at > 0).then_some(at)
+}
+
 pub fn folders() -> Vec<PathBuf> {
     home()
         .map(|home| read(&home.join("folders.json")))

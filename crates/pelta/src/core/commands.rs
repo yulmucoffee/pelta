@@ -8,6 +8,7 @@ use super::issues::{self, Found};
 use super::joined::{self, Beside};
 use super::journal::{Line, What};
 use super::ledger::Ledger;
+use super::newest;
 use super::open::{self, Open};
 use super::say;
 use super::scrub;
@@ -977,6 +978,7 @@ pub fn status_everywhere() -> Outcome {
     }
     lines.extend(elsewhere);
     together::say_whose(&mut lines);
+    lines.extend(newest::word(true));
     done(lines.join("\n"))
 }
 
