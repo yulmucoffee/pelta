@@ -264,7 +264,7 @@ fn another_agent_carries_on_where_one_left_off() {
     let card = "Pelta: this is part of work that Claude Code left off 10m ago.\n\
         goal: 환불 금액 반올림\n\
         changed: src/pay.ts (1 not committed)\n\
-        last check: `npm test` failed\n\
+        last check: `npm test` failed: Error: expected 100 but got 101\n\
         its last words: 반올림은 바꿨고 테스트 하나가 아직 실패합니다.\n\
         If you carry it on, start from there. If this is something else, run, in a command of its own, `pelta goal \"<what it is for>\"`.";
     assert_eq!(codex.edits("src/pay.ts"), card);
@@ -275,7 +275,7 @@ fn another_agent_carries_on_where_one_left_off() {
     assert_eq!(
         status,
         format!(
-            "{} Codex left off on branch main, just now\n  goal: 환불 금액 반올림\n  changed: src/pay.ts (1 not committed)\n  last check: `npm test` failed\n  its last words: 끝났습니다.\n",
+            "{} Codex left off on branch main, just now\n  goal: 환불 금액 반올림\n  changed: src/pay.ts (1 not committed)\n  last check: `npm test` failed: Error: expected 100 but got 101\n  its last words: 끝났습니다.\n",
             id_in(&status)
         )
     );

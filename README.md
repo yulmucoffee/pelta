@@ -15,7 +15,7 @@ running in the background, and no model that Pelta calls. It is one program of 2
 Pelta: this is part of work that Claude Code left off 10m ago.
 goal: Round refunds down to 10
 changed: src/pay.ts (1 not committed)
-last check: `npm test` failed
+last check: `npm test` failed: Error: expected 100 but got 101
 its last words: The rounding is in. One test still fails.
 ```
 
@@ -131,7 +131,7 @@ asked for people's GitHub pictures, which are fetched with `curl` and kept in `~
 | | |
 | --- | --- |
 | A piece of work | Which agent, folder and branch, which files, when, and the goal in the agent's words |
-| Where it was left | The last check and whether it passed, and the first 300 characters of the agent's last answer |
+| Where it was left | The last check, whether it passed and the line that said why not, and the first 300 characters of the agent's last answer |
 | A note | One line, the files it is about, and whether you said it or an agent found it out |
 
 What you type is not kept. Values from the project's `.env` files, and what looks like a key or a

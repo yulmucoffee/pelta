@@ -21,7 +21,7 @@ use super::shell;
 use super::team::{is_number, Others};
 use super::text::one_line;
 use super::wire::ANYONE;
-use super::work::{self, code_names, error_in, Kind, Note, State, Work, LAST_WORDS};
+use super::work::{self, code_names, error_in, plain, Kind, Note, State, Work, LAST_WORDS};
 use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -432,7 +432,8 @@ impl<'a> Hook<'a> {
         } = &line.what
         {
             if !error.is_empty() {
-                let is_of_it = |note: &Note| note.error == *error;
+                let error = plain(error);
+                let is_of_it = |note: &Note| note.error == error;
                 let known = ledger
                     .notes
                     .iter()
