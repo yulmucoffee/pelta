@@ -456,7 +456,13 @@ impl Others {
     }
 
     pub fn held_up_by_me(&self) -> Vec<Held<'_>> {
-        let my_names = called_by(&self.my_name);
+        let mut my_names = called_by(&self.my_name);
+        // A family name that a teammate has too says nothing of whom it means.
+        let theirs = self.people.values();
+        let theirs: Vec<String> = theirs
+            .flat_map(|person| called_by(&person.state.name))
+            .collect();
+        my_names.retain(|name| *name == self.my_name.to_lowercase() || !theirs.contains(name));
         let names_me = |work: &&Shared| {
             let blocked = work.blocked.to_lowercase();
             work.stage != Stage::Done && my_names.iter().any(|name| has_the_name(&blocked, name))

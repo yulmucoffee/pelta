@@ -112,9 +112,15 @@ pub fn settle(ledger: &mut Ledger, now: i64) -> Vec<Work> {
         }
     }
 
+    // What came of it is asked for once more when that begins.
+    let kept = ledger.work.iter().filter(|work| work.is_kept());
+    let waited_for: BTreeSet<String> = kept.map(|work| work.after.clone()).collect();
     let (away, here) = std::mem::take(&mut ledger.work)
         .into_iter()
-        .partition(|work| work.state.is_over() && now - work.ended >= AT_HAND);
+        .partition(|work| {
+            let is_waited_for = waited_for.contains(&work.id);
+            work.state.is_over() && now - work.ended >= AT_HAND && !is_waited_for
+        });
     ledger.work = here;
     ledger.replies.retain(|_, reply| now - reply.at < REPLY);
     ledger.notes.retain(|note| now - note.used < UNUSED_NOTE);

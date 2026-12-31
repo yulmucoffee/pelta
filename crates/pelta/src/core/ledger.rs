@@ -122,7 +122,7 @@ impl Ledger {
         self.work.iter().filter(waits).count()
     }
 
-    /// An answer may be a no. That the change is in the main branch is not.
+    /// An answer may be a no. What Pelta says itself, once the change is in the main branch, is not.
     pub fn is_done_before(&self, work: &Work) -> bool {
         let before = self.find(&work.after);
         before.is_none_or(|before| matches!(before.answer.as_str(), "" | MERGED))

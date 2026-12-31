@@ -2272,11 +2272,12 @@ fn what_waits_for_a_request_does_not_begin_because_it_was_turned_down() {
     let first = said.lines().next().unwrap();
     let id = first.split("later start ").nth(1).unwrap()[..6].to_string();
     assert_eq!(first, format!("Pelta: what \"Show the refund\" waited for was answered, which may be a no. `pelta status all` has the answer. If it was done and your person already said to do this then, run `pelta later start {id}` and do it. If it was not done, do not begin: tell your person in one line what came of it and that this still waits."));
-    world.passes(2 * DAY);
+    world.passes(4 * DAY);
+    minsu.claude("m2").hears("안녕");
     let status = minsu.says(&["status", "all"]);
     assert!(
         status.contains(
-            "> Jaewoo, 2d ago, in shop: No time for it (your person asked: Round refunds)\n"
+            "> Jaewoo, 4d ago, in shop: No time for it (your person asked: Round refunds)\n"
         ),
         "{status}"
     );
@@ -2286,7 +2287,7 @@ fn what_waits_for_a_request_does_not_begin_because_it_was_turned_down() {
 #[test]
 fn whoever_holds_a_teammate_up_hears_of_it_once() {
     let world = World::new();
-    let (minsu, jaewoo) = (world.person("Kim Minsu"), world.person("Jaewoo"));
+    let (minsu, jaewoo) = (world.person("Kim Minsu"), world.person("Kim Jaewoo"));
     minsu.shares();
     jaewoo.shares();
     minsu.exchanges();
@@ -2311,20 +2312,20 @@ fn whoever_holds_a_teammate_up_hears_of_it_once() {
         told(&said),
         news(
             "1 who cannot go on before your person says or does something",
-            "Jaewoo"
+            "Kim Jaewoo"
         )
     );
     assert_eq!(
         seen(&said),
-        "Pelta: Jaewoo 님이 기다리고 있어요 (shop): \"Minsu: up or down?\""
+        "Pelta: Kim Jaewoo 님이 기다리고 있어요 (shop): \"Minsu: up or down?\""
     );
     assert_eq!(stops_for("Minsu: round up or down?"), Value::Null);
     let status = minsu.says(&["status", "all"]);
-    assert!(status.starts_with("teammates who say your person holds them up:\n> Jaewoo, just now, in shop: Minsu: round up or down?\n"), "{status}");
+    assert!(status.starts_with("teammates who say your person holds them up:\n> Kim Jaewoo, just now, in shop: Minsu: round up or down?\n"), "{status}");
 
     world.passes(60);
     held.edits("src/pay.ts");
-    assert_eq!(stops_for("the minsuk library"), Value::Null);
+    assert_eq!(stops_for("the minsuk library, says Kim"), Value::Null);
     let status = minsu.says(&["status", "all"]);
     assert!(!status.contains("holds them up"), "{status}");
 }
