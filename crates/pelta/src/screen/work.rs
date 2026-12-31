@@ -49,6 +49,8 @@ pub struct Entry {
     pub at: i64,
     pub task: usize,
     pub agent: Option<&'static str>,
+    /// Whoever wrote it, who may be another than the one whose task it is.
+    pub person: Option<String>,
     pub title: String,
     pub state: State,
 }
@@ -118,6 +120,8 @@ struct Task {
     tip: Option<String>,
     ended: Option<String>,
     commits: Vec<String>,
+    /// What others wrote on the same branch.
+    beside: Vec<String>,
     files: Vec<String>,
     topic: Option<String>,
     is_working: Option<bool>,
@@ -181,7 +185,10 @@ impl History {
             task.files = left.files(&task.commits);
         }
         let year = over_the_year(&commits);
-        let used: HashSet<&String> = tasks.iter().flat_map(|task| &task.commits).collect();
+        let used: HashSet<&String> = tasks
+            .iter()
+            .flat_map(|task| task.commits.iter().chain(&task.beside))
+            .collect();
         commits.retain(|id, commit| commit.committed >= since || used.contains(id));
         (year.last > 0).then_some(History {
             tasks,
@@ -293,7 +300,7 @@ impl History {
                 job.tip.clone_from(tip);
             }
         }
-        name(&mut tasks, &mates);
+        let names = name(&mut tasks, &mates);
         tell(&mut tasks, &told.mine, None, self.since);
         for mate in &mates {
             tell(&mut tasks, &mate.records, Some(&mate.name), self.since);
@@ -323,7 +330,7 @@ impl History {
             }
         }
         join(&mut tasks);
-        let mut work = done(tasks, &self.commits, self.since);
+        let mut work = done(tasks, &self.commits, &names, self.since);
         let ends = work.tasks.iter().filter_map(|task| task.parts.last());
         let last = ends.map(|(_, to)| *to).fold(self.year.last, i64::max);
         work.releases = releases(&work, &self.commits, &self.branches, self.since);
@@ -591,6 +598,14 @@ fn task(
         },
         at,
         commits: mine.iter().map(|id| id.to_string()).collect(),
+        beside: own
+            .iter()
+            .filter(|id| {
+                let commit = &commits[**id];
+                commit.who == Who::Other && !is_theirs(commit) && commit.parents.len() < 2
+            })
+            .map(|id| id.to_string())
+            .collect(),
         author,
         ..Task::default()
     })
@@ -735,7 +750,12 @@ fn most(agents: impl Iterator<Item = Option<&'static str>>) -> Option<&'static s
     counts.into_iter().max_by_key(|(_, n)| *n).map(|(a, _)| a)
 }
 
-fn done(mut tasks: Vec<Task>, commits: &Commits, since: i64) -> Work {
+fn done(
+    mut tasks: Vec<Task>,
+    commits: &Commits,
+    names: &HashMap<String, &str>,
+    since: i64,
+) -> Work {
     tasks.retain(|task| task.at.last().is_some_and(|last| *last >= since));
     tasks.sort_by_key(|task| task.at[0]);
     let files: Vec<Vec<&str>> = tasks
@@ -746,7 +766,12 @@ fn done(mut tasks: Vec<Task>, commits: &Commits, since: i64) -> Work {
 
     let mut work = Work::default();
     for (index, (task, folder)) in tasks.iter().zip(folders).enumerate() {
-        for id in &task.commits {
+        let own = task.commits.iter().map(|id| (id, task.person.clone()));
+        let beside = task.beside.iter().filter_map(|id| {
+            let who = names.get(&commits[id].author)?;
+            Some((id, Some(who.to_string())))
+        });
+        for (id, person) in own.chain(beside) {
             let commit = &commits[id];
             let is_told = match &task.landed {
                 Some(landed) if commits[landed].parents.len() < 2 => id == landed,
@@ -759,6 +784,7 @@ fn done(mut tasks: Vec<Task>, commits: &Commits, since: i64) -> Work {
                 at: commit.committed,
                 task: index,
                 agent: commit.agent,
+                person,
                 title: clean(&commit.subject),
                 state: task.state,
             });
@@ -817,7 +843,7 @@ fn take_back(tasks: &mut Vec<Task>) {
 /// Someone who signs with another name is known by the commits their own records name, or else by
 /// the branch they say they are on. Both are guesses, so a name that is someone's is not given to
 /// another by a branch.
-fn name(tasks: &mut Vec<Task>, mates: &[Mate]) {
+fn name<'a>(tasks: &mut Vec<Task>, mates: &'a [Mate]) -> HashMap<String, &'a str> {
     let mut names: HashMap<String, &str> = HashMap::new();
     for mate in mates {
         let name = names.entry(mate.signs_as.clone()).or_insert(&mate.name);
@@ -845,6 +871,7 @@ fn name(tasks: &mut Vec<Task>, mates: &[Mate]) {
             task.person.is_some()
         }
     });
+    names
 }
 
 fn tell(tasks: &mut Vec<Task>, told: &Records, person: Option<&str>, since: i64) {
@@ -1372,6 +1399,31 @@ mod tests {
                 ("Colour the calendar", Some("Minseo"))
             ]
         );
+    }
+
+    #[test]
+    fn what_a_teammate_wrote_on_my_branch_is_theirs() {
+        let repo = Repo::new("beside");
+        repo.branch("refund", "pay/Refund it", CLAUDE, &[90]);
+        repo.git(0, &["checkout", "-q", "refund"]);
+        repo.commit_as("Minseo", 60, "pay/Round it");
+        repo.commit_as("Eve", 30, "pay/Break it");
+        repo.git(0, &["checkout", "-q", "main"]);
+        let mate = Mate {
+            name: "Minseo".to_string(),
+            signs_as: "Minseo".to_string(),
+            records: Records::default(),
+        };
+        let work = repo.read_with(Told {
+            mates: vec![mate],
+            ..Told::default()
+        });
+        let log = work.log.iter();
+        let log: Vec<_> = log
+            .map(|entry| (entry.title.as_str(), entry.person.as_deref()))
+            .collect();
+        assert_eq!(log, [("Round it", Some("Minseo")), ("Refund it", None)]);
+        assert_eq!(work.tasks.len(), 1);
     }
 
     #[test]

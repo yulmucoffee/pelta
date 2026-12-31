@@ -433,7 +433,7 @@ fn drawn(work: &work::Work) -> Value {
             })),
         })).collect::<Vec<_>>(),
         "log": work.log.iter().map(|entry| json!({
-            "at": entry.at, "task": entry.task, "agent": entry.agent,
+            "at": entry.at, "task": entry.task, "agent": entry.agent, "person": entry.person,
             "title": entry.title, "state": state(entry.state),
         })).collect::<Vec<_>>(),
         "releases": work.releases.iter().map(|release| json!({

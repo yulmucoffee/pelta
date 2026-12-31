@@ -522,17 +522,17 @@ function logOf(group, tasks) {
   for (const project of D.projects) {
     if (group.project && project !== group.project) continue;
     const name = group.project ? null : project.name;
-    const mine = (task, id) => (group.project ? isTogether() || !task.person : ownerOf(task) === group.owner) && (!of || of.has(id));
+    const isIts = (task, id, person) => (isTogether() || !person) && (group.project || ownerOf({ ...task, tone: `person ${person || ''}` }) === group.owner) && (!of || of.has(id));
     project.work?.log.forEach((entry, i) => {
       const task = project.work.tasks[entry.task], id = `${project.folder}|${entry.task}`;
       // One piece of work is often committed under the same words again and again.
-      if (!mine(task, id) || said.has(`${id} ${entry.title}`)) return;
+      if (!isIts(task, id, entry.person) || said.has(`${id} ${entry.title}`)) return;
       said.add(`${id} ${entry.title}`);
-      entries.push({ key: `${project.folder} ${i} ${entry.at}`, at: entry.at, agent: entry.agent, model: entry.agent && task.model, person: task.person, name, icon: { merged: 'done', dropped: 'drop' }[entry.state], text: entry.title });
+      entries.push({ key: `${project.folder} ${i} ${entry.at}`, at: entry.at, agent: entry.agent, model: entry.agent && task.model, person: entry.person, name, icon: { merged: 'done', dropped: 'drop' }[entry.state], text: entry.title });
     });
     (project.work?.releases || []).forEach((release) => {
       const task = project.work.tasks[release.task], id = `${project.folder}|${release.task}`;
-      if (task && mine(task, id)) entries.push({ key: `${project.folder} ${release.name}`, at: release.at, agent: task.agent, model: task.model, person: task.person, name, icon: 'ship', text: T.release(release.name) });
+      if (task && isIts(task, id, task.person)) entries.push({ key: `${project.folder} ${release.name}`, at: release.at, agent: task.agent, model: task.model, person: task.person, name, icon: 'ship', text: T.release(release.name) });
     });
   }
   return entries.sort((a, b) => b.at - a.at);
