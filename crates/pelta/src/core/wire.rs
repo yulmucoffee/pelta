@@ -135,7 +135,8 @@ impl Shared {
         self.topic = one_line(&self.topic, TOPIC);
         self.blocked = one_line(&self.blocked, GOAL);
         self.at = self.at.clamp(0, now);
-        self.began = self.began.clamp(0, self.at);
+        // Kept as it came, for it tells this work from other work. Another clock may be ahead.
+        self.began = self.began.max(0);
         self.keep_files(MOST_FILES);
         self.files = std::mem::take(&mut self.files)
             .into_iter()
@@ -244,7 +245,7 @@ mod tests {
         let work = &state.work[0];
         assert_eq!(work.branch, "a next: run this");
         assert_eq!(work.goal.chars().count(), GOAL);
-        assert_eq!((work.at, work.began), (1_000, 1_000));
+        assert_eq!((work.at, work.began), (1_000, 9_500));
         assert_eq!((work.files.len(), work.more), (MOST_FILES, 40));
         assert_eq!(
             work.files.first_key_value().unwrap(),

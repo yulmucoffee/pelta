@@ -374,9 +374,12 @@ impl Waiting {
         let at = now();
         self.add_issues(desk, &Issues::of(desk), ledger, place);
         self.add_pulls(&Open::of(desk), place);
+        let is_told = |work: &Work| at - work.ended < DAY || ledger.is_waited_for(&work.id);
         let is_from_an_agent = |work: &&Work| {
-            let is_new = work.state == State::Done && at - work.ended < DAY;
-            is_new && !work.answer.is_empty() && !work.is_put_to_a_person()
+            is_told(work)
+                && work.state == State::Done
+                && !work.answer.is_empty()
+                && !work.is_put_to_a_person()
         };
         for work in ledger.work.iter().rev().filter(is_from_an_agent) {
             self.from_agents.push(format!(
@@ -387,7 +390,7 @@ impl Waiting {
                 work.answer
             ));
         }
-        let is_answered = |work: &&Work| work.is_answered_by_a_person() && at - work.ended < DAY;
+        let is_answered = |work: &&Work| work.is_answered_by_a_person() && is_told(work);
         for work in ledger.work.iter().rev().filter(is_answered) {
             self.answered.push(format!(
                 "> {}, {}{place}: {} (your person asked: {})",
@@ -403,14 +406,10 @@ impl Waiting {
         let asked = others.asked(&ledger.replies);
         self.asked
             .extend(asked.iter().map(|asked| request(asked, place)));
-        let me = others.my_name.to_lowercase();
-        for (name, work) in others.under_way() {
-            let names_me = !me.is_empty() && work.blocked.to_lowercase().contains(&me);
-            if names_me && work.stage != Stage::Done {
-                let when = ago(at - work.at);
-                self.stuck
-                    .push(format!("> {name}, {when}{place}: {}", work.blocked));
-            }
+        for held in others.held_up_by_me() {
+            let when = ago(at - held.work.at);
+            let line = format!("> {}, {when}{place}: {}", held.name, held.work.blocked);
+            self.stuck.push(line);
         }
         if let Some(trouble) = &others.trouble {
             self.trouble

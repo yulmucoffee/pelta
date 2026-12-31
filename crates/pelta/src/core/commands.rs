@@ -33,6 +33,7 @@ const ISSUE: &str = "--issue";
 const NEW: &str = "new";
 const UNTIL_SENT: Duration = Duration::from_secs(30);
 const NEW_COMPUTER: &str = "\nthat name also came from a new computer lately. Tell your person, in case it is not who they mean";
+const NAMES_A_TEAMMATE: &str = "\nnext: this names a teammate. If it waits for them, they do not know yet: run `pelta goal \"<the same>\" --blocked \"<their name>: <what it needs of them>\"`. If it does not wait, carry on";
 const ASK: &str = "pelta ask <agent> \"<what, and how it can tell that it is done>\"";
 
 pub fn read(args: &[&str]) -> Option<Result<What, Outcome>> {
@@ -438,6 +439,11 @@ pub fn say(cwd: &Path, args: &[&str]) -> Outcome {
         (What::Kept { id, .. } | What::Picked { id, .. }, _, Some(found)) => link(id, &found, note),
         (What::Taken(number), ..) if team::is_number(number) => {
             link_as_asked(&desk, number, &now_known, note)
+        }
+        (What::Goal { goal, blocked: None, .. }, ..)
+            if Others::of(&desk).is_some_and(|others| others.is_one_named_in(goal)) =>
+        {
+            NAMES_A_TEAMMATE.to_string()
         }
         _ => String::new(),
     };
@@ -1025,11 +1031,11 @@ pub fn in_turn(mut all: Vec<(u8, String)>) -> Vec<String> {
 fn kept(ledger: &Ledger) -> impl Iterator<Item = (u8, String)> + '_ {
     ledger.work.iter().rev().filter_map(|work| {
         let (turn, why) = turn(work.priority, ledger.waiting_for(&work.id));
-        Some((turn, format!("{}{why}", kept_as(work)?)))
+        Some((turn, format!("{}{why}", kept_as(ledger, work)?)))
     })
 }
 
-fn kept_as(work: &Work) -> Option<String> {
+fn kept_as(ledger: &Ledger, work: &Work) -> Option<String> {
     if work.is_put_to_a_person() {
         return None;
     }
@@ -1040,10 +1046,10 @@ fn kept_as(work: &Work) -> Option<String> {
         _ => return None,
     };
     let ready = work.state == State::Later && !work.after.is_empty();
-    let ready = if ready {
-        " (ready: what it waited for is over)"
-    } else {
-        ""
+    let ready = match (ready, ledger.is_done_before(work)) {
+        (false, _) => "",
+        (true, true) => " (ready: what it waited for is over)",
+        (true, false) => " (what it waited for was answered: begin only if that was done)",
     };
     let issue = match work.issue {
         0 => String::new(),

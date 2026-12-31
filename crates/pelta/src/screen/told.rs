@@ -109,7 +109,7 @@ fn job(person: &str, shared: &Shared) -> Job {
             Progress::Paused => Stage::Yours,
             Progress::Done => Stage::Done,
         },
-        began: shared.began,
+        began: shared.began.min(shared.at),
         at: shared.at,
         files: shared.files.clone(),
         touched: shared.files.clone(),

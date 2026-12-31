@@ -46,7 +46,7 @@ conflicts, or is ready to be merged.
 
 **You give a teammate something to do by saying so.** "Leave this to Jaewoo" is enough. Jaewoo hears of
 it in their own agent, says "do what was asked", and you are told when it is begun and when it is done.
-Neither of you opens a board or moves a card.
+When their work stops until you decide something, you are told that too, once. Neither of you opens a board or moves a card.
 
 **Your agent knows what your teammates' agents are at.** Before it changes a file that a teammate changed
 first, it is told who, on which branch and why. Teammates see nothing until you share the project, and

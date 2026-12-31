@@ -450,7 +450,7 @@ impl<'a> Hook<'a> {
                     match work.state {
                         State::Later if is_put_to_me => Some(say::put_to_you(work)),
                         State::Later if is_mine && !work.after.is_empty() => {
-                            Some(say::can_begin(work))
+                            Some(say::can_begin(work, ledger.is_done_before(work)))
                         }
                         State::Done
                             if is_mine && !work.answer.is_empty() && !work.is_put_to_a_person() =>

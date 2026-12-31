@@ -276,13 +276,19 @@ pub fn answered(work: &Work) -> Word {
     }
 }
 
-pub fn can_begin(work: &Work) -> Word {
-    Word {
-        key: format!("ready {} {}", work.id, work.began),
-        agent: format!(
-            "Pelta: what \"{}\" waited for is over. If your person already said to do it then, run `pelta later start {}` and do it. If not, tell them in one line that it can begin.",
-            work.goal, work.id
+pub fn can_begin(work: &Work, is_sure: bool) -> Word {
+    let (goal, id) = (&work.goal, &work.id);
+    let agent = match is_sure {
+        true => format!(
+            "Pelta: what \"{goal}\" waited for is over. If your person already said to do it then, run `pelta later start {id}` and do it. If not, tell them in one line that it can begin."
         ),
+        false => format!(
+            "Pelta: what \"{goal}\" waited for was answered, which may be a no. `pelta status all` has the answer. If it was done and your person already said to do this then, run `pelta later start {id}` and do it. If it was not done, do not begin: tell your person in one line what came of it and that this still waits."
+        ),
+    };
+    Word {
+        key: format!("ready {id} {}", work.began),
+        agent,
         person: Vec::new(),
     }
 }
@@ -310,47 +316,30 @@ pub fn issue_closed(work: &Work) -> Word {
     }
 }
 
-pub fn news(
-    key: String,
-    project: &str,
-    requests: &[(String, &str)],
-    answers: &[(String, &str)],
-    started: &[(String, &str)],
-    twice: &[(String, &str)],
-) -> Word {
-    let count = |of: usize, what: &str| match of {
-        0 => None,
-        1 => Some(format!("1 new {what}")),
-        some => Some(format!("{some} new {what}s")),
-    };
-    let taken_on = match started.len() {
-        0 => None,
-        1 => Some("1 request of your person's own is being worked on".to_string()),
-        some => Some(format!(
-            "{some} requests of your person's own are being worked on"
-        )),
-    };
-    let at_it_too = match twice.len() {
-        0 => None,
-        some => Some(format!(
-            "{some} that they took on and someone else took on too"
-        )),
-    };
-    let all: Vec<String> = [
-        count(requests.len(), "request"),
-        count(answers.len(), "answer"),
-        taken_on,
-        at_it_too,
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    let of_each = [
-        (Did::Ask, requests),
-        (Did::Answer, answers),
-        (Did::Begin, started),
-        (Did::BeginToo, twice),
-    ];
+pub fn news(key: String, project: &str, of_each: &[(Did, Vec<(String, &str)>)]) -> Word {
+    let all: Vec<String> = of_each
+        .iter()
+        .filter(|(_, all)| !all.is_empty())
+        .map(|(did, all)| match (did, all.len()) {
+            (Did::Ask, 1) => "1 new request".to_string(),
+            (Did::Ask, some) => format!("{some} new requests"),
+            (Did::Answer, 1) => "1 new answer".to_string(),
+            (Did::Answer, some) => format!("{some} new answers"),
+            (Did::Begin, 1) => "1 request of your person's own is being worked on".to_string(),
+            (Did::Begin, some) => {
+                format!("{some} requests of your person's own are being worked on")
+            }
+            (Did::BeginToo, some) => {
+                format!("{some} that they took on and someone else took on too")
+            }
+            (Did::WaitForYou, 1) => {
+                "1 who cannot go on before your person says or does something".to_string()
+            }
+            (Did::WaitForYou, some) => {
+                format!("{some} who cannot go on before your person says or does something")
+            }
+        })
+        .collect();
     let mut lines: Vec<Line> = of_each
         .iter()
         .flat_map(|(did, all)| all.iter().map(|(name, what)| (*did, name, what)))

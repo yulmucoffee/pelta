@@ -2,7 +2,7 @@
 
 use super::desk::{self, now, Desk};
 use super::ledger::{Ledger, Reply};
-use super::person::NEW_COMPUTER;
+use super::person::{Did, NEW_COMPUTER};
 use super::say::{self, Word, NEWS};
 use super::text::{one_line, short_name};
 use super::wire::{Answer, Ask, Progress, Shared, Stage, State, NAME};
@@ -95,6 +95,12 @@ impl Asked<'_> {
     pub fn at(&self) -> i64 {
         self.ask.at.min(now())
     }
+}
+
+pub struct Held<'a> {
+    key: String,
+    pub name: String,
+    pub work: &'a Shared,
 }
 
 pub fn is_number(word: &str) -> bool {
@@ -341,6 +347,7 @@ impl Others {
         );
         let twice = self.taken_twice(&ledger.replies);
         there.extend(twice.iter().map(|(_, asked)| key_of_second(asked)));
+        there.extend(self.held_up_by_me().into_iter().map(|held| held.key));
         self.heard = self.heard_in(ledger);
         self.arrived.retain(|key, _| there.contains(key));
         let mut last = self.arrived.values().copied().max().unwrap_or_default();
@@ -385,16 +392,23 @@ impl Others {
             .filter(|(_, asked)| is_new(&key_of_second(asked)))
             .map(|(who, asked)| (who, asked.ask.what.as_str()))
             .collect();
+        let held_up: Vec<(String, &str)> = self
+            .held_up_by_me()
+            .into_iter()
+            .filter(|held| is_new(&held.key))
+            .map(|held| (held.name, held.work.blocked.as_str()))
+            .collect();
         let last = self.arrived.values().copied().max()?;
-        (requests.len() + answers.len() + started.len() + twice.len() > 0).then(|| {
-            say::news(
-                format!("{NEWS}{last}"),
-                &one_line(&self.project, NAME),
-                &requests,
-                &answers,
-                &started,
-                &twice,
-            )
+        let of_each = [
+            (Did::Ask, requests),
+            (Did::WaitForYou, held_up),
+            (Did::Answer, answers),
+            (Did::Begin, started),
+            (Did::BeginToo, twice),
+        ];
+        of_each.iter().any(|(_, all)| !all.is_empty()).then(|| {
+            let project = one_line(&self.project, NAME);
+            say::news(format!("{NEWS}{last}"), &project, &of_each)
         })
     }
 
@@ -439,6 +453,31 @@ impl Others {
         let text = text.to_lowercase();
         let mut names = self.people.values().map(|person| &person.state.name);
         names.any(|name| called_by(name).iter().any(|name| has_the_name(&text, name)))
+    }
+
+    pub fn held_up_by_me(&self) -> Vec<Held<'_>> {
+        let mut my_names = called_by(&self.my_name);
+        // A family name that a teammate has too says nothing of whom it means.
+        let theirs = self.people.values();
+        let theirs: Vec<String> = theirs
+            .flat_map(|person| called_by(&person.state.name))
+            .collect();
+        my_names.retain(|name| *name == self.my_name.to_lowercase() || !theirs.contains(name));
+        let names_me = |work: &&Shared| {
+            let blocked = work.blocked.to_lowercase();
+            work.stage != Stage::Done && my_names.iter().any(|name| has_the_name(&blocked, name))
+        };
+        let people = self.people.iter().flat_map(|(id, person)| {
+            let held = person.state.work.iter().filter(names_me);
+            held.map(move |work| Held {
+                key: format!("held up {id} {}", work.began),
+                name: person.called(),
+                work,
+            })
+        });
+        let mut held: Vec<Held> = people.collect();
+        held.sort_by_key(|held| Reverse(held.work.at));
+        held
     }
 
     pub fn is_told(&self, ledger: &Ledger, key: &str) -> bool {

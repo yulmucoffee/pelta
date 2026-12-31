@@ -115,7 +115,9 @@ fn came(desk: &Desk, ledger: &Ledger, session: &str) -> Option<Word> {
     let told = &ledger.sessions.get(session)?.told;
     let of_its_own = of_session(ledger, session)
         .filter_map(|work| match work.state {
-            State::Later if !work.after.is_empty() => Some(say::can_begin(work)),
+            State::Later if !work.after.is_empty() => {
+                Some(say::can_begin(work, ledger.is_done_before(work)))
+            }
             State::Done if !work.answer.is_empty() && !work.is_put_to_a_person() => {
                 Some(say::answered(work))
             }

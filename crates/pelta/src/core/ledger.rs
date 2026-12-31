@@ -8,7 +8,7 @@ use super::journal::{Line, What};
 use super::say::NOTE;
 use super::team::is_number;
 use super::wire::{HandedOver, Progress};
-use super::work::{code_names, id_of, is_id, Check, Note, State, Work};
+use super::work::{code_names, id_of, is_id, Check, Note, State, Work, MERGED};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -120,6 +120,18 @@ impl Ledger {
     pub fn waiting_for(&self, id: &str) -> usize {
         let waits = |work: &&Work| work.state == State::Waiting && work.after == id;
         self.work.iter().filter(waits).count()
+    }
+
+    /// An answer may be a no. What Pelta says itself, once the change is in the main branch, is not.
+    pub fn is_done_before(&self, work: &Work) -> bool {
+        let before = self.find(&work.after);
+        before.is_none_or(|before| matches!(before.answer.as_str(), "" | MERGED))
+    }
+
+    pub fn is_waited_for(&self, id: &str) -> bool {
+        self.work
+            .iter()
+            .any(|work| work.after == id && work.is_kept())
     }
 
     pub fn topics(&self) -> Vec<&str> {
@@ -234,6 +246,7 @@ impl Ledger {
                 }
                 if let Some(blocked) = blocked {
                     work.blocked.clone_from(blocked);
+                    work.blocked_at = line.at;
                 }
             }
             What::Learned {
@@ -483,7 +496,10 @@ impl Ledger {
 
     fn mark(&mut self, line: &Line, files: &[String]) {
         let work = self.begin(line);
-        work.blocked.clear();
+        // What a command changed is found after it ends, though it may have said this last.
+        if line.at - work.blocked_at > AT_ONCE {
+            work.blocked.clear();
+        }
         for file in files {
             if work.touched.len() < MOST_FILES || work.touched.contains_key(file) {
                 work.touched.entry(file.clone()).or_insert(line.at);
