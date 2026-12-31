@@ -55,7 +55,8 @@ main() {
   mkdir -p "$dir"
   if [ -x "$dir/$program" ]; then had="$("$dir/$program" --version)"; else had=""; fi
   case "$file" in
-    *.zip) unzip -q "$work/$file" "$program" -d "$work" ;;
+    # Git Bash has no unzip everywhere, and its tar reads no zip. The tar of Windows does.
+    *.zip) (cd "$work" && "$(cygpath -S)/tar.exe" -xf "$file" "$program") ;;
     *) tar -xzf "$work/$file" -C "$work" "$program" ;;
   esac
   chmod +x "$work/$program"
