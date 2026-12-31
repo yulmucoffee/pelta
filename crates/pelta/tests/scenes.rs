@@ -1588,6 +1588,28 @@ fn a_name_used_here_that_another_agent_changes_elsewhere_is_told_with_how() {
 }
 
 #[test]
+fn who_changes_a_name_another_way_than_an_agent_elsewhere_is_to_ask_their_person() {
+    let world = World::new();
+    let codex = beside_a_mail(&world);
+    codex.writes("src/mail.ts", MAIL_WITH_SUBJECT);
+    codex.says(&["goal", "Mails have a subject"]);
+
+    let claude = world.claude("c1");
+    claude.writes("src/mail.ts", "export function send(to, text, copy) {}");
+    claude.says(&["goal", "Send a copy"]);
+    claude.runs("npm run lint", "");
+    assert_eq!(
+        claude.runs("npm run build", ""),
+        "Pelta: you and Codex both change `send` in src/mail.ts, each another way, and neither is in the main branch. Theirs is on branch subject (just now: Mails have a subject).\n\
+        - was: export function send(to, text) {}\n\
+        - theirs: export function send(to, subject, text) {}\n\
+        - yours: export function send(to, text, copy) {}\n\
+        Only one of the two can stand once both are merged. Before you go on, ask your person which is meant."
+    );
+    assert_eq!(claude.runs("npm run build", ""), "");
+}
+
+#[test]
 fn a_name_used_here_is_told_also_when_it_is_changed_only_later() {
     let world = World::new();
     let codex = beside_a_mail(&world);

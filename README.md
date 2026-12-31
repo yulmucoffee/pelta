@@ -36,7 +36,8 @@ why, before it changes it.
 **What is changed elsewhere does not break what is written here.** One agent gives a function another argument
 on its branch while another calls it the old way in a different file. Git merges the two without a word, and the
 result fails. The one that calls it is told of the change, by an agent of yours or an open pull request, while it
-still works on it.
+still works on it. When two of your agents change the same function each another way, the second is told to ask you
+which is meant.
 
 **It knows the open pull requests from the first minute.** Someone's pull request changes the file your agent is
 about to change. Your agent looks at how, makes its change fit, and tells you. Whoever wrote it needs no Pelta,

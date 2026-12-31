@@ -203,11 +203,17 @@ pub fn words(
         let is_in_mine = mine.is_some_and(|mine| mine.uses.contains(&one.key()));
         (is_in_mine || one.is_used_in(text)) && one.is_old_in(&checkout.folder)
     };
+    let own = |one: &Altered| {
+        let mut own = mine.into_iter().flat_map(|mine| &mine.altered);
+        own.find(|own| own.key() == one.key() && own.now != one.now)
+    };
     let mut words = Vec::new();
     for work in ledger.work.iter().filter(is_elsewhere) {
         let altered = known.get(&work.id).into_iter().flat_map(|of| &of.altered);
-        let used = altered.filter(|one| is_used(one));
-        words.extend(used.map(|one| say::altered(work, one, now)));
+        words.extend(altered.filter_map(|one| match own(one) {
+            Some(own) => Some(say::altered_by_both(work, one, own, now)),
+            None => is_used(one).then(|| say::altered(work, one, now)),
+        }));
     }
     let is_own = |of: &str| {
         let mut work = ledger.work.iter().filter(|work| work.is_under_way());

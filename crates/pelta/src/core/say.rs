@@ -565,6 +565,29 @@ pub fn altered(work: &Work, one: &Altered, now: i64) -> Word {
     }
 }
 
+/// Git keeps one of the two or stops, and neither agent can know which was meant.
+pub fn altered_by_both(work: &Work, theirs: &Altered, yours: &Altered, now: i64) -> Word {
+    let lines = |now: &[String]| match now {
+        [] => "it is taken out".to_string(),
+        now => now.join(" | "),
+    };
+    Word {
+        key: format!("altered by both {} {}", work.id, theirs.name),
+        agent: format!(
+            "Pelta: you and {} both change `{}` in {}, each another way, and neither is in the main branch. Theirs is {} ({}).\n- was: {}\n- theirs: {}\n- yours: {}\nOnly one of the two can stand once both are merged. Before you go on, ask your person which is meant.",
+            work.who(),
+            theirs.name,
+            theirs.file,
+            place(work),
+            about(work, now),
+            theirs.was,
+            lines(&theirs.now),
+            lines(&yours.now)
+        ),
+        person: Vec::new(),
+    }
+}
+
 /// How is in the words of others, so no hook brings it: the agent asks for it.
 pub fn altered_in_a_pull(pull: &Pull, one: &Altered) -> Word {
     Word {
