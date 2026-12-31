@@ -138,12 +138,10 @@ impl Hooks {
             .flatten()
             .filter_map(|(event, groups)| Some((event, groups.as_array()?)))
             .flat_map(|(event, groups)| groups.iter().map(move |group| (event, group)))
-            .filter(|(_, group)| is_ours(group, self.id))
-            .map(|(event, group)| {
-                let command = group.pointer("/hooks/0/command").and_then(Value::as_str);
-                let how = How::of(command.unwrap_or_default());
+            .flat_map(|(event, group)| {
                 let tools = group.get("matcher").and_then(Value::as_str);
-                (event.as_str(), tools, how)
+                let commands = commands_in(group).filter(|command| is_ours(command, self.id));
+                commands.map(move |command| (event.as_str(), tools, How::of(command)))
             })
             .collect()
     }
@@ -363,16 +361,15 @@ pub fn write_file(path: &Path, text: &str) -> Result<(), String> {
     std::fs::rename(&temp, path).map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
-fn is_ours(group: &Value, id: &str) -> bool {
-    let calls = ["hook", "tend", "wait"].map(|call| format!(" {call} {id} "));
+fn commands_in(group: &Value) -> impl Iterator<Item = &str> {
     let hooks = group.get("hooks").and_then(Value::as_array);
-    hooks.into_iter().flatten().any(|hook| {
-        hook.get("command")
-            .and_then(Value::as_str)
-            .is_some_and(|command| {
-                command.contains("pelta") && calls.iter().any(|call| command.contains(call))
-            })
-    })
+    let commands = hooks.into_iter().flatten();
+    commands.filter_map(|hook| hook.get("command")?.as_str())
+}
+
+fn is_ours(command: &str, id: &str) -> bool {
+    let calls = ["hook", "tend", "wait"].map(|call| format!(" {call} {id} "));
+    command.contains("pelta") && calls.iter().any(|call| command.contains(call))
 }
 
 fn edit(root: &mut Map<String, Value>, ours: &Hooks, exe: Option<&str>) {
@@ -380,8 +377,19 @@ fn edit(root: &mut Map<String, Value>, ours: &Hooks, exe: Option<&str>) {
     let Some(hooks) = hooks.as_object_mut() else {
         return;
     };
+    // A person may have put a hook of their own into a group beside Pelta's. That one stays.
     for groups in hooks.values_mut().filter_map(Value::as_array_mut) {
-        groups.retain(|group| !is_ours(group, ours.id));
+        groups.retain_mut(|group| {
+            let Some(in_group) = group.get_mut("hooks").and_then(Value::as_array_mut) else {
+                return true;
+            };
+            let all = in_group.len();
+            in_group.retain(|hook| {
+                let command = hook.get("command").and_then(Value::as_str);
+                !command.is_some_and(|command| is_ours(command, ours.id))
+            });
+            in_group.len() == all || !in_group.is_empty()
+        });
     }
     for entry in ours.wanted().filter(|_| exe.is_some()) {
         let groups = hooks.entry(entry.event).or_insert_with(|| json!([]));
@@ -458,6 +466,29 @@ mod tests {
         edit(root, &CODEX, None);
         edit(root, &CLAUDE, None);
         assert_eq!(settings, before);
+    }
+
+    #[test]
+    fn a_hook_that_a_person_put_beside_one_of_pelta_stays() {
+        let file = std::env::temp_dir().join(format!("hooks-beside-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        CODEX.connect(&file, "/bin/pelta").unwrap();
+        let mut settings = read_file(&file).unwrap();
+        let theirs = json!({"type": "command", "command": "prettier --write ."});
+        let beside = settings["hooks"]["PostToolUse"][1]["hooks"].as_array_mut();
+        beside.unwrap().insert(0, theirs.clone());
+        std::fs::write(&file, settings.to_string()).unwrap();
+        assert!(CODEX.is_current(&file));
+
+        CODEX.connect(&file, "/bin/pelta").unwrap();
+        CODEX.disconnect(&file).unwrap();
+        assert_eq!(
+            read_file(&file).unwrap(),
+            json!({"hooks": {"PostToolUse": [
+                {"matcher": "Edit|Write|NotebookEdit|Bash", "hooks": [theirs]}
+            ]}})
+        );
+        std::fs::remove_file(file).unwrap();
     }
 
     #[test]
