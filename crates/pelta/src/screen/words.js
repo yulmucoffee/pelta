@@ -2,7 +2,7 @@ const KO = navigator.language.startsWith('ko');
 const T = KO ? {
   clear: '확인할 일이 없어요', connected: '연결됐어요', first: '에이전트가 저장소에서 일하면 여기에 보여요',
   stuck: '막힌 일이 있어요', turn: '내 차례예요',
-  waits: { merge: '병합', yours: '내 차례', blocked: '막힘' }, passed: '통과', failed: '실패',
+  waits: { merge: '병합', yours: '내 차례', blocked: '막힘', meets: '같은 파일' }, meets: (files, title) => `같은 파일: ${files}\n내 작업: ${title}`, passed: '통과', failed: '실패',
   learned: '배운 것', kinds: { rule: '규칙', fix: '까닭', 'dead-end': '안 되는 방법' },
   settings: '설정', back: '뒤로',
   by: { project: '프로젝트', agent: '에이전트', person: '사람' }, together: '협업 보기', elsewhere: (name) => `${name}(새 컴퓨터)`, span: '기간', spans: ['1일', '3일', '1주', '1개월', '1년'], today: '오늘', before: '이전', after: '다음',
@@ -16,7 +16,7 @@ const T = KO ? {
 } : {
   clear: 'Nothing needs you', connected: 'Connected', first: 'What your agents do in a repository shows here',
   stuck: 'Something is stuck', turn: 'Your turn',
-  waits: { merge: 'Merge', yours: 'Your turn', blocked: 'Stuck' }, passed: 'passed', failed: 'failed',
+  waits: { merge: 'Merge', yours: 'Your turn', blocked: 'Stuck', meets: 'Same file' }, meets: (files, title) => `Same file: ${files}\nYour work: ${title}`, passed: 'passed', failed: 'failed',
   learned: 'Learned', kinds: { rule: 'Rule', fix: 'Cause', 'dead-end': 'Dead end' },
   settings: 'Settings', back: 'Back',
   by: { project: 'Projects', agent: 'Agents', person: 'People' }, together: 'Together', elsewhere: (name) => `${name} (new computer)`, span: 'Span', spans: ['1 day', '3 days', '1 week', '1 month', '1 year'], today: 'Today', before: 'Earlier', after: 'Later',

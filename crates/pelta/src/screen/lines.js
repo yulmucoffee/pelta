@@ -29,6 +29,11 @@ function tasksOf(project, now) {
     if (state === 'dropped') one.marks.push({ at: last, kind: 'drop', text: task.title, why: task.why });
     return one.person && !isTogether() ? null : one;
   });
+  const open = tasks.filter((one) => one?.state === 'open' && one.job);
+  for (const theirs of open.filter((one) => one.person)) {
+    const mine = open.find((one) => !one.person && one.job.files.some((file) => theirs.job.files.includes(file)));
+    if (mine) theirs.meets = { title: mine.title, files: theirs.job.files.filter((file) => mine.job.files.includes(file)) };
+  }
   for (const release of work.releases) tasks[release.task]?.marks.push({ at: release.at, kind: 'ship', text: release.name });
   return tasks.filter(Boolean);
 }

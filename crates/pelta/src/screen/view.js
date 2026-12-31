@@ -35,6 +35,9 @@ const NOW_AT = 0.73, NOW_AT_NARROW = 0.9, NEXT = 48;
 const SHORTEST = 6;
 const PROJECTS = 5, ROWS = 7, YEARS = 12, ENTRIES = 8;
 const LANE = 28, BEND = 32;
+const isNarrow = () => matchMedia('(max-width: 760px)').matches;
+/** How far below its row a task's lane is. A phone writes a teammate's name above their line, and a branch of mine may be there too. */
+const laneAt = (task) => task.lane * (task.apart && isNarrow() ? 68 : LANE);
 const STILL = 160;
 const EDGE = 16;
 const ABSENT = 0.35;
@@ -123,11 +126,11 @@ function headline() {
 const endNow = (now) => (state.span === YEAR ? now : state.end ?? now);
 
 function place() {
-  const now = Date.now() / 1000, narrow = matchMedia('(max-width: 760px)').matches;
+  const now = Date.now() / 1000, narrow = isNarrow();
   const week = groupsOf(D.projects, state.by, now), year = yearsOf(D.projects, state.by, now), isYear = state.span === YEAR;
   const scales = scalesOf(now, D.projects), scale = scales[state.span], left = scale(endNow(now)) - 1, right = left + 1 / nowAt(narrow);
   const isNear = (task) => task.end >= weekFrom(now) || (scale(task.end) > left && scale(task.start) < right), has = (row) => row.tasks.some(isNear);
-  const laneOf = (row) => (isYear ? 0 : LANE * Math.max(0, ...row.branches.filter(isNear).map((task) => task.lane)));
+  const laneOf = (row) => (isYear ? 0 : Math.max(0, ...row.branches.filter(isNear).map(laneAt)));
   const groups = (isYear ? year : week.map((group) => ({ ...group, rows: group.rows.filter(has), whole: group.whole.filter(has) }))).filter((group) => group.rows.length);
   // The year is drawn from commits, which name the agent and not its model.
   const agent = isYear && state.by === 'agent' && state.open?.split(' ')[0];
@@ -138,8 +141,14 @@ function place() {
   const put = (group, row, y, two) => {
     row.later = row.tasks[0].project?.told.work.find((job) => job.after && isKept(job) && row.tasks.some((task) => task.of === job.after))?.goal;
     at.set(row.key, { y: y + lineUp, o: 1 });
-    labels.push({ key: row.key, row, group, two });
+    const beside = group.by === 'project' && !isYear ? besideMine(row) : [];
+    labels.push({ key: row.key, row, group, two: two && !beside.length, tight: beside.length > 0 });
     at.set(`label ${row.key}`, { y, o: 1 });
+    for (const task of beside) {
+      const key = `${row.key} ${task.lane}`;
+      labels.push({ key, row, group, task, tight: true });
+      at.set(`label ${key}`, { y: y + laneAt(task), o: 1 });
+    }
   };
   let height = 0, hidden = 0;
   if (opened) {
@@ -235,7 +244,7 @@ function endFor(t, x, span = seen.span) {
 }
 const roomFor = (px) => clamp((widthOf() - X(scene.now) - px) / 24, 0, 1);
 
-const depthOf = (task) => (!task.branch ? 0 : task.apart ? LANE * task.lane : LANE * clamp((Math.min(X(task.end), widthOf() + BEND) - X(task.start) - BEND * 2.5) / 8, 0, 1));
+const depthOf = (task) => (!task.branch ? 0 : task.apart ? laneAt(task) : LANE * clamp((Math.min(X(task.end), widthOf() + BEND) - X(task.start) - BEND * 2.5) / 8, 0, 1));
 
 function marksOf(row) {
   const rank = { ship: 2, drop: 1, done: 0 }, kept = [];
@@ -282,7 +291,7 @@ function fitting(rows) {
   return rows.filter((row) => waits.has(row) || room-- > 0);
 }
 
-const waitOf = ({ job, state, person }) => (job && isBlocked(job) ? 'blocked' : job?.state === 'yours' && !person ? 'yours' : state === 'open' ? 'merge' : null);
+const waitOf = ({ job, state, person, meets }) => (job && isBlocked(job) ? 'blocked' : meets ? 'meets' : job?.state === 'yours' && !person ? 'yours' : state === 'open' ? 'merge' : null);
 function headsOf(row) {
   if (row.year) return [];
   const heads = [], rank = (task) => (waitOf(task) === 'blocked' ? 0 : task.live ? 1 : 2);
@@ -297,7 +306,7 @@ function headsOf(row) {
 
 function draw() {
   const nowLine = Math.min(X(scene.now), widthOf());
-  const at = seen.at, rows = [...seen.labels.values()].map((label) => label.row).filter((row) => at.has(row.key));
+  const at = seen.at, rows = [...seen.labels.values()].filter((label) => !label.task).map((label) => label.row).filter((row) => at.has(row.key));
   const lit = state.hover?.row ?? (scene.opened && state.row), dim = (row) => (lit && row.key !== lit ? 0.5 : 1);
   const isOf = (tone) => !state.who || !isTogether() || tone === `person ${state.who}`, has = (row) => (row.tasks.some((task) => isOf(task.tone)) ? 1 : ABSENT);
 
@@ -335,16 +344,16 @@ function draw() {
     el.inert = !scene.at.has(`box ${box.key}`);
   });
   keep($('names'), [...seen.labels.values()], (label) => h('button', { class: 'row', 'data-key': label.key }), (el, label) => {
-    const { y, o } = at.get(`label ${label.key}`), { row } = label, task = chief(row);
-    el.style.cssText = `top:${y}px;opacity:${o * dim(row) * has(row) * (isThere(task.project) ? 1 : ABSENT)}`;
-    el.className = `row${row.tasks.some((one) => one.live) && !row.year ? ' live' : ''}${row.year ? ' year' : ''}`;
+    const { y, o } = at.get(`label ${label.key}`), { row } = label, task = label.task || chief(row);
+    el.style.cssText = `top:${y}px;opacity:${o * dim(row) * (label.task ? (isOf(task.tone) ? 1 : ABSENT) : has(row)) * (isThere(task.project) ? 1 : ABSENT)}`;
+    el.className = `row${label.tight ? ' tight' : ''}${(label.task ? task.live : row.tasks.some((one) => one.live)) && !row.year ? ' live' : ''}${row.year ? ' year' : ''}`;
     el.inert = !scene.at.has(`label ${label.key}`);
-    el.setAttribute('aria-pressed', String(Boolean(scene.opened) && state.row === label.key));
+    el.setAttribute('aria-pressed', String(Boolean(scene.opened) && state.row === row.key));
     const text = labelOf(label), sign = JSON.stringify([task.agent, text]);
     if (el.sign === sign) return;
     el.sign = sign;
-    el.replaceChildren(h('span', { class: 'who' }, text.logo && logo(task.agent), h('span', { class: 'cut' }, text.who), text.faces?.length > 0 && h('span', { class: 'faces' }, ...text.faces.map(face))),
-      h('span', { class: 'what' }, h('span', { class: 'title' }, h('span', { class: 'cut' }, text.title), text.wait && h('span', { class: text.wait }, T.waits[text.wait])), text.more && h('small', {}, text.more)));
+    el.replaceChildren(h('span', { class: 'who' }, text.face && face(text.face), text.logo && logo(task.agent), h('span', { class: 'cut' }, text.who)),
+      h('span', { class: 'what' }, h('span', { class: 'title' }, text.of && face(text.of), h('span', { class: 'cut' }, text.title), text.wait && h('span', { class: text.wait }, T.waits[text.wait])), text.more && h('small', {}, text.more)));
     el.title = row.year ? '' : task.title;
   });
   $('now').style.cssText = `left:${nowLine}px;opacity:${roomFor(0)}`;
@@ -361,10 +370,22 @@ const isPointing = () => state.head && state.span !== YEAR;
 const isUnder = (from, to) => !isPointing() || (from <= state.head && state.head <= to);
 const isThere = (project) => !isPointing() || !project || project.work.hours.some(([hour]) => hour * HOUR <= state.head);
 const isSeen = (x) => x >= -1 && x <= widthOf() + 1;
-const chief = (row) => row.tasks.find((task) => !task.person && (task.live || task.state === 'open')) || row.tasks[0];
+/** Whose name the row has: what I am at now, or else what is on its line. */
+const chief = (row) => {
+  const current = row.tasks.filter(isCurrent);
+  return current.find((task) => !task.person) || current.find((task) => !task.apart) || row.tasks.find((task) => !task.apart) || row.tasks[0];
+};
+const isCurrent = (task) => task.live || task.state === 'open';
+/** What teammates are at beside that, one for each line of theirs. */
+const besideMine = (row) => {
+  const lanes = Map.groupBy(row.tasks.filter((task) => task.apart && isCurrent(task) && task !== chief(row)), (task) => task.lane);
+  return [...lanes.values()].map(([first, ...more]) => more.reduce((one, other) => (other.live && !one.live ? other : one), first));
+};
 const titleOf = (group) => group.project?.name || (isTogether() ? called(group.owner.slice(7)) || T.me : nameOfOwner(group.owner));
-function labelOf({ row, group, two }) {
-  const task = chief(row);
+function labelOf({ row, group, two, task: beside }) {
+  const task = beside || chief(row);
+  const waits = (some) => scene.narrow && some.find((wait) => wait === 'blocked' || wait === 'yours' || wait === 'meets');
+  if (beside) return { face: task.person, who: called(task.person), title: task.title, wait: waits([waitOf(task)]) };
   if (row.year) {
     const title = row.since ? T.since(monthDay(row.since)) : T.until(monthDay(row.last));
     if (scene.opened) return { logo: true, who: nameOf(task.agent), title };
@@ -372,9 +393,9 @@ function labelOf({ row, group, two }) {
   }
   const byAgent = group.by === 'agent';
   const label = { logo: !byAgent, who: byAgent && !scene.opened ? task.project.name : task.topic || nameOf(task.agent, task.model), title: task.title };
-  if (isTogether() && !byAgent) label.faces = [...new Set(row.tasks.filter((one) => one.person && one.end >= weekFrom(scene.now)).map((one) => one.person))];
+  if (isTogether() && !byAgent) label.of = task.person;
   // A phone has no room after now.
-  if (scene.narrow) label.wait = headsOf(row).filter((head) => head.task && head.task.person === task.person).map((head) => head.wait).find((wait) => wait === 'blocked' || wait === 'yours');
+  label.wait = waits(headsOf(row).filter((head) => head.task && head.task.person === task.person).map((head) => head.wait));
   if (two) label.more = [T.tasks(row.tasks.length), own(T.work, task.state)].filter(Boolean).join(', ');
   return label;
 }
@@ -550,18 +571,19 @@ function panel() {
   $('settings').replaceChildren(...rows);
 }
 
+const rowKey = (el) => scene.labels.find(({ key }) => key === el?.dataset.key)?.row.key;
 function hoverAt(event) {
   const box = $('lines').getBoundingClientRect(), x = event.clientX - box.left, y = event.clientY - box.top;
   const label = event.target.closest?.('.row');
-  if (label) return { row: label.dataset.key };
+  if (label) return { row: rowKey(label) };
   if (x < 0) return null;
-  for (const label of scene.labels) {
+  for (const label of scene.labels.filter((one) => !one.task)) {
     const { row } = label, far = y - seen.at.get(row.key).y;
-    if (far < -14 || far > LANE * Math.max(1, ...row.branches.map((task) => task.lane)) + 14) continue;
+    if (far < -14 || far > Math.max(LANE, ...row.branches.map(laneAt)) + 14) continue;
     const mark = marksOf(row).find((one) => Math.abs(one.x - x) <= 13 && Math.abs(one.deep - far) <= 14);
     if (mark) return { row: row.key, x: mark.x, y, task: mark.task, text: wordsFor(mark), time: when(mark.at) };
     const head = x > X(scene.now) + 6 && headsOf(row).find((one) => one.task && Math.abs(one.depth - far) <= 14);
-    if (head) return { row: row.key, x, y, task: head.task, text: [head.task.title, head.wait === 'blocked' && head.task.job.blocked].filter(Boolean).join('\n'), time: T.since(when(head.task.start)) };
+    if (head) return { row: row.key, x, y, task: head.task, text: [head.task.title, head.wait === 'blocked' && head.task.job.blocked, head.task.meets && T.meets(head.task.meets.files.join(', '), head.task.meets.title)].filter(Boolean).join('\n'), time: T.since(when(head.task.start)) };
     const near = row.tasks.filter((task) => Math.abs(depthOf(task) - far) <= 12 && x >= X(task.start) - 4 && x <= Math.max(X(task.end), X(task.start) + SHORTEST) + 6);
     const task = near.find((one) => one.parts.some(([from, to]) => x >= X(from) - 3 && x <= X(to) + 3)) || near[0];
     if (task) {
@@ -684,7 +706,7 @@ $('today').textContent = T.today;
 $('today').onclick = () => choose({ end: null, head: null });
 $('boxes').onclick = ({ target }) => { const box = target.closest('.box'); if (box) visit({ open: box.dataset.key }); };
 $('names').onclick = ({ target }) => {
-  const label = scene.labels.find(({ key }) => key === target.closest('.row')?.dataset.key);
+  const label = scene.labels.find(({ key }) => key === rowKey(target.closest('.row')));
   if (!label) return;
   if (!scene.opened) visit({ open: label.group.key });
   else if (state.span !== YEAR) choose({ row: state.row === label.key ? null : label.key, whole: false }, 0);
