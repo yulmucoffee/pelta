@@ -1356,6 +1356,16 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_named_in_another_script_is_a_topic_as_it_is_written() {
+        let repo = Repo::new("script");
+        repo.commit(200, "가게/Open the shop", Some(CODEX));
+        assert_eq!(
+            drawn(&repo.read()),
+            ["Open the shop, 가게, Direct, codex, 200-200"]
+        );
+    }
+
+    #[test]
     fn the_work_of_a_teammate_is_theirs_and_that_of_a_stranger_is_not_shown() {
         let repo = Repo::new("mates");
         for (who, name, title) in [

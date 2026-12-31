@@ -22,6 +22,7 @@ pub fn here_only(command: &mut Command) -> &mut Command {
 fn git(cwd: &Path, args: &[&str]) -> Option<Vec<u8>> {
     // A repository's settings can name a program for git to start. Reading one never needs that,
     // nor anything git would have to fetch first, nor a write to the index, which runs a hook.
+    // A file's name is read as it is written: git would spell one in another script as numbers.
     let output = here_only(&mut Command::new("git"))
         .args([
             "-c",
@@ -30,6 +31,8 @@ fn git(cwd: &Path, args: &[&str]) -> Option<Vec<u8>> {
             "log.showSignature=false",
             "-c",
             "core.hooksPath=/dev/null",
+            "-c",
+            "core.quotePath=false",
         ])
         .env("GIT_NO_LAZY_FETCH", "1")
         .env("GIT_ALLOW_PROTOCOL", "none")
@@ -273,8 +276,6 @@ pub fn patches(
         .and_then(|main| text(folder, &["merge-base", &main, &tip]))
         .map_or_else(|| tip.clone(), |base| base.trim().to_string());
     let mut args = vec![
-        "-c",
-        "core.quotePath=false",
         "--literal-pathspecs",
         "diff",
         "-U0",
