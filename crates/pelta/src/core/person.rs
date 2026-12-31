@@ -18,8 +18,7 @@ pub enum Tongue {
 
 impl Tongue {
     pub fn of_the_person() -> Tongue {
-        let known = file().and_then(|file| desk::read::<Option<Tongue>>(&file));
-        known.unwrap_or_else(|| {
+        Tongue::known().unwrap_or_else(|| {
             let set = ["LC_ALL", "LC_MESSAGES", "LANG"].map(std::env::var);
             let set = set.into_iter().flatten().find(|set| !set.is_empty());
             match set.is_some_and(|set| set.starts_with("ko")) {
@@ -27,6 +26,14 @@ impl Tongue {
                 false => Tongue::English,
             }
         })
+    }
+
+    pub fn is_known() -> bool {
+        Tongue::known().is_some()
+    }
+
+    fn known() -> Option<Tongue> {
+        desk::read(&file()?)
     }
 
     /// Keeps which language that was, and nothing of what it said.

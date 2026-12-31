@@ -729,7 +729,11 @@ fn folder_after(command: &str, folder: PathBuf) -> Option<PathBuf> {
 
 fn words_of(command: &str) -> Option<Vec<String>> {
     let command = command.trim();
-    let command = command.strip_suffix("2>&1").unwrap_or(command);
+    let command = command.strip_suffix("2>&1").unwrap_or(command).trim_end();
+    let command = ["</dev/null", "< /dev/null"]
+        .iter()
+        .find_map(|nothing| command.strip_suffix(nothing))
+        .unwrap_or(command);
     // Where the installer puts it, for an agent whose commands do not find it by name.
     let command = match command.strip_prefix("~/.local/bin/pelta") {
         Some(rest) if rest.is_empty() || rest.starts_with(' ') => format!("pelta{rest}"),

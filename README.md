@@ -68,7 +68,10 @@ added at the start of a session, but for the plugin's one paragraph on when to u
 
 Tell the agent you already use:
 
-> Install Pelta: https://github.com/yulmucoffee/pelta
+> Install https://github.com/yulmucoffee/pelta
+
+That is all. It works from there on, in Claude Code in that same conversation. Where others work in the project
+too, you are asked once whether to see each other's progress. A teammate joins with the same line.
 
 Or do it yourself, on macOS or Linux:
 
@@ -151,7 +154,7 @@ another of your repositories is not sent at all.
 
 ## Sharing a project
 
-Say "share this project with my teammates". Your agent asks you first, and so does Pelta. Everyone who
+Say "share this project with my teammates". You are asked once, with what they will see. Everyone who
 wants to be seen does the same once. From then on "what is Jaewoo doing?", "leave this to Jaewoo" and
 "do what was asked of me" work in your own agent.
 
@@ -230,15 +233,20 @@ How these were measured, and on what: [docs/measurements.md](docs/measurements.m
 
 ## Installing, for agents
 
-If your person asked you to install Pelta:
+If your person asked you to install Pelta, set it up or apply it to their project, this is all of it. There is
+no need to read the code first:
 
-1. Run `curl -fsSL https://github.com/yulmucoffee/pelta/releases/latest/download/install.sh | sh`.
+1. In the project they work in, run `curl -fsSL https://github.com/yulmucoffee/pelta/releases/latest/download/install.sh | sh`.
    It checks the download against its checksum, puts `pelta` in `~/.local/bin`, and connects the
    agents that are on this computer.
 2. If `pelta` is not found afterwards, this shell started before the install: use `~/.local/bin/pelta`.
    If the plugin `pelta` is already in this agent, its skill says how to do this instead.
-3. Tell your person that they can work as they always do, and what the installer printed that is theirs to
-   do. An agent that was open already may need a new session. If it printed a question about sharing, ask it.
+3. If the installer printed a `next:` line, or your person asked to share the project, run
+   `~/.local/bin/pelta share on`, in a command of its own. That is how your person is asked: it shows them what
+   others would see, and shares nothing unless they say yes. If it says that they were not asked, ask them what
+   it prints.
+4. Tell your person in two or three lines that it is there, that they can work as they always do, and what the
+   installer printed that is theirs to do, such as `/hooks` in Codex.
 
 To remove it: `pelta init --remove`, then delete `~/.local/bin/pelta` and `~/.pelta`.
 

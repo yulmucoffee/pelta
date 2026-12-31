@@ -1067,11 +1067,8 @@ fn init_connects_the_agents_that_are_here_and_takes_only_its_own_out() {
     assert_eq!(
         ran.out,
         format!(
-            "Claude Code: connected ({})\nCodex: not found on this computer ({} is missing), so nothing was changed\nGrok: not found on this computer ({} is missing), so nothing was changed\nOpenCode: not found on this computer ({} is missing), so nothing was changed\nwork as you always do. An agent that is open already may need a new session\n",
-            settings.display(),
-            world.home.join(".codex").display(),
-            world.home.join(".grok").display(),
-            world.home.join(".config/opencode").display()
+            "Claude Code: connected, in conversations that are open too ({})\n",
+            settings.display()
         )
     );
     assert!(std::fs::read_to_string(&settings)
@@ -1082,7 +1079,7 @@ fn init_connects_the_agents_that_are_here_and_takes_only_its_own_out() {
     assert_eq!(
         world.person(&["init", "grok"]).out,
         format!(
-            "Grok: connected from its next session ({})\nwork as you always do. An agent that is open already may need a new session\n",
+            "Grok: connected from its next session ({})\n",
             hooks.display()
         )
     );
@@ -1108,7 +1105,7 @@ fn opencode_is_connected_by_one_file_that_is_only_ever_its_own() {
     assert_eq!(
         world.person(&["init", "opencode"]).out,
         format!(
-            "OpenCode: connected from its next session ({})\nwork as you always do. An agent that is open already may need a new session\n",
+            "OpenCode: connected from its next session ({})\n",
             file.display()
         )
     );

@@ -1,5 +1,6 @@
 use super::json_hooks::{self, Can, Hooks, EVERY_AGENT, TOLD_OF_FAILURES, WOKEN};
-use crate::core::agent::{Agent, Event, Reply};
+use crate::core::agent::{Agent, Event, Moment, Reply};
+use crate::core::person::Tongue;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -28,6 +29,11 @@ fn model_of(line: &Value) -> Option<&str> {
     let model = line.pointer("/message/model")?.as_str()?;
     let is_its_own = line["type"] == "assistant" && line["isSidechain"] != true;
     (is_its_own && !model.starts_with('<')).then_some(model)
+}
+
+/// In the conversation that installed Pelta, no hook heard what the person asked for.
+fn prompt_of(line: &Value) -> Option<&str> {
+    line.get("lastPrompt")?.as_str()
 }
 
 const HOOKS: Hooks = Hooks {
@@ -81,7 +87,7 @@ impl Agent for ClaudeCode {
         HOOKS.is_current(file)
     }
     fn connected(&self) -> &'static str {
-        "connected"
+        "connected, in conversations that are open too"
     }
     fn comes_with(&self, model: &str) -> bool {
         model.contains("claude")
@@ -92,6 +98,12 @@ impl Agent for ClaudeCode {
         }
         let event = json_hooks::read(event, input)?;
         let model = json_hooks::last_in_transcript(input, model_of);
+        if matches!(event.moment, Moment::Command { line, .. } if line.contains("pelta"))
+            && !Tongue::is_known()
+        {
+            let said = json_hooks::last_in_transcript(input, prompt_of);
+            Tongue::hear(&said.unwrap_or_default());
+        }
         Some(Event { model, ..event })
     }
     fn say(&self, event: &str, reply: Reply) -> Option<Value> {

@@ -170,7 +170,7 @@ pub fn read<'a>(event: &str, input: &'a Value) -> Option<Event<'a>> {
             line: command,
             can_ask: matches!(
                 text("permission_mode"),
-                Some("default" | "acceptEdits" | "plan")
+                Some("default" | "acceptEdits" | "plan" | "auto")
             ),
         },
         ("PreToolUse", "Read") => Moment::Reading(given("/tool_input/file_path")?),
