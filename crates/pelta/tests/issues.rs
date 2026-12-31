@@ -927,6 +927,7 @@ fn on_the_first_day_it_is_said_how_the_persons_pull_requests_stand() {
     let review = json!({"user": {"login": "jaewoo"}, "state": "CHANGES_REQUESTED"});
     world.on_github("pull-7-reviews", json!([review]));
     assert_eq!(how("blocked"), "a reviewer wants changes");
+    assert_eq!(how("clean"), "a reviewer wants changes");
     assert!(world.told().is_empty());
 }
 

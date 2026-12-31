@@ -311,7 +311,20 @@ impl Hub {
         let path = self.path(&format!("/pulls/{number}"));
         let how = self.asks("GET", &path, None)?;
         let how = how["mergeable_state"].as_str().unwrap_or_default();
-        if how == "clean" && !is_draft {
+        let reviews = self.asks("GET", &format!("{path}/reviews?per_page=100"), None)?;
+        let mut last = BTreeMap::new();
+        for review in reviews.as_array().into_iter().flatten() {
+            let state = review["state"].as_str().unwrap_or_default();
+            if ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].contains(&state) {
+                last.insert(review["user"]["login"].as_str(), review);
+            }
+        }
+        let wanting = last
+            .values()
+            .filter(|one| one["state"] == "CHANGES_REQUESTED");
+        let wants_changes = wanting.clone().next().is_some();
+        // Where no review is required, it can be merged over one that wants changes.
+        if how == "clean" && !is_draft && !wants_changes {
             return Ok(Standing {
                 is_ready: true,
                 ..Standing::default()
@@ -339,18 +352,6 @@ impl Hub {
         failed.truncate(MOST_NAMES);
         let is_checked = checks.iter().any(|check| check["status"] != "completed");
 
-        let reviews = self.asks("GET", &format!("{path}/reviews?per_page=100"), None)?;
-        let mut last = BTreeMap::new();
-        for review in reviews.as_array().into_iter().flatten() {
-            let state = review["state"].as_str().unwrap_or_default();
-            if ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].contains(&state) {
-                last.insert(review["user"]["login"].as_str(), review);
-            }
-        }
-        let wanting = last
-            .values()
-            .filter(|one| one["state"] == "CHANGES_REQUESTED");
-        let wants_changes = wanting.clone().next().is_some();
         Ok(Standing {
             is_ready: false,
             conflicts: how == "dirty",
