@@ -1,5 +1,5 @@
-v0.2.5
-28f7bec4075bd554f41e69e2efcdc08e8131d13867bf1222477a9bdd1a7ce98f  pelta-aarch64-apple-darwin.tar.gz
-98deda2f48d4c08f0e679e07aa579ff2b2f11f510212c936431cbd2fdc575aec  pelta-x86_64-apple-darwin.tar.gz
-90e9808a05ac2424039992a0303839b4c49f692f84cd57459393974c81aa0c2d  pelta-x86_64-pc-windows-msvc.zip
-5f7b8a5b6ff56dba3240e7a1060345aec53955e816549485ed3505c9a3db62e0  pelta-x86_64-unknown-linux-musl.tar.gz
+v0.2.6
+238d1b3b2738e5d627e3588131476b11492ffce7913cb8f81a5f741e382443e7  pelta-aarch64-apple-darwin.tar.gz
+286128856899558cbc4adde33c0eabebd65ce39eddf8355af3dcdf8cc5831e12  pelta-x86_64-apple-darwin.tar.gz
+757e3b8a150f459c781153b7ba007ef4cb1d77892d90b609799015128ddb5f1b  pelta-x86_64-pc-windows-msvc.zip
+55c9c11f504a89b1c1563758a7f9516d52f1166751905c1f07a34e79462bc52f  pelta-x86_64-unknown-linux-musl.tar.gz
