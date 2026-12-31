@@ -1,10 +1,11 @@
-use super::told::{self, Told, Written};
+use super::told::{self, Stage, Told, Written};
 use super::work::{History, Work};
 use crate::core::checkout::Checkout;
 use crate::core::courier::on_github;
 use crate::core::desk::Desk;
 use crate::core::faces::{Faces, Person};
 use crate::core::issues::Issues;
+use crate::core::ledger::TURN;
 use crate::core::nearby::below;
 use crate::core::pulls::{Pulls, Waiting};
 use crate::core::{git, tend};
@@ -120,7 +121,9 @@ impl Repositories {
                     .map(|(project, folder)| {
                         scope.spawn(move || {
                             let refs = git::refs(folder)?;
-                            if read.get(project).is_some_and(|before| before.refs == refs) {
+                            let is_as_read =
+                                |read: &Read| read.refs == refs && !read.has_run_out(now);
+                            if read.get(project).is_some_and(is_as_read) {
                                 return None;
                             }
                             Some((project.clone(), read_one(folder, refs, pulls, now)))
@@ -201,6 +204,11 @@ impl Read {
         true
     }
 
+    fn has_run_out(&self, now: i64) -> bool {
+        let mut mine = self.told.mine.work.iter();
+        mine.any(|job| job.state == Stage::Working && now - job.at >= TURN)
+    }
+
     fn tell(&mut self, pulls: &Pulls) {
         if let Some(history) = &self.history {
             let place = self.on_github.as_deref().unwrap_or_default();
@@ -231,7 +239,7 @@ fn read_one(folder: &Path, refs: String, pulls: &Pulls, now: i64) -> Read {
         .unwrap_or_default();
     let desk = told::desk(folder);
     if let Some(desk) = &desk {
-        // A branch moved, so work may have ended without an agent there to notice.
+        // A branch moved or a turn ran out, with no agent there to notice.
         tend::look(desk);
     }
     let told = desk.as_ref().map(Told::of).unwrap_or_default();
