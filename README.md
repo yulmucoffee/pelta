@@ -123,8 +123,9 @@ project, which opens when pressed. From a week on there are only the parts.
 Agents name the part they work on. What was done before that is sorted once, when you first open the page, by your
 Claude Code with its smallest model: it is given the titles and nothing else. Later it is asked again only when five
 or more pieces of work have come that no agent named, and at most once a day. In the same question it is asked for a
-short name for each title that is not in the language of your browser, of the newest hundred. For titles that come
-later it is asked at most once an hour, while the page is open.
+short name for what is written on the page in another language than your browser's, or too long to fit: the newest
+hundred titles, forty commits of the last day, and the parts. For what comes later it is asked at most once an hour,
+while the page is open.
 
 ## What it writes down, and where
 

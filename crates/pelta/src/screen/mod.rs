@@ -574,7 +574,7 @@ fn drawn(work: &work::Work) -> Value {
         "releases": work.releases.iter().map(|release| json!({
             "at": release.at, "task": release.task, "name": release.name,
         })).collect::<Vec<_>>(),
-        "hours": work.hours, "weeks": work.weeks,
+        "hours": work.hours, "weeks": work.weeks, "names": work.names,
     })
 }
 

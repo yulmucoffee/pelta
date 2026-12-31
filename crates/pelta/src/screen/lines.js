@@ -180,8 +180,6 @@ function gapsOf(tasks, now, idle) {
   }
   return gaps;
 }
-/** The night before today, where it was slept through and something was done since. */
-const nightOf = (gaps, now) => gaps.find(({ from, to }) => from < dayOf(now, 0, 8) && to > dayOf(now) && to < now);
 
 /** Time as it passes, with each gap as long as `short`. */
 function passing(gaps, now, short) {

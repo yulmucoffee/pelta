@@ -248,7 +248,7 @@ fn an_agent_sorts_old_work_once_and_the_next_ones_are_told_the_parts() {
     let lines = BufReader::new(stream).lines().map_while(Result::ok);
     let is_sorted = |line: &String| {
         let has_all = |word| line.matches(word).count() == 3;
-        has_all(r#""topic":"Money""#) && has_all(r#""name":"할 일 "#)
+        has_all(r#""topic":"Money""#) && has_all(r#":"할 일 "#)
     };
     assert!(
         // A page with nothing new to say is sent a line now and then.

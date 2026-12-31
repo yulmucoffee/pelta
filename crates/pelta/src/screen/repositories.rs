@@ -1,7 +1,7 @@
 use super::hidden::Hidden;
 use super::told::{self, Stage, Told, Written};
 use super::topics::Topics;
-use super::work::{History, Untold, Work};
+use super::work::{History, Unsaid, Untold, Work};
 use crate::core::checkout::Checkout;
 use crate::core::courier::on_github;
 use crate::core::desk::{self, Desk};
@@ -56,7 +56,7 @@ pub struct Unsorted {
     project: PathBuf,
     desk: Desk,
     untold: Vec<Untold>,
-    unnamed: Vec<String>,
+    unsaid: Unsaid,
     tongue: Tongue,
 }
 
@@ -68,7 +68,7 @@ pub struct Sorted {
 impl Unsorted {
     pub fn sort(self) -> Sorted {
         Sorted {
-            topics: Topics::sort(&self.desk, &self.untold, &self.unnamed, self.tongue),
+            topics: Topics::sort(&self.desk, &self.untold, &self.unsaid, self.tongue),
             project: self.project,
         }
     }
@@ -121,14 +121,14 @@ impl Repositories {
         shown.sort_by_key(|one| std::cmp::Reverse(one.work.last));
         let unsorted = shown.into_iter().find_map(|one| {
             let read = &self.read[one.project];
-            let unnamed = read.topics.unnamed(&one.work.unnamed, tongue);
-            let is_due = read.topics.is_due(&one.work.untold, &unnamed);
+            let unsaid = read.topics.unsaid(&one.work.unsaid, tongue);
+            let is_due = read.topics.is_due(&one.work.untold, &unsaid);
             let desk = Desk::around(one.folder).filter(|_| is_due)?;
             Some(Unsorted {
                 project: one.project.to_path_buf(),
                 desk,
                 untold: one.work.untold.clone(),
-                unnamed,
+                unsaid,
                 tongue,
             })
         })?;

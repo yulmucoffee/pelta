@@ -39,7 +39,7 @@ pub struct Shown {
     pub model: String,
     pub person: Option<String>,
     pub title: String,
-    /// The same in the other language, where an agent said it.
+    /// The same in the other language, where an agent said both.
     pub name: String,
     pub topic: String,
     /// The task on whose end this one was begun.
@@ -82,13 +82,23 @@ pub struct Untold {
     pub title: String,
 }
 
+/// What is written on the page, and may be in another language or too long for it. The newest first.
+#[derive(Debug, Clone, Default)]
+pub struct Unsaid {
+    pub titles: Vec<String>,
+    /// What was committed in the last day of work.
+    pub commits: Vec<String>,
+    pub topics: Vec<String>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Work {
     pub tasks: Vec<Shown>,
     /// The newest first.
     pub untold: Vec<Untold>,
-    /// The titles that nobody said in the other language, the newest first.
-    pub unnamed: Vec<String>,
+    pub unsaid: Unsaid,
+    /// By what was written: a short name for it, in the language of whoever looks.
+    pub names: HashMap<String, String>,
     pub log: Vec<Entry>,
     pub releases: Vec<Release>,
     pub hours: Vec<(i64, Option<String>, usize)>,
@@ -396,11 +406,6 @@ impl History {
                 task.topic.clone_from(topic);
             }
         }
-        for task in tasks.iter_mut().filter(|task| task.name.is_empty()) {
-            if let Some(name) = topics.name(&task.title) {
-                task.name.clone_from(name);
-            }
-        }
         let mut hours = self.year.hours.clone();
         for task in tasks.iter().filter(|task| task.is_only_a_pull()) {
             hours.extend(task.at.iter().map(|at| (at / HOUR, task.agent.clone(), 1)));
@@ -412,6 +417,7 @@ impl History {
         Work {
             hours,
             weeks: self.year.weeks.clone(),
+            names: topics.names.clone(),
             last,
             ..work
         }
@@ -876,9 +882,11 @@ fn done(
             });
         }
         if last.is_some() && task.name.is_empty() {
-            work.unnamed.push(task.title.clone());
+            work.unsaid.titles.push(task.title.clone());
         }
+        work.unsaid.topics.push(task.topic.clone());
     }
+    let mut said = Vec::new();
     for (index, task) in tasks.iter().enumerate() {
         let own = task.commits.iter().map(|id| (id, task.person.clone()));
         let beside = task.beside.iter().filter_map(|id| {
@@ -911,6 +919,9 @@ fn done(
         let mut steps: Vec<Step> = task.steps.iter().cloned().chain(made).collect();
         steps.retain(|step| step.at >= last_at - STEPS);
         steps.sort_by_key(|step| step.at);
+        let new = steps.iter().filter(|step| step.at >= last_at - DAY);
+        let new = new.filter(|step| step.did == Did::Commit && step.what[0] != task.title);
+        said.extend(new.map(|step| (step.at, step.what[0].clone())));
         work.tasks.push(Shown {
             agent: task.agent.clone(),
             agents: task.agents.clone(),
@@ -931,6 +942,8 @@ fn done(
             steps,
         });
     }
+    said.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    work.unsaid.commits = said.into_iter().map(|(_, title)| title).collect();
     work.log.sort_by_key(|entry| std::cmp::Reverse(entry.at));
     work.log.truncate(LOG);
     work
@@ -1110,7 +1123,12 @@ fn committed(at: i64, subject: &str) -> Step {
 }
 
 fn steps_of(pull: &open::Pull) -> impl Iterator<Item = Step> + '_ {
-    let made = pull.worked.iter();
+    let is_a_merge =
+        |title: &str| title.starts_with("Merge branch ") || title.starts_with("Merge remote-");
+    let made = pull
+        .worked
+        .iter()
+        .filter(move |made| !is_a_merge(&made.title));
     let made = made.map(|made| committed(made.at, &made.title));
     made.chain((pull.passed_at > 0).then(|| passed(pull.passed_at)))
 }

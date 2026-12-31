@@ -2,7 +2,7 @@ const KO = navigator.language.startsWith('ko');
 const nameOfFile = (file) => file.split('/').at(-1);
 const edited = (files, many) => (files.length === 1 ? nameOfFile(files[0]) : many(files.length));
 /** What is written under a mark, and what is told of it when it is pointed at. */
-const stepOf = (label, kind, what) => ({ label, text: [label, ...(kind === 'edit' ? (what.length > 1 ? what.map(nameOfFile) : []) : what)].join('\n') });
+const stepOf = (label, kind, what) => ({ label: kind === 'commit' ? what[0] ?? '' : label, text: [label, ...(kind === 'edit' ? (what.length > 1 ? what.map(nameOfFile) : []) : what)].join('\n') });
 const T = KO ? {
   clear: '확인할 일이 없어요', connected: '연결됐어요', first: '에이전트가 저장소에서 일하면 여기에 보여요',
   asks: Object.fromEntries(Object.entries({ blocked: '막힌 곳을 풀까요?', failed: '검사를 고칠까요?', conflict: '충돌을 풀까요?', changes: '고칠까요?', review: '검토할까요?', merge: '병합할까요?' }).map(([what, ask]) => [what, (hasMore, isSentence) => (hasMore && !isSentence ? `부터 ${ask}` : hasMore ? `, 이것부터 ${ask}` : `, ${ask}`)])),
