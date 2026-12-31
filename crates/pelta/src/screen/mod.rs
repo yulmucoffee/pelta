@@ -235,7 +235,11 @@ fn watch(server: &Server) {
             repositories.look(&desk::folders(), now());
             looked = Some(Instant::now());
         }
-        let is_more = repositories.hear() | (had_a_page && asking.goes_on(&mut repositories));
+        // Until the person chose what to look at, there is nothing on the page to ask for.
+        let is_chosen = || hidden.was_asked() || repositories.shown().len() < 2;
+        let is_wanted = had_a_page && is_chosen();
+        let is_more =
+            repositories.hear() | (is_wanted && asking.goes_on(&mut repositories, &hidden));
         let acted = server.acted.swap(false, Ordering::SeqCst);
         // It is changed in the terminal too.
         let before = std::mem::replace(&mut hidden, Hidden::kept());
@@ -259,7 +263,7 @@ struct Asking {
 }
 
 impl Asking {
-    fn goes_on(&mut self, repositories: &mut Repositories) -> bool {
+    fn goes_on(&mut self, repositories: &mut Repositories, hidden: &Hidden) -> bool {
         if let Some(asked) = self.under_way.take_if(|asked| asked.is_finished()) {
             let Ok((pulls, faces, was_answered)) = asked.join() else {
                 return false;
@@ -271,9 +275,9 @@ impl Asking {
         let is_time = self.not_before.is_none_or(|at| Instant::now() >= at);
         if is_time && self.under_way.is_none() {
             self.not_before = Some(Instant::now() + REPOSITORIES_FOR);
-            let (mut pulls, waiting) = repositories.to_ask(now());
-            let (mut faces, unseen) = (repositories.faces.clone(), repositories.unseen());
-            let places = repositories.places();
+            let (mut pulls, waiting) = repositories.to_ask(hidden, now());
+            let (mut faces, unseen) = (repositories.faces.clone(), repositories.unseen(hidden));
+            let places = repositories.places(hidden);
             self.under_way = Some(std::thread::spawn(move || {
                 places.chunks(AT_ONCE).for_each(open::at);
                 let was_answered = pulls.ask(&waiting).is_ok();

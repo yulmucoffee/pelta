@@ -773,6 +773,34 @@ fn my_pull_request_is_on_the_page_without_its_branch_or_any_record_here() {
     assert_eq!(open.next(), Some(vec!["Take a coupon".to_string()]));
 }
 
+#[test]
+fn nothing_is_asked_about_a_project_that_is_kept_off_the_page() {
+    let world = World::new();
+    let till = world.root.join("till");
+    git(&world.root, &["clone", "-q", "shop", "till"]);
+    let origin = "https://github.com/laf/till.git";
+    git(&till, &["remote", "set-url", "origin", origin]);
+    let home = world.root.join(".pelta");
+    std::fs::create_dir_all(&home).unwrap();
+    let folders = json!([world.shop, till]).to_string();
+    std::fs::write(home.join("folders.json"), folders).unwrap();
+    std::fs::write(home.join("hidden.json"), r#"["laf/shop"]"#).unwrap();
+
+    let _page = tasks_on_the_page(world.command(&["show", "--print"]));
+    let asked = || std::fs::read_to_string(world.root.join("hub/asked")).unwrap_or_default();
+    for _ in 0..100 {
+        if asked().contains("laf/till/pulls") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let asked = asked();
+    assert!(
+        asked.contains("laf/till/pulls") && !asked.contains("laf/shop"),
+        "{asked}"
+    );
+}
+
 fn tasks_on_the_page(mut show: Command) -> impl Iterator<Item = Vec<Value>> {
     let address = ran(show.output().unwrap()).out;
     let (host, path) = address.trim()["http://".len()..].split_once('/').unwrap();

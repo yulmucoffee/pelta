@@ -1,3 +1,4 @@
+use super::hidden::Hidden;
 use super::told::{self, Stage, Told, Written};
 use super::work::{History, Work};
 use crate::core::checkout::Checkout;
@@ -54,18 +55,30 @@ impl Repositories {
         }
     }
 
-    pub fn to_ask(&self, now: i64) -> (Pulls, Vec<Waiting>) {
-        let of_each = self.read.values().filter_map(|read| {
+    /// GitHub is asked about nothing that is kept off the page.
+    fn asked_about<'a>(
+        &'a self,
+        hidden: &'a Hidden,
+    ) -> impl Iterator<Item = (&'a Path, &'a Read, &'a str, &'a History)> {
+        self.found.iter().filter_map(|(project, folder)| {
+            let read = self.read.get(project)?;
             let (place, history) = read.asked_about()?;
+            let is_hidden = hidden.has(&key(read.origin.as_deref(), project));
+            (!is_hidden).then_some((folder.as_path(), read, place, history))
+        })
+    }
+
+    pub fn to_ask(&self, hidden: &Hidden, now: i64) -> (Pulls, Vec<Waiting>) {
+        let of_each = self.asked_about(hidden).map(|(_, read, place, history)| {
             let elsewhere = history
                 .elsewhere(&read.told, now)
                 .map(|branch| (branch, ""));
             let waiting = history.waiting(now).into_iter().chain(elsewhere);
-            Some(waiting.map(move |(branch, tip)| Waiting {
+            waiting.map(move |(branch, tip)| Waiting {
                 place: place.to_string(),
                 branch: branch.to_string(),
                 tip: tip.to_string(),
-            }))
+            })
         });
         let mut waiting: Vec<Waiting> = of_each.flatten().collect();
         waiting.sort();
@@ -73,21 +86,17 @@ impl Repositories {
         (self.pulls.clone(), self.pulls.due(waiting))
     }
 
-    pub fn places(&self) -> Vec<(Desk, String)> {
-        let places = self.found.iter().filter_map(|(project, folder)| {
-            let (place, _) = self.read.get(project)?.asked_about()?;
-            Some((Desk::around(folder)?, place.to_string()))
-        });
-        places.collect()
+    pub fn places(&self, hidden: &Hidden) -> Vec<(Desk, String)> {
+        self.asked_about(hidden)
+            .filter_map(|(folder, _, place, _)| Some((Desk::around(folder)?, place.to_string())))
+            .collect()
     }
 
-    pub fn unseen(&self) -> Vec<Person> {
+    pub fn unseen(&self, hidden: &Hidden) -> Vec<Person> {
         let mut people = Vec::new();
-        for read in self.read.values() {
-            let Some((place, history)) = read.asked_about().filter(|_| !read.told.mates.is_empty())
-            else {
-                continue;
-            };
+        let is_shared = |read: &Read| !read.told.mates.is_empty();
+        let asked = self.asked_about(hidden);
+        for (_, read, place, history) in asked.filter(|(_, read, ..)| is_shared(read)) {
             // Without a commit that carries the name, whose picture it is would be a guess.
             let mut signed: HashMap<String, String> =
                 history.signed(&read.told).into_iter().collect();
