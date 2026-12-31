@@ -20,10 +20,13 @@ its last words: The rounding is in. One test still fails.
 ```
 
 **You say a rule once.** You told one agent that refunds are rounded down to 10, because the company
-that settles them does it so. It keeps that line. Another agent, next week, is told when it comes to
-those files, with whose word it is and when you said it.
+that settles them does it so. It keeps that line. Another agent, next week, is told when it first looks at
+the project, with whose word it is and when you said it.
 
-**What failed once is not found out again.** When a command failed and then passes, the agent is asked
+**What went wrong once is known to the next agent.** You told one agent that mails sent at the same time got your
+account blocked, and it took its change back. The next one, asked to speed up another mailing, knows before it
+begins. In [our runs](docs/measurements.md#a-failure-that-was-reported-once) the same failure came back in 6 of
+12 tasks without Pelta, and in none of 12 with it. When a command failed and then passes, the agent is asked
 whether the reason was something the code does not show. If so it keeps one line, and another agent that
 meets the same error is told.
 
@@ -51,7 +54,8 @@ in: who changes the same file and what for, or what a teammate asked or answered
 **You ask one agent to have another look.** "Have Codex check this" puts it to Codex, which tells you
 when you next speak to it. The answer comes back the same way. Pelta starts no agent by itself.
 
-Each of these is said once to a session, only when it bears on what the agent is doing. Nothing is
+Each of these is said once to a session, only when it bears on what the agent is doing. What was
+learned is told whole as long as it is short, since the agent judges best what of it holds. Nothing is
 added at the start of a session, but for the plugin's one paragraph on when to use it.
 
 ## Install
