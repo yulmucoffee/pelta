@@ -357,6 +357,15 @@ pub fn landed(cwd: &Path, branch: &str, since: i64, files: &[&str]) -> Option<(S
     Some((commit.to_string(), at.parse().ok()?))
 }
 
+pub fn is_put_away(cwd: &Path, since: i64, files: &[&str]) -> bool {
+    let since = format!("--since={since}");
+    // What is put away is a merge, of the commit it was made on and of what was staged.
+    let mut args = vec!["--literal-pathspecs", "log", "-g", "-1", "--format=%H"];
+    args.extend(["-m", "--first-parent", &since, "refs/stash", "--"]);
+    args.extend(files);
+    text(cwd, &args).is_some_and(|found| !found.is_empty())
+}
+
 pub fn is_tracked(cwd: &Path, file: &str) -> bool {
     let args = [
         "--literal-pathspecs",
