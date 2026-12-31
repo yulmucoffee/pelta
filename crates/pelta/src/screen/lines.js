@@ -1,12 +1,9 @@
-// What the timeline draws, worked out from the records: rows, the tasks on them, and the time scales.
 const MINUTE = 60, HOUR = 60 * MINUTE, DAY = 24 * HOUR, WEEK = 7 * DAY;
 const LIVE = 20 * MINUTE, REST = 2 * HOUR, LONG_REST = 2 * WEEK;
-/** Work on a topic that was left for longer than this ended there. What comes later begins again. */
 const ENDED = 5 * DAY;
 /** A shorter branch than this leaves its line for too short a time to be worth a bend. */
 const BRANCH = 2 * HOUR;
 const TODAY = 0, MONTH = 3, YEAR = 4;
-/** How many days each span is, short of the year. */
 const SPANS = [1, 3, 7, 30];
 
 const clamp = (value, low, high) => Math.min(Math.max(value, low), high);
@@ -20,7 +17,6 @@ function dayOf(t, days = 0, hours = 0) {
 /** Evening work belongs to the next day, so today begins the evening before. */
 const todayFrom = (now) => dayOf(now, -1, new Date(now * 1000).getHours() < 12 ? 12 : 18);
 
-/** A task is live while an agent says so, or else while its last commit is minutes old. One left for a week waits for nothing more. */
 function tasksOf(project, now) {
   const work = project.work || { tasks: [], releases: [] }, mates = new Map(project.told.mates.map((mate) => [mate.name, mate]));
   const tasks = work.tasks.map((task, i) => {
@@ -38,7 +34,6 @@ function tasksOf(project, now) {
 }
 
 const overlap = (a, b) => a.start < b.end && b.start < a.end;
-/** Which tasks ran beside the others of their topic. There is room for one at a time. A teammate's is told apart from mine first, and then the longest say the most. */
 function branchesOf(tasks) {
   const branches = [];
   const isApart = (task) => Boolean(task.person) && tasks.some((other) => other.person !== task.person);
@@ -56,7 +51,6 @@ function branchesOf(tasks) {
   return branches;
 }
 
-/** One line for all of these tasks: where there was work, where it rested, and what ran beside it. */
 function rowOf(key, tasks, now, rest = ENDED) {
   const branches = new Set(branchesOf(tasks)), stretches = [], trunk = tasks.find((task) => !branches.has(task))?.tone;
   for (const task of tasks) {
@@ -87,18 +81,15 @@ function rowOf(key, tasks, now, rest = ENDED) {
   return { key, tasks: newestFirst, line, branches: [...branches], last: newestFirst[0].last, start: Math.min(...tasks.map((task) => task.start)), end: Math.max(...tasks.map((task) => task.end)) };
 }
 
-/** The topic worked on last is on top. */
 function rowsOf(tasks, now) {
   const rows = [...Map.groupBy(tasks, (task) => task.topic)].map(([topic, some]) => rowOf(`${some[0].project.folder}|${topic}|${some[0].by || ''}`, some, now));
   const weight = (row) => row.last + (row.end === now ? DAY : 0);
   return rows.sort((a, b) => weight(b) - weight(a));
 }
 
-/** All that one agent or person did in a project, on one line. */
 const wholeOf = (tasks, now) => rowOf(`${tasks[0].project.folder}|all|${tasks[0].by}`, tasks.map((task) => ({ ...task })), now);
 const newest = (some) => Math.max(0, ...some.map((one) => one.last));
 
-/** The rows as far back as there are tasks, by project, or else by agent, or by person where several share. */
 function groupsOf(projects, by, now) {
   const groups = new Map();
   for (const project of projects) {
@@ -119,7 +110,6 @@ function groupsOf(projects, by, now) {
   return sideBySide(made.sort((a, b) => b.last - a.last));
 }
 
-/** Projects that are one to their person stand together, where the latest of them would. */
 function sideBySide(groups) {
   const made = [];
   for (const group of groups) {
@@ -130,7 +120,6 @@ function sideBySide(groups) {
   return made;
 }
 
-/** One line for each project or agent, for as long as it was worked on in the last year. */
 function yearsOf(projects, by, now) {
   const from = yearFrom(now), found = new Map();
   for (const project of projects) {
@@ -166,7 +155,6 @@ function yearFrom(now) {
 }
 
 const weekFrom = (now) => dayOf(now, -6);
-/** The first day the timeline can be moved to. */
 const farFrom = (now) => dayOf(now, -90);
 
 function workedHours(projects) {
@@ -178,17 +166,12 @@ function isNight(at, worked) {
   const hour = new Date(at * 1000).getHours();
   return (hour < 8 || hour >= 22) && !worked.has(Math.floor(at / HOUR));
 }
-/** The middle of the night before today, where nobody worked for long enough to name it. */
 function nightOf(now, projects) {
   const worked = workedHours(projects), nights = [];
   for (let at = todayFrom(now); at < now; at += HOUR) if (isNight(at, worked)) nights.push((at + Math.min(at + HOUR, now)) / 2);
   return nights.length > 2 ? nights[Math.floor(nights.length / 2)] : null;
 }
 
-/**
- * How far a time is from the left edge, where now is 1. Hours of the night nobody worked in are narrow.
- * It reaches back past the edge, by the same measure, for as long as the timeline can be moved.
- */
 function todayScale(now, projects) {
   const first = farFrom(now), evening = todayFrom(now), midnight = dayOf(now), worked = workedHours(projects);
   const edges = [first], sums = [0];

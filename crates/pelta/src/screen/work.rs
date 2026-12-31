@@ -1,8 +1,3 @@
-//! What the commits of a repository say about the work done in it, and what its agents said of it.
-//!
-//! A task ends when it reaches the main branch, or when it was given up. The page draws the tasks of
-//! one topic on one line.
-
 use super::told::{self, Job, Mate, Records, Stage, Told};
 use super::topics;
 use crate::core::agent;
@@ -14,45 +9,33 @@ use std::path::Path;
 const MINUTE: i64 = 60;
 const HOUR: i64 = 60 * MINUTE;
 const DAY: i64 = 24 * HOUR;
-/// Tasks go back three months, and a little more for what the first day began with.
 const TASKS: i64 = 93 * DAY;
 const YEAR: i64 = 366 * DAY;
-/// The page has nothing wait for longer than this.
 const WAITS: i64 = 7 * DAY;
-/// A longer pause between two commits is a rest.
 const REST: i64 = 2 * HOUR;
-/// How much of what a commit left behind has to be a branch's own for it to be that branch, landed.
 const SAME: f64 = 0.6;
 const LOG: usize = 200;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum State {
-    /// On a branch that has not reached the main one.
     #[default]
     Open,
     Merged,
-    /// Committed to the main branch directly, so nothing says when the goal was reached.
     Direct,
-    /// Given up, or undone after it was merged.
     Dropped,
 }
 
 #[derive(Debug, Clone)]
 pub struct Shown {
     pub agent: Option<String>,
-    /// The model it ran on, where that is not one of the agent's own.
     pub model: String,
-    /// Nobody is named where it is the person at this computer.
     pub person: Option<String>,
     pub title: String,
     pub topic: String,
     pub state: State,
-    /// Whether an agent is at it now, where one said so.
     pub is_working: Option<bool>,
-    /// When there was work, oldest first. Between two of them there was a rest.
     pub parts: Vec<(i64, i64)>,
     pub why: String,
-    /// What the agent said of it, by its id.
     pub job: Option<String>,
 }
 
@@ -77,9 +60,7 @@ pub struct Work {
     pub tasks: Vec<Shown>,
     pub log: Vec<Entry>,
     pub releases: Vec<Release>,
-    /// Commits by hour and agent over the last year.
     pub hours: Vec<(i64, Option<&'static str>, usize)>,
-    /// The last task of each week over the last year, and how many there were.
     pub weeks: Vec<(i64, String, usize)>,
     pub last: i64,
 }
@@ -99,7 +80,7 @@ struct Commit {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Who {
     Me,
-    /// Signed by an agent alone. Whose agent it was shows only where a person merged it.
+    /// Whose agent it was shows only where a person merged it.
     Agent,
     Other,
 }
@@ -124,16 +105,11 @@ struct Task {
     state: State,
     agent: Option<String>,
     model: String,
-    /// Whose it is, as they sign, where it is not mine.
     author: Option<String>,
     person: Option<String>,
-    /// Commit times, oldest first.
     at: Vec<i64>,
-    /// The commit that brought it to the main branch.
     landed: Option<String>,
-    /// The last commit of its branch, while that is not in the main branch.
     tip: Option<String>,
-    /// The last commit of a branch whose pull request is over.
     ended: Option<String>,
     commits: Vec<String>,
     files: Vec<String>,
@@ -144,7 +120,6 @@ struct Task {
 }
 
 impl Task {
-    /// Adds the branch this was made from.
     fn take_in(&mut self, branch: Task) {
         self.at.extend(branch.at);
         self.at.sort_unstable();
@@ -161,13 +136,10 @@ pub struct History {
     tasks: Vec<Task>,
     commits: Commits,
     branches: Branches,
-    /// The hours and weeks of the year, which no agent adds to.
     year: Work,
     since: i64,
 }
 
-/// Whose work these commits are: mine if I wrote any of them. What only agents signed belongs to
-/// whoever brought it.
 fn author(commits: &Commits, own: &[&str], brought: &Commit) -> Option<String> {
     let wrote = own.iter().map(|id| &commits[*id]);
     let wrote: Vec<&Commit> = wrote.filter(|commit| commit.parents.len() < 2).collect();
@@ -181,7 +153,6 @@ fn author(commits: &Commits, own: &[&str], brought: &Commit) -> Option<String> {
 }
 
 impl History {
-    /// `None` where git has nothing to say, such as a repository without a commit.
     pub fn read(folder: &Path, refs: &str, is_shared: bool, now: i64) -> Option<History> {
         let (name, email) = git::signature(folder);
         let me = Me { name, email };
@@ -193,7 +164,6 @@ impl History {
         let mut tasks = tasks(&commits, &branches, &left, since, || {
             git::merges(folder, since).unwrap_or_default()
         });
-        // The work of others is kept only where they share it, however many they are.
         tasks.retain(|task| is_shared || task.author.is_none());
         take_back(&mut tasks);
         for task in &mut tasks {
@@ -211,8 +181,6 @@ impl History {
         })
     }
 
-    /// The branches that are not in the main branch and that others can see, each with its last
-    /// commit: those of the last days, latest first.
     pub fn waiting(&self, now: i64) -> Vec<(&str, &str)> {
         let mut tips: Vec<(i64, &str)> = self
             .tasks
@@ -227,8 +195,6 @@ impl History {
             .collect()
     }
 
-    /// Ends what waits only as far as git can tell: its pull request was closed, or went in another
-    /// way.
     fn end(&self, tasks: &mut Vec<Task>, fate: impl Fn(&str, &str) -> Fate) {
         let mut landed = Vec::new();
         tasks.retain_mut(|task| {
@@ -268,7 +234,6 @@ impl History {
         }
     }
 
-    /// The work as git and the agents together tell of it.
     pub fn with(&self, told: &Told, fate: impl Fn(&str, &str) -> Fate) -> Work {
         let mut tasks = self.tasks.clone();
         self.end(&mut tasks, fate);
@@ -340,17 +305,14 @@ fn signer(signatures: &str) -> Option<&'static str> {
 
 #[derive(Default)]
 struct Branches {
-    /// The main branch, here and where it was cloned from. Either may be ahead.
+    /// Either may be ahead.
     main: Vec<String>,
     others: Vec<String>,
-    /// The last commit of each branch where the project was cloned from.
     shared: BTreeMap<String, String>,
-    /// Commit, name and time.
     tags: Vec<(String, String, i64)>,
 }
 
 impl Branches {
-    /// The branch, where the project was cloned from, that ends with this commit.
     fn at(&self, tip: &str) -> Option<&str> {
         let mut named = self.shared.iter().filter(|(_, id)| *id == tip);
         named.next().map(|(name, _)| name.as_str())
@@ -405,7 +367,6 @@ impl Branches {
     }
 }
 
-/// Every commit reached from `from` that is not in `seen` yet, which it joins.
 fn reached<'a>(commits: &'a Commits, from: &'a str, seen: &mut HashSet<&'a str>) -> Vec<&'a str> {
     let mut found = Vec::new();
     let mut next = vec![from];
@@ -421,7 +382,6 @@ fn reached<'a>(commits: &'a Commits, from: &'a str, seen: &mut HashSet<&'a str>)
     found
 }
 
-/// The main branch as a person walks it: each commit's first parent, oldest first.
 fn trunk<'a>(commits: &'a Commits, tips: &'a [String]) -> Vec<&'a str> {
     let mut seen = HashSet::new();
     let mut walked = Vec::new();
@@ -504,7 +464,6 @@ fn tasks(
     tasks
 }
 
-/// One task from the commits that are its own. `None` when none of them is its author's or an agent's.
 fn task(
     commits: &Commits,
     own: &[&str],
@@ -588,7 +547,6 @@ fn is_landing_of(commits: &Commits, task: &Task, own: &[&str], left: &Leftovers)
         return false;
     };
     let commit = &commits[landing];
-    // A merge says itself which commits it brought.
     if commit.parents.len() > 1 {
         return false;
     }
@@ -621,7 +579,7 @@ fn is_landing_of(commits: &Commits, task: &Task, own: &[&str], left: &Leftovers)
     same as f64 >= landed.len() as f64 * SAME
 }
 
-/// The first line of each merge's message. A hosting site puts the pull request's title there.
+/// A hosting site puts the pull request's title there.
 fn titles(bodies: &str) -> HashMap<String, String> {
     bodies
         .split('\u{1}')
@@ -634,9 +592,7 @@ fn titles(bodies: &str) -> HashMap<String, String> {
         .collect()
 }
 
-/// The number a hosting site adds to the subject of a squashed pull request, and where it starts.
 impl Commit {
-    /// Of the pull request that this commit brought in.
     fn number(&self) -> Option<u64> {
         let subject = &self.subject;
         let number = match pull_request(subject) {
@@ -656,7 +612,6 @@ fn pull_request(subject: &str) -> Option<usize> {
     (!number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())).then_some(at)
 }
 
-/// What a person would call a commit: without the marks that sites and habits put around it.
 fn clean(subject: &str) -> String {
     // A repository can begin with a merge from elsewhere. Then only the branch says what it was.
     if let Some(branch) = subject
@@ -707,7 +662,6 @@ fn done(mut tasks: Vec<Task>, commits: &Commits, since: i64) -> Work {
     for (index, (task, folder)) in tasks.iter().zip(folders).enumerate() {
         for id in &task.commits {
             let commit = &commits[id];
-            // A squashed branch is told of by the commit it became, and a merged one by its own.
             let is_told = match &task.landed {
                 Some(landed) if commits[landed].parents.len() < 2 => id == landed,
                 _ => commit.parents.len() < 2 || task.commits.len() == 1,
@@ -741,7 +695,6 @@ fn done(mut tasks: Vec<Task>, commits: &Commits, since: i64) -> Work {
     work
 }
 
-/// A task that was undone later did not succeed, and the commit that undid it is not another one.
 fn take_back(tasks: &mut Vec<Task>) {
     let undone: Vec<(usize, String)> = tasks
         .iter()
@@ -771,14 +724,12 @@ fn take_back(tasks: &mut Vec<Task>) {
     });
 }
 
-/// Finds out whose the work of others is, and lets go of what nobody here shares. Someone who signs
-/// with another name is known by the commits their own records name.
-/// Says whose the work of others is, by the name on it or else by the branch they say they are on.
-/// Both are guesses, so a name that is someone's is not given to another by a branch.
+/// Someone who signs with another name is known by the commits their own records name, or else by
+/// the branch they say they are on. Both are guesses, so a name that is someone's is not given to
+/// another by a branch.
 fn name(tasks: &mut Vec<Task>, mates: &[Mate]) {
     let mut names: HashMap<String, &str> = HashMap::new();
     for mate in mates {
-        // Of two with one name, the one known longer comes first.
         let name = names.entry(mate.signs_as.clone()).or_insert(&mate.name);
         if mate.name == mate.signs_as {
             *name = &mate.name;
@@ -806,8 +757,6 @@ fn name(tasks: &mut Vec<Task>, mates: &[Mate]) {
     });
 }
 
-/// Adds what the agents of one person said of their work to what the commits say, and the work that
-/// has none.
 fn tell(tasks: &mut Vec<Task>, told: &Records, person: Option<&str>, since: i64) {
     let mut jobs: Vec<&Job> = told.work.iter().filter(|job| told::is_begun(job)).collect();
     // Of several on one branch the page can name one: the latest that is not over.
@@ -902,7 +851,6 @@ fn releases(work: &Work, commits: &Commits, branches: &Branches, since: i64) -> 
         .iter()
         .filter(|(_, _, at)| *at >= since)
         .filter_map(|(id, name, at)| {
-            // On the task that was the last to go into it.
             let when = commits.get(id)?.committed;
             let task = (0..work.tasks.len())
                 .filter(|task| work.tasks[*task].state != State::Open)
@@ -965,7 +913,6 @@ mod tests {
     const CLAUDE: &str = "Claude <noreply@anthropic.com>";
     const CODEX: &str = "Codex <noreply@openai.com>";
 
-    /// A repository whose commits are written at a chosen number of minutes before `NOW`.
     struct Repo(PathBuf);
 
     impl Repo {
@@ -1057,7 +1004,6 @@ mod tests {
         }
     }
 
-    /// Each task as `title, topic, state, agent, parts in minutes before now`.
     fn drawn(work: &Work) -> Vec<String> {
         let ago = |at: i64| (NOW - at) / MINUTE;
         work.tasks
@@ -1301,7 +1247,6 @@ mod tests {
         let work = repo.read_with(Told {
             mates: vec![
                 mate("Jihun", vec![]),
-                // What is on Jihun's branch stays Jihun's, whoever else says to be on it.
                 mate(
                     "Minseo",
                     vec![on("receipt", "Send receipts"), on("logo", "Mine")],

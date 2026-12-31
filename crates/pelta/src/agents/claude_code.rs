@@ -1,5 +1,3 @@
-//! Claude Code.
-
 use super::json_hooks::{self, Can, Hooks, EVERY_AGENT, TOLD_OF_FAILURES, WOKEN};
 use crate::core::agent::{Agent, Event, Reply};
 use serde_json::Value;
@@ -82,7 +80,6 @@ impl Agent for ClaudeCode {
     fn is_current(&self, file: &Path) -> bool {
         HOOKS.is_current(file)
     }
-    /// It takes up a change to its settings while it runs.
     fn connected(&self) -> &'static str {
         "connected"
     }

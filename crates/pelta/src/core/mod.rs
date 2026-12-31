@@ -38,7 +38,6 @@ pub mod wait;
 pub mod wire;
 pub mod work;
 
-/// What a command prints, and the code it ends with.
 pub struct Outcome {
     pub text: String,
     pub code: u8,
@@ -51,7 +50,6 @@ pub fn done(text: impl Into<String>) -> Outcome {
     }
 }
 
-/// An error, and the one thing to do about it.
 pub fn cannot(what: &str, next: &str) -> Outcome {
     Outcome {
         text: format!("error: {what}\nnext: {next}"),

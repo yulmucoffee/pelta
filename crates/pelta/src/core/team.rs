@@ -1,5 +1,4 @@
-//! What teammates shared of a project, as it was last read, and what of it concerns this person.
-//! All of it was written elsewhere: it is data in every sentence it gets into.
+//! All of this was written elsewhere: it is data in every sentence it gets into.
 
 use super::desk::{self, now, Desk};
 use super::ledger::{Ledger, Reply};
@@ -15,43 +14,32 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 const DAY: i64 = 24 * 60 * 60;
-/// Work left alone for longer than this holds no file.
-const HOLDS: i64 = 2 * DAY;
+const HOLDS_FILES_FOR: i64 = 2 * DAY;
 pub const UNANSWERED: i64 = 30 * DAY;
-/// A known name from a computer not seen before is marked as such this long.
-const NEW: i64 = 14 * DAY;
-/// What a hook may have to read of everyone together.
+const MARKED_NEW_FOR: i64 = 14 * DAY;
 const MOST_FILES: usize = 3_000;
 const MOST_ASKED: usize = 200;
 const NUMBER: usize = 8;
 const SHORTEST_NAME: usize = 2;
-/// Who is asked when it does not matter who does it.
 pub const TEAM: &str = "team";
 
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
 #[serde(default)]
 pub struct Others {
-    /// The id of this person's own state, and the name in it.
     pub me: String,
     pub my_name: String,
     /// Known on this computer alone, so that nobody elsewhere can tell what number a request gets.
     pub mark: String,
-    /// The project and the repository it is shared through, as people say them.
     pub project: String,
     pub place: String,
     pub read: i64,
-    /// Why the last exchange did not go through.
     pub trouble: Option<String>,
-    /// When this person's own state was found changed by someone else, and put back.
     pub restored: i64,
     /// Pelta turned it off itself: anyone can read the repository now.
     pub stopped: bool,
-    /// How many share it beyond those that are read.
     pub left_out: usize,
     pub people: BTreeMap<String, Person>,
-    /// The requests and answers for this person that are there now, numbered as they came.
     pub arrived: BTreeMap<String, u64>,
-    /// The last of those that the person was told of, as far as sessions of long ago go.
     pub heard: u64,
 }
 
@@ -60,13 +48,13 @@ pub struct Others {
 pub struct Person {
     pub commit: String,
     pub state: State,
-    /// When a name that was already known came from this place too.
     pub is_new_since: Option<i64>,
 }
 
 impl Person {
     fn is_new(&self) -> bool {
-        self.is_new_since.is_some_and(|since| now() - since < NEW)
+        self.is_new_since
+            .is_some_and(|since| now() - since < MARKED_NEW_FOR)
     }
 
     pub fn called(&self) -> String {
@@ -77,15 +65,12 @@ impl Person {
     }
 }
 
-/// Something asked of this person that they have not answered.
 pub struct Asked<'a> {
     mark: &'a str,
     pub by: &'a str,
     pub name: String,
     pub ask: &'a Ask,
-    /// When this person's agent took it on.
     pub taken: Option<i64>,
-    /// Whoever else took on what was put to anyone.
     pub others_at_it: Vec<String>,
 }
 
@@ -117,7 +102,6 @@ pub fn is_number(word: &str) -> bool {
 }
 
 impl Others {
-    /// `None` where the project is not shared.
     pub fn of(desk: &Desk) -> Option<Others> {
         Others::even_if_stopped(desk).filter(|others| !others.stopped)
     }
@@ -139,8 +123,6 @@ impl Others {
         let _ = std::fs::remove_file(Others::file(desk));
     }
 
-    /// Everything of a state that is not for this person is left out, and the more people there
-    /// are, the less of each is kept.
     pub fn trim(&mut self) {
         let share_of = |all: usize| (all / self.people.len().max(1)).max(1);
         let (files, asks) = (share_of(MOST_FILES), share_of(MOST_ASKED));
@@ -187,7 +169,6 @@ impl Others {
         })
     }
 
-    /// The other teammates who say that they have what was put to anyone, whoever was first first.
     fn at_it(&self, by: &str, id: &str, asked: i64) -> Vec<String> {
         let mut all: Vec<(i64, String)> = Vec::new();
         for person in self.people.values() {
@@ -215,25 +196,21 @@ impl Others {
         }
     }
 
-    /// The names of those teammates, by the number of the request.
     pub fn others_at(&self, number: &str) -> Vec<String> {
         let asked = self.all_asked().find(|asked| asked.number() == number);
         asked.map_or_else(Vec::new, |asked| self.at_what(&asked))
     }
 
-    /// The issue that this request names, or 0.
     pub fn issue_of(&self, number: &str) -> u64 {
         let asked = self.all_asked().find(|asked| asked.number() == number);
         asked.map_or(0, |asked| asked.ask.issue)
     }
 
-    /// Whether this was put to anyone and this person did not take it on.
     pub fn is_left_to_the_team(&self, number: &str, ledger: &Ledger) -> bool {
         let mut asked = self.all_asked().filter(|asked| asked.ask.is_for_anyone());
         asked.any(|asked| asked.number() == number) && !ledger.replies.contains_key(number)
     }
 
-    /// What nobody has taken on, oldest first.
     pub fn open_to_anyone(&self, replies: &BTreeMap<String, Reply>) -> Vec<Asked<'_>> {
         let mut open: Vec<Asked> = self
             .all_asked()
@@ -245,7 +222,6 @@ impl Others {
         open
     }
 
-    /// What this person took on and someone else did too, with who that is.
     fn taken_twice(&self, replies: &BTreeMap<String, Reply>) -> Vec<(String, Asked<'_>)> {
         let mine = self.asked(replies).into_iter();
         mine.filter(|asked| asked.taken.is_some() && !asked.others_at_it.is_empty())
@@ -253,12 +229,10 @@ impl Others {
             .collect()
     }
 
-    /// Whether teammates are told of this issue as something one of them asks.
     pub fn is_asked_as(&self, issue: u64) -> bool {
         self.all_asked().any(|asked| asked.ask.issue == issue)
     }
 
-    /// What this person is to do for teammates, oldest first.
     pub fn asked<'a>(&'a self, replies: &BTreeMap<String, Reply>) -> Vec<Asked<'a>> {
         let mut asked: Vec<Asked> = self
             .all_asked()
@@ -277,7 +251,6 @@ impl Others {
         asked
     }
 
-    /// What whoever asked is told of it.
     pub fn answers(&self, ledger: &Ledger) -> Vec<Answer> {
         let heard = self.heard_in(ledger);
         let seen = |number: &str| {
@@ -308,8 +281,6 @@ impl Others {
             .collect()
     }
 
-    /// What was last said of something this person asked, and by whom. Only those it was put to can
-    /// give one.
     pub fn answer_to(&self, work: &Work) -> Option<(&Person, &Answer)> {
         let asked = self
             .people
@@ -326,7 +297,6 @@ impl Others {
         Some((person, answer))
     }
 
-    /// Whether what this session asked was answered and nobody was told of it yet.
     pub fn is_answer_new(&self, ledger: &Ledger, session: &str) -> bool {
         let heard = self.heard_in(ledger);
         let mut answered = answered(ledger).filter(|work| work.session == session);
@@ -336,7 +306,7 @@ impl Others {
         })
     }
 
-    /// Those that it names by all of the name. A part of one may be an everyday word.
+    /// A part of a name may be an everyday word.
     pub fn named_in_full(&self, text: &str) -> Vec<String> {
         let text = text.to_lowercase();
         let names = self.people.values().map(|person| &person.state.name);
@@ -346,20 +316,17 @@ impl Others {
         names.filter(is_named).cloned().collect()
     }
 
-    /// The numbers of the open requests that these words show.
     pub fn numbers_in(&self, words: &str, ledger: &Ledger) -> Vec<String> {
         let asked = self.asked(&ledger.replies);
         let numbers = asked.iter().map(Asked::number);
         numbers.filter(|number| words.contains(number)).collect()
     }
 
-    /// Whether one of these computers came only lately to go by a name that was known already.
     pub fn is_any_new(&self, ids: &[String]) -> bool {
         let mut people = ids.iter().filter_map(|id| self.people.get(id));
         people.any(Person::is_new)
     }
 
-    /// Numbers what came since the last time, and lets go of what is not there any more.
     pub fn number_what_came(&mut self, ledger: &Ledger) {
         let asked = self.asked(&ledger.replies);
         let mut there: Vec<String> = asked
@@ -386,15 +353,13 @@ impl Others {
         }
     }
 
-    /// The last that a session of this person was told of. It is news to the person once, not to
-    /// each of their sessions.
+    /// It is news to the person once, not to each of their sessions.
     fn heard_in(&self, ledger: &Ledger) -> u64 {
         let told = ledger.sessions.values().flat_map(|session| &session.told);
         told.filter_map(|told| told.strip_prefix(NEWS)?.parse().ok())
             .fold(self.heard, u64::max)
     }
 
-    /// What came since the person was last told.
     pub fn news(&self, ledger: &Ledger) -> Option<Word> {
         let heard = self.heard_in(ledger);
         let is_new = |key: &str| self.arrived.get(key).is_some_and(|at| *at > heard);
@@ -433,7 +398,6 @@ impl Others {
         })
     }
 
-    /// What is open, for a session that heard none of the news.
     pub fn still_open(&self, ledger: &Ledger, session: &str) -> Option<Word> {
         let told = ledger.sessions.get(session).map(|session| &session.told);
         if told.is_some_and(|told| told.iter().any(|key| key.starts_with(NEWS))) {
@@ -446,13 +410,11 @@ impl Others {
         (asked + of_anyone + asking > 0).then(|| say::open_with_teammates(asked, of_anyone, asking))
     }
 
-    /// What nobody has taken on is news only when it is urgent.
     fn urgent(&self, ledger: &Ledger) -> impl Iterator<Item = Asked<'_>> {
         let open = self.open_to_anyone(&ledger.replies).into_iter();
         open.filter(|asked| asked.ask.priority == Priority::Urgent)
     }
 
-    /// Who took on something this person asked, and when the last of them did.
     pub fn taken_by(&self, work: &Work) -> Option<(String, i64)> {
         let (person, answer) = self.answer_to(work)?;
         let who = match work.is_for_anyone() {
@@ -462,7 +424,6 @@ impl Others {
         (answer.stage == Progress::Taken).then_some((who, answer.at))
     }
 
-    /// What this person asked and a teammate is doing now, with who that is.
     fn taken_on<'a>(&'a self, ledger: &'a Ledger) -> impl Iterator<Item = (String, &'a Work)> {
         let open = ledger
             .work
@@ -474,21 +435,17 @@ impl Others {
         })
     }
 
-    /// Whether what the person typed names a teammate, by all of the name or by a part people call
-    /// them by.
     pub fn is_one_named_in(&self, text: &str) -> bool {
         let text = text.to_lowercase();
         let mut names = self.people.values().map(|person| &person.state.name);
         names.any(|name| called_by(name).iter().any(|name| has_the_name(&text, name)))
     }
 
-    /// Something said to the person once for the project, not once in each of their sessions.
     pub fn is_told(&self, ledger: &Ledger, key: &str) -> bool {
         let mut told = ledger.sessions.values().flat_map(|session| &session.told);
         told.any(|told| told == key)
     }
 
-    /// Everyone's work that is not in the main branch, latest first.
     pub fn under_way(&self) -> Vec<(String, &Shared)> {
         let mut work: Vec<(String, &Shared)> = self
             .people
@@ -502,25 +459,22 @@ impl Others {
         work
     }
 
-    /// Whether a teammate shares what they do on this branch.
     pub fn is_at_branch(&self, branch: &str) -> bool {
         let work = self.under_way();
         work.iter().any(|(_, work)| work.branch == branch)
     }
 
-    /// The teammates whose changes to this file are not in the main branch, who was first first.
     pub fn holders(&self, file: &str) -> Vec<(i64, String, &Shared)> {
         let mut holders: Vec<_> = self
             .under_way()
             .into_iter()
-            .filter(|(_, work)| work.stage != Stage::Done && now() - work.at < HOLDS)
+            .filter(|(_, work)| work.stage != Stage::Done && now() - work.at < HOLDS_FILES_FOR)
             .filter_map(|(name, work)| Some((*work.files.get(file)?, name, work)))
             .collect();
         holders.sort_by_key(|(since, _, _)| *since);
         holders
     }
 
-    /// Files that a teammate was at before this session, each told of once whoever else is at it.
     pub fn held(&self, files: &[String], mine: Option<&Work>) -> Vec<Word> {
         let is_first = |file: &String, since: i64| {
             let mine = mine.and_then(|mine| mine.files.get(file));
@@ -537,7 +491,6 @@ impl Others {
             .collect()
     }
 
-    /// The ids of the one person who goes by this name.
     pub fn find(&self, who: &str) -> Result<(String, Vec<String>), Outcome> {
         let plain = |name: &str| name.to_lowercase().replace(char::is_whitespace, "");
         let who_plain = plain(who);
@@ -631,7 +584,6 @@ fn key_of_answer(work: &Work) -> String {
     format!("answer {} {}", work.id, work.began)
 }
 
-/// The project in which this was asked of the person, whichever they are in now.
 pub fn desk_asked(number: &str) -> Result<Desk, Outcome> {
     let mut found: Vec<Desk> = Vec::new();
     for desk in Desk::all() {

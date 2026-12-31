@@ -1,6 +1,3 @@
-//! What runs beside an agent that does not wait for it. It brings the ledger of each project the
-//! session works in up to date with the journal and with git.
-
 use super::agent::{self, Moment};
 use super::checkout::Checkout;
 use super::desk::{self, now, Desk};
@@ -17,7 +14,6 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 const PATIENCE: Duration = Duration::from_secs(10);
-/// A journal longer than this is begun anew once all of it is in the ledger.
 const LONG: u64 = 512 * 1024;
 const FORGOTTEN: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 
@@ -47,8 +43,7 @@ pub fn beside(id: &str, event: &str) {
     open::beside(&desks);
 }
 
-/// Files that a command changed without naming them, by a script of its own or a pattern. They are
-/// this session's unless another one said that it is at them.
+/// They are this session's unless another one said that it is at them.
 fn find_changes(hook: &Hook, took: Duration) -> Option<()> {
     // Only git can say, and by then it may be a while since the command ended.
     let began = Instant::now();
@@ -102,8 +97,7 @@ fn tend(desk: &Desk, patience: Duration) -> Result<(), String> {
     desk.keep(&ledger)
 }
 
-/// The ledger as it is right now, git asked. Kept if it can be: an agent's sandbox may not let
-/// its commands write here.
+/// Kept if it can be: an agent's sandbox may not let its commands write here.
 pub fn look(desk: &Desk) -> Ledger {
     if tend(desk, PATIENCE).is_ok() {
         return desk.ledger();

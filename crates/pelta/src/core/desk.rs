@@ -1,6 +1,3 @@
-//! Where Pelta keeps what it knows on this computer: a folder for each project under `~/.pelta`
-//! (or `$PELTA_HOME`), with its journal, and the ledger made of it.
-
 use super::checkout::Checkout;
 use super::journal::{self, Line};
 use super::ledger::Ledger;
@@ -12,10 +9,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// The name in the environment that puts all of it somewhere other than `~/.pelta`.
 const HOME: &str = "PELTA_HOME";
 const FOLDERS: usize = 64;
-/// How long a person may think about a question before its answer is not taken for one.
 const JUST_ASKED: i64 = 10 * 60;
 
 #[derive(Clone, PartialEq, Debug)]
@@ -24,8 +19,6 @@ pub struct Desk {
 }
 
 impl Desk {
-    /// `None` when this computer names no home folder. Pelta then keeps nothing rather than guess
-    /// a place.
     pub fn of(checkout: &Checkout) -> Option<Desk> {
         let name = short_name(&checkout.shared.to_string_lossy());
         Some(Desk {
@@ -47,7 +40,6 @@ impl Desk {
             .collect()
     }
 
-    /// The projects a session has worked in, which may be others than the one it was started in.
     pub fn of_session(session: &str) -> Vec<Desk> {
         let Some(home) = home() else {
             return Vec::new();
@@ -61,7 +53,6 @@ impl Desk {
             .collect()
     }
 
-    /// Those, and the one around this folder if Pelta knows it.
     pub fn at_hand(session: &str, folder: &Path) -> Vec<Desk> {
         let mut desks = Desk::of_session(session);
         if let Some(here) = Desk::around(folder).filter(|desk| desk.at.is_dir()) {
@@ -72,7 +63,6 @@ impl Desk {
         desks
     }
 
-    /// `None` for what is no name of one.
     pub fn named(name: &str) -> Option<Desk> {
         let is_one = !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric());
         Some(Desk {
@@ -97,7 +87,6 @@ impl Desk {
         self.at.join("past.json")
     }
 
-    /// What is known here up to this moment, without asking git anything.
     pub fn ledger(&self) -> Ledger {
         self.caught_up(false)
     }
@@ -121,7 +110,6 @@ impl Desk {
         Ok(())
     }
 
-    /// Notes that this session works here too.
     fn remember(&self, session: &str) {
         let (Some(home), Some(name)) = (home(), self.at.file_name()) else {
             return;
@@ -143,7 +131,6 @@ impl Desk {
         write(&self.ledger_file(), ledger)
     }
 
-    /// Work that ended a while ago, oldest first.
     pub fn past(&self) -> Vec<Work> {
         read(&self.past_file())
     }
@@ -152,7 +139,6 @@ impl Desk {
         write(&self.past_file(), &past)
     }
 
-    /// Holds a lock of this name until the returned file is dropped.
     pub fn alone(&self, name: &str, patience: Duration) -> Result<File, String> {
         make_folder(&self.at)?;
         let path = self.at.join(name);
@@ -179,8 +165,6 @@ impl Desk {
     }
 }
 
-/// Notes that the person is being asked whether the next command of this session may do something in
-/// these projects. It holds for that command alone.
 pub fn note_question(session: &str, desks: &[Desk]) {
     if let Some(file) = question(session) {
         if file.parent().is_some_and(|dir| make_folder(dir).is_ok()) {
@@ -193,7 +177,6 @@ pub fn note_question(session: &str, desks: &[Desk]) {
 #[derive(PartialEq, Clone, Copy)]
 pub enum Asked {
     Never,
-    /// Of other projects than these, too long ago, or the answer was used.
     OfOthers,
     OfThese,
 }
@@ -213,8 +196,7 @@ pub fn take_question(session: &str, desks: &[Desk]) -> Asked {
     }
 }
 
-/// Something else happened in this session, so whatever was asked was refused or is done. Returns the
-/// one project it was asked of, if the command never came to use the answer.
+/// Something else happened in this session, so whatever was asked was refused or is done.
 pub fn forget_question(session: &str) -> Option<Desk> {
     let file = question(session).filter(|file| file.exists())?;
     let (names, _): (Vec<String>, i64) = read(&file);
@@ -235,7 +217,6 @@ fn sessions(home: &Path, session: &str) -> PathBuf {
     home.join("sessions").join(short_name(session))
 }
 
-/// Forgets which projects the sessions of long ago worked in.
 pub fn forget_sessions(older_than: Duration) {
     let entries = home().and_then(|home| std::fs::read_dir(home.join("sessions")).ok());
     for entry in entries.into_iter().flatten().flatten() {
@@ -260,7 +241,6 @@ pub fn home() -> Option<PathBuf> {
         .map(|home| PathBuf::from(home).join(".pelta"))
 }
 
-/// The folders agents were started in, latest first. The screen looks for repositories in them.
 pub fn folders() -> Vec<PathBuf> {
     home()
         .map(|home| read(&home.join("folders.json")))
@@ -315,7 +295,6 @@ pub fn make_folder(folder: &Path) -> Result<(), String> {
         .map_err(|e| format!("cannot create {}: {e}", folder.display()))
 }
 
-/// Unpredictable bytes from the operating system, as lowercase hex.
 pub fn random(bytes: usize) -> Result<String, String> {
     let mut buffer = vec![0u8; bytes];
     getrandom::fill(&mut buffer)

@@ -1,6 +1,3 @@
-//! What an agent that can be woken leaves running when its turn ends. It stays only while the
-//! session waits for something its person put off or asked, and the agent takes it down with itself.
-
 use super::agent::{self, Moment};
 use super::desk::{now, Desk};
 use super::hook;
@@ -13,7 +10,6 @@ use super::{share, tend};
 use std::time::{Duration, Instant};
 
 const LOOK: Duration = Duration::from_secs(if cfg!(feature = "test-clock") { 0 } else { 10 });
-/// How long it takes the hooks of the same moment to write down that the turn is over.
 const SETTLED: Duration = Duration::from_millis(if cfg!(feature = "test-clock") {
     200
 } else {
@@ -25,7 +21,6 @@ const ASK_AT_MOST: Duration = Duration::from_secs(10 * 60);
 /// The hook is started with a little more than this.
 const PATIENCE: Duration = Duration::from_secs(8 * 60 * 60 - 60);
 
-/// Words to wake the agent with, or `None` when there is nothing to wait for any more.
 pub fn wait(id: &str, event: &str) -> Option<String> {
     // Read even where it is not needed: an agent may take a hook that does not listen for a broken one.
     let input = hook::input()?;
@@ -116,7 +111,6 @@ fn waits_for_something(ledger: &Ledger, session: &str) -> bool {
     })
 }
 
-/// What the session waited for, if it was not told of it yet.
 fn came(desk: &Desk, ledger: &Ledger, session: &str) -> Option<Word> {
     let told = &ledger.sessions.get(session)?.told;
     let of_its_own = of_session(ledger, session)

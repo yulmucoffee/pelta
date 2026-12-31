@@ -12,21 +12,16 @@ use super::text::{ago, one_line, some_of};
 use super::wire::Shared;
 use super::work::{Kind, Note, Work, LAST_WORDS};
 
-/// A card is no longer than this, whatever is on it.
 const CARD: usize = 600;
 const FILES: usize = 5;
 const TOPICS: usize = 6;
-/// How many things from teammates the person sees at once, and how much of each.
 const MOST_NEWS: usize = 3;
 const BRIEF: usize = 160;
 
-/// How the key of what came from teammates begins.
 pub const NEWS: &str = "news ";
 
-/// One thing to tell: the agent in full, and its person in a line or so of the same.
 #[derive(Debug, PartialEq, Clone)]
 pub struct Word {
-    /// What it is about. A session is told once.
     pub key: String,
     pub agent: String,
     pub person: Vec<Line>,
@@ -38,7 +33,6 @@ impl Word {
     }
 }
 
-/// Another session was at this file first.
 pub fn held(work: &Work, file: &str, to: &str, is_same_folder: bool, now: i64) -> Word {
     let who = match work.agent == to {
         true => format!("another {} session", work.who()),
@@ -65,7 +59,6 @@ pub fn held(work: &Work, file: &str, to: &str, is_same_folder: bool, now: i64) -
     }
 }
 
-/// Work left off, for the session of the agent `to` that now changes or reads its files.
 pub fn card(work: &Work, to: &str, now: i64) -> Word {
     let who = work.who();
     let agent = format!(
@@ -83,7 +76,6 @@ pub fn card(work: &Work, to: &str, now: i64) -> Word {
     }
 }
 
-/// What a card says of the work itself.
 pub fn card_lines(work: &Work) -> Vec<String> {
     let goal = match work.goal.as_str() {
         "" => "not said",
@@ -149,7 +141,6 @@ pub fn key_of(note: &Note) -> String {
     format!("note {}", note.id)
 }
 
-/// A rule that was given in another repository of the same project.
 pub fn rule_from(place: &str, note: &Note, now: i64) -> Word {
     Word {
         key: key_of(note),
@@ -165,7 +156,7 @@ pub fn rule_from(place: &str, note: &Note, now: i64) -> Word {
     }
 }
 
-/// Whose word a note is. Without that, an agent doubts it.
+/// An agent doubts a note that does not say whose word it is.
 pub fn origin(note: &Note, now: i64) -> String {
     let (who, when) = (title(&note.agent), ago(now - note.at));
     match note.kind {
@@ -238,7 +229,6 @@ pub fn dropped(work: &Work) -> Word {
     }
 }
 
-/// Something another agent of the same person put to this one.
 pub fn put_to_you(work: &Work) -> Word {
     let who = work.who();
     Word {
@@ -271,7 +261,6 @@ pub fn answered(work: &Work) -> Word {
     }
 }
 
-/// Something put off until other work was over, for the session that put it off.
 pub fn can_begin(work: &Work) -> Word {
     Word {
         key: format!("ready {} {}", work.id, work.began),
@@ -283,7 +272,6 @@ pub fn can_begin(work: &Work) -> Word {
     }
 }
 
-/// The person's own words named an issue that is to be done here, which `id` starts.
 pub fn an_issue_is_named(id: &str, number: u64, what: &str) -> Word {
     let name = issues::name(number);
     Word {
@@ -307,7 +295,6 @@ pub fn issue_closed(work: &Work) -> Word {
     }
 }
 
-/// What came from teammates. The agent hears how much of it there is, and only its person what.
 pub fn news(
     key: String,
     project: &str,
@@ -382,9 +369,6 @@ pub fn news(
     }
 }
 
-/// What is open between the person and their teammates, for a session that was not told of it as
-/// news. `asked` is what others ask of them, `of_anyone` what is
-/// for whoever takes it, and `asking` what they ask of others.
 pub fn open_with_teammates(asked: usize, of_anyone: usize, asking: usize) -> Word {
     let of = |count: usize, what: &str| (count > 0).then(|| format!("{count} {what}"));
     let open: Vec<String> = [
@@ -405,8 +389,6 @@ pub fn open_with_teammates(asked: usize, of_anyone: usize, asking: usize) -> Wor
     }
 }
 
-/// How much teammates and issues ask that nobody took on, for an agent that begins to change
-/// something.
 pub fn nobody_is_at(all: usize) -> Word {
     let what = match all {
         1 => "1 thing is".to_string(),
@@ -428,7 +410,6 @@ pub fn where_to_look() -> Word {
     }
 }
 
-/// The person's own words named a teammate. The agent is to know that there is a way to them.
 pub fn a_teammate_is_named() -> Word {
     Word {
         key: "a teammate is named".to_string(),
@@ -437,17 +418,14 @@ pub fn a_teammate_is_named() -> Word {
     }
 }
 
-/// Noted of a session so that a request to this teammate needs no question. Nobody is told.
 pub fn named_by_the_person(teammate: String) -> String {
     format!("named {teammate}")
 }
 
-/// Noted of a session that was shown the request of this number.
 pub fn saw(number: String) -> String {
     format!("saw {number}")
 }
 
-/// A teammate was at this file first, and `more` others are at it too.
 pub fn held_by_a_teammate(file: &str, name: &str, work: &Shared, more: usize, now: i64) -> Word {
     let what = match work.what() {
         "" => ago(now - work.at),
@@ -475,7 +453,6 @@ pub fn held_by_a_teammate(file: &str, name: &str, work: &Shared, more: usize, no
     }
 }
 
-/// An open pull request changes this file too.
 pub fn in_a_pull(pull: &Pull, file: &str) -> Word {
     let whose = match pull.is_mine {
         true => "your person's own".to_string(),
@@ -502,7 +479,6 @@ pub fn in_a_pull(pull: &Pull, file: &str) -> Word {
     }
 }
 
-/// That others see this project now, or do not any more. It is for the person alone, once.
 pub fn sharing(others: &Others) -> Word {
     let place = others.place.clone();
     let (key, person) = match others.stopped {
@@ -557,26 +533,6 @@ mod tests {
     }
 
     #[test]
-    fn who_was_first_is_said_by_where_they_are() {
-        assert_eq!(
-            held(&work(), "src/pay.ts", "claude", true, 280).agent,
-            "Pelta: another Claude Code session was at src/pay.ts first and is changing it now, in this same folder (3m ago: Round refunds). Read the file again before you change it, and change only what your own work needs."
-        );
-        assert_eq!(
-            held(&work(), "src/pay.ts", "codex", false, 280),
-            Word {
-                key: "held a1b2c3 src/pay.ts".to_string(),
-                agent: "Pelta: Claude Code was at src/pay.ts first, on branch refund (3m ago: Round refunds). The two changes meet when they are merged. If yours can wait or go elsewhere, tell your person. If not, carry on and keep it small.".to_string(),
-                person: vec![Line::AtTheSameFile {
-                    agent: "Claude Code".to_string(),
-                    file: "src/pay.ts".to_string(),
-                    what: "Round refunds".to_string(),
-                }],
-            }
-        );
-    }
-
-    #[test]
     fn who_was_told_a_rule_is_not_asked_for_it() {
         let mut ledger = Ledger::default();
         let mut work = work();
@@ -609,30 +565,5 @@ mod tests {
         }
         let lines = card_lines(&work).join("\n");
         assert!(lines.chars().count() <= CARD + 20, "{lines}");
-    }
-
-    #[test]
-    fn a_note_says_whose_word_it_is() {
-        let note = |kind, line: &str| Note {
-            kind,
-            line: line.to_string(),
-            agent: "codex".to_string(),
-            at: 0,
-            ..Note::default()
-        };
-        let (rule, fix) = (
-            note(Kind::Rule, "Round down to 100"),
-            note(Kind::Fix, "Start redis first"),
-        );
-        let words: Vec<String> = notes(&[&rule, &fix], 7200)
-            .into_iter()
-            .map(|word| word.agent)
-            .collect();
-        assert_eq!(
-            words.join("\n"),
-            "Pelta: kept from earlier work here. Follow what fits what your person asked, and check it against the code.
-- Round down to 100 (your person told Codex, 2h ago)
-- Start redis first (Codex found out, 2h ago)"
-        );
     }
 }

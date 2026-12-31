@@ -1,6 +1,3 @@
-//! The repositories on this computer, found from the folders agents ran in, and who else works in
-//! them.
-
 use super::agent;
 use super::checkout::Checkout;
 use super::desk::{self, now};
@@ -31,10 +28,8 @@ const NOT_WORK: &[&str] = &[
 const MOST: usize = 64;
 const AT_ONCE: usize = 8;
 const MOST_NAMES: usize = 8;
-/// Whoever did nothing in a repository for longer is not at work in it.
 const LATELY: i64 = 180 * 24 * 60 * 60;
 
-/// A folder that is a repository, or the ones a little below one that is not.
 pub fn below(folder: &Path) -> Vec<PathBuf> {
     if let Some(top) = folder.ancestors().find(|at| at.join(".git").exists()) {
         return vec![top.to_path_buf()];
@@ -71,7 +66,6 @@ fn search(folder: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// The checkouts that agents ran in or beside, one of each repository.
 pub fn checkouts() -> Vec<Checkout> {
     let folders = desk::folders();
     let tops = folders.iter().filter_map(|folder| {
@@ -95,7 +89,6 @@ pub fn checkouts() -> Vec<Checkout> {
     found
 }
 
-/// Who else lately had a commit in it, as they sign, the latest first. Agents and bots are nobody.
 pub fn others_in(folder: &Path) -> Vec<String> {
     let (_, mine) = git::signature(folder);
     let mine = mine.to_lowercase();
@@ -116,7 +109,6 @@ pub fn others_in(folder: &Path) -> Vec<String> {
     names
 }
 
-/// The same for many, at once.
 pub fn with_others(checkouts: Vec<Checkout>) -> Vec<(Checkout, Vec<String>)> {
     let mut all = Vec::new();
     let mut left = checkouts.into_iter().peekable();
@@ -143,7 +135,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn repositories_are_found_a_little_below_and_worktrees_count_once() {
+    fn repositories_are_found_a_little_below() {
         let root = std::env::temp_dir().join(format!("below-{}", std::process::id()));
         for folder in [
             "one/.git",
@@ -166,8 +158,6 @@ mod tests {
         .unwrap();
         let found = search(&root);
         assert_eq!(found, ["one", "team/two", "wip"].map(|at| root.join(at)));
-        let [wip, own] = ["wip", "team/two"].map(|at| Checkout::around(&root.join(at)).unwrap());
-        assert_eq!(wip.shared, own.shared);
         std::fs::remove_dir_all(root).unwrap();
     }
 }

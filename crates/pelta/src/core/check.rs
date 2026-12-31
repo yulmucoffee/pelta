@@ -1,5 +1,3 @@
-//! Commands that show whether the work holds, such as its tests, and whether one of them passed.
-
 use super::text::one_line;
 
 const KEY: usize = 120;
@@ -54,13 +52,10 @@ const CHECKERS: &[&str] = &[
     "bash",
 ];
 
-/// The part of a shell line that checks something, without where it runs and where its output goes,
-/// so that the same check reads the same however it was called.
 pub fn check_in(line: &str) -> Option<String> {
     line.split(['\n', ';'])
         .flat_map(|part| part.split("&&"))
         .flat_map(|part| part.split("||"))
-        // What comes after a pipe reads what the first one says.
         .filter_map(|part| part.split('|').next())
         .find_map(|part| {
             let words: Vec<&str> = part
@@ -84,8 +79,7 @@ pub fn check_in(line: &str) -> Option<String> {
         })
 }
 
-/// The program of a check and what it is told to do, for someone else to know it by. What follows
-/// may hold a password that looks like any other word.
+/// What follows the program may hold a password that looks like any other word.
 pub fn known_by(command: &str) -> String {
     let is_told = |word: &&str| !word.starts_with('-') && !word.contains('=');
     let mut words = command.split_whitespace();

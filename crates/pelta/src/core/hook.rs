@@ -26,19 +26,14 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// Larger than any file an agent writes in one go. More than this is not read.
 const INPUT_LIMIT: u64 = 16 << 20;
 const MOST_NOTES: usize = 3;
-/// How many rules of other repositories one session is told.
 const MOST_FROM_BESIDE: usize = 6;
-/// How many words of a command are looked at. One may hold a whole program.
 const MOST_NAMED: usize = 400;
-/// Between the end of a command and what is run after it.
 const UNTIL_TOLD: Duration = Duration::from_millis(500);
 const MOST_HELD: usize = 1;
 /// What a person asks about where things stand is short in any language. A task takes more words.
 const A_QUESTION: usize = 40;
-/// Work that was dropped longer ago is not asked about.
 const DROPPED: i64 = 24 * 60 * 60;
 
 pub fn input() -> Option<serde_json::Value> {
@@ -151,7 +146,6 @@ impl<'a> Hook<'a> {
         }
     }
 
-    /// Only what this session was not told yet, each once.
     fn new_to_it(&self, ledger: &Ledger, mut words: Vec<Word>) -> Vec<Word> {
         let mut seen = Vec::new();
         words.retain(|word| {
@@ -204,7 +198,6 @@ impl<'a> Hook<'a> {
         all
     }
 
-    /// Files that a session at work was at before this one.
     fn held(&self, ledger: &Ledger, checkout: &Checkout, files: &[String]) -> Vec<Word> {
         let mine = ledger.work_of(self.session);
         let at = now();
@@ -244,7 +237,6 @@ impl<'a> Hook<'a> {
         words
     }
 
-    /// Files that an open pull request changes too, of anyone in the project.
     fn in_a_pull(
         &self,
         desk: &Desk,
@@ -276,8 +268,6 @@ impl<'a> Hook<'a> {
         say::notes(&found, now())
     }
 
-    /// The rules of the other repositories of this project, what the change names first. What is told
-    /// there is not told again.
     fn rules_beside(&self, ledger: &Ledger, text: &str) -> Vec<Word> {
         let beside = ledger.joined();
         let mut known = 0;
@@ -319,7 +309,6 @@ impl<'a> Hook<'a> {
         Some(words)
     }
 
-    /// What is known of files that are only looked at. That is for the agent alone.
     fn about(&self, ledger: &Ledger, line: &Line, files: &[String], text: &str) -> Vec<Word> {
         let left_off = ledger.left_off(line, files);
         let mut words: Vec<Word> = left_off
@@ -335,7 +324,6 @@ impl<'a> Hook<'a> {
         words
     }
 
-    /// What a change made through the shell brings, which is seen once it is made.
     fn wrote(&self, command: &str, took: Duration) -> Vec<Word> {
         let Some(checkout) = Checkout::around(self.cwd) else {
             return Vec::new();
@@ -408,7 +396,6 @@ impl<'a> Hook<'a> {
         Some(words)
     }
 
-    /// What came in for this session since it was last told, and what bears on what its person sent.
     fn news(&self, prompt: Option<&str>) -> Vec<Word> {
         let is_prompted = prompt.is_some();
         let can_hear = !is_prompted || self.agent.hears_at_a_prompt();
@@ -539,7 +526,6 @@ impl<'a> Hook<'a> {
             return None;
         }
         let Some(projects) = self.to_be_shared(line) else {
-            // The command then says that it has to be run by itself.
             desk::note_question(self.session, &[]);
             return None;
         };
@@ -553,8 +539,8 @@ impl<'a> Hook<'a> {
         Some(asked)
     }
 
-    /// The projects a line turns sharing on for. `None` where that could be others by the time it
-    /// does: where only a shell could tell, or where something else in the line may change them.
+    /// `None` where that could be others by the time it does: where only a shell could tell, or
+    /// where something else in the line may change them.
     fn to_be_shared(&self, line: &str) -> Option<Vec<Checkout>> {
         let mut folder = self.cwd.to_path_buf();
         let mut projects = None;
@@ -579,9 +565,8 @@ impl<'a> Hook<'a> {
         projects
     }
 
-    /// Whether a line runs only commands of Pelta's own, and such as need no question. What one of
-    /// them says is written down here too: the line may be refused for what else is in it, and an
-    /// agent's sandbox may not let the command write.
+    /// What one of them says is written down here too: the line may be refused for what else is in
+    /// it, and an agent's sandbox may not let the command write.
     fn is_only_ours(&self, line: &str) -> bool {
         let Some(commands) = shell::commands(line) else {
             return false;
@@ -659,8 +644,6 @@ impl<'a> Hook<'a> {
         }
     }
 
-    /// Whether others get to read this, at once or with the next exchange. What work is for is noted
-    /// in the other projects it went through as well.
     fn leaves(&self, desk: &Desk, said: &What) -> bool {
         let is_a_goal = matches!(said, What::Goal { .. } | What::Brought { .. });
         let is_shared = || {
@@ -671,7 +654,6 @@ impl<'a> Hook<'a> {
     }
 }
 
-/// Where a line goes on after this command. `None` where only a shell could tell.
 fn folder_after(command: &str, folder: PathBuf) -> Option<PathBuf> {
     let words = shell::plain(command).unwrap_or_default();
     if let [cd, to] = &words[..] {
@@ -684,7 +666,6 @@ fn folder_after(command: &str, folder: PathBuf) -> Option<PathBuf> {
     (!may_move).then_some(folder)
 }
 
-/// The words of a command, if nothing in it is a shell's to work out.
 fn words_of(command: &str) -> Option<Vec<String>> {
     let command = command.trim();
     let command = command.strip_suffix("2>&1").unwrap_or(command);
@@ -696,9 +677,7 @@ fn words_of(command: &str) -> Option<Vec<String>> {
     shell::plain(&command)
 }
 
-/// What agents put beside a command of Pelta's, and which changes nothing.
 enum Beside {
-    /// It prints something, or shortens what is printed.
     Output,
     LookUp,
 }
@@ -718,7 +697,6 @@ fn beside_ours(command: &str) -> Option<Beside> {
     }
 }
 
-/// What a command of Pelta's own says, if it says anything. `None` for any other command.
 fn said_in(command: &str) -> Option<Option<What>> {
     let argv = words_of(command)?;
     if !is_this_program(&argv[0]) {
@@ -738,7 +716,6 @@ fn said_in(command: &str) -> Option<Option<What>> {
     }
 }
 
-/// `with_notice` where the person is also to hear, once, that this project is shared.
 fn from_teammates(desk: &Desk, ledger: &Ledger, with_notice: bool) -> Vec<Word> {
     let Some(others) = Others::even_if_stopped(desk) else {
         return Vec::new();
@@ -750,8 +727,6 @@ fn from_teammates(desk: &Desk, ledger: &Ledger, with_notice: bool) -> Vec<Word> 
     sharing.into_iter().chain(news).collect()
 }
 
-/// Whether a line that is more than a plain command of Pelta's has one in it that turns sharing on,
-/// however a shell would put it together.
 fn turns_sharing_on(line: &str) -> bool {
     let line = line.replace(['"', '\'', '\\'], "");
     let words: Vec<&str> = line
@@ -765,7 +740,6 @@ fn turns_sharing_on(line: &str) -> bool {
     })
 }
 
-/// What a command that ended says about the work, if it was one that checks something.
 fn checked(command: &str, failed: bool, output: &str, folder: &Path) -> What {
     let Some(command) = check_in(command) else {
         return What::Told;
@@ -799,7 +773,6 @@ fn nobody_is_at(desk: &Desk, ledger: &Ledger, session: &str) -> Option<Word> {
     (all > 0 && !is_known).then(|| say::nobody_is_at(all))
 }
 
-/// The issues that were closed for the person, each once for all their sessions.
 fn closed(desk: &Desk, ledger: &Ledger) -> Vec<Word> {
     let has_an_issue = |work: &&Work| work.issue != 0 && work.state == State::Done;
     let done: Vec<&Work> = ledger.work.iter().filter(has_an_issue).collect();
@@ -834,8 +807,7 @@ fn has_a_name_in(note: &Note, text: &str) -> bool {
             .any(|name| note.names.contains(name))
 }
 
-/// The files of the project that a command names, wherever in it, and those of them that changed
-/// while it ran. Many an agent reads and writes through its shell alone.
+/// Many an agent reads and writes through its shell alone.
 fn named_in(
     line: &str,
     took: Duration,
@@ -871,7 +843,6 @@ fn named_in(
     (named, changed)
 }
 
-/// Whether a file changed while something ran that took this long and ended just now.
 pub fn changed_within(file: &Path, took: Duration) -> bool {
     std::fs::metadata(file)
         .and_then(|meta| meta.modified())
@@ -883,7 +854,6 @@ fn is_this_program(word: &str) -> bool {
     word == "pelta" || std::env::current_exe().is_ok_and(|exe| exe.as_os_str() == word)
 }
 
-/// The files of one tool, by the checkout each is in.
 fn by_checkout(cwd: &Path, files: &[&str]) -> Vec<(Checkout, Vec<String>)> {
     let mut found: Vec<(Checkout, Vec<String>)> = Vec::new();
     for file in files {

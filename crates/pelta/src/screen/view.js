@@ -5,9 +5,7 @@ const AGENTS = {
   opencode: ['OpenCode', 'light-dark(#6b6660,#b7b1ac)'],
   antigravity: ['Antigravity', 'light-dark(#179f94,#2fa896)'],
 };
-/** A model of its person's own choice goes by its own name, beside the logo of the agent it runs in. */
 const nameOf = (agent, model) => model || (agent ? own(AGENTS, agent)?.[0] || agent : T.me);
-/** A line has the colour of its agent, or of its person where several share. I am the one in ink. */
 const PEOPLE = ['light-dark(#8347d8,#a97bf0)', 'light-dark(#0a86b8,#3fb2df)', 'light-dark(#c23f86,#e573ad)', 'light-dark(#8a6d00,#c9a62b)'];
 const mates = () => [...new Set(D.projects.flatMap((project) => project.told.mates.map((mate) => mate.name)))].sort();
 /** A name that came from another computer than before may be someone else, so it says so. */
@@ -34,14 +32,10 @@ const ICONS = {
 };
 const SVG = 'http://www.w3.org/2000/svg';
 const NOW_AT = 0.73, NOW_AT_NARROW = 0.9, NEXT = 48;
-/** A line this short can still be seen, though its time would be less than a dot. */
 const SHORTEST = 6;
 const PROJECTS = 5, ROWS = 7, YEARS = 12, ENTRIES = 8;
-/** How far under its line a branch runs, and the room its two bends take. */
 const LANE = 28, BEND = 32;
-/** How long the timeline has to be still before what it shows is settled. */
 const STILL = 160;
-/** How near an edge the upright line begins to take the timeline along. */
 const EDGE = 16;
 const ABSENT = 0.35;
 const HOME = { open: null, row: null, settings: false };
@@ -97,7 +91,6 @@ function clock(t) {
   const at = new Date(t * 1000);
   return `${at.getHours()}:${String(at.getMinutes()).padStart(2, '0')}`;
 }
-/** A time on any day of the week, told as shortly as that day allows. */
 function moment(t) {
   const ago = Math.round((dayOf(scene.now) - dayOf(t)) / DAY);
   return ago > 1 ? `${weekday(t)} ${clock(t)}` : ago ? T.yesterday(clock(t)) : clock(t);
@@ -119,7 +112,6 @@ const isBlocked = (job) => Boolean(job.blocked) && (job.state === 'working' || j
 /** Its pull request was closed or went in, which the agent's own records do not say. */
 const isOver = (project, job) => Boolean(project.work?.tasks.some((task) => task.of === job.id && task.state !== 'open'));
 
-/** What waits for the person comes first: what an agent is stuck on, then what is theirs to look at. */
 function headline() {
   const recent = weekFrom(Date.now() / 1000), mine = D.projects.flatMap((project) => project.told.work.map((job) => ({ project, job }))).filter(({ project, job }) => job.at >= recent && !isOver(project, job)).sort((a, b) => b.job.at - a.job.at);
   const first = mine.find(({ job }) => isBlocked(job)) || mine.find(({ job }) => job.state === 'yours' && job.files.length > 0);
@@ -130,12 +122,10 @@ function headline() {
 
 const endNow = (now) => (state.span === YEAR ? now : state.end ?? now);
 
-/** Where each thing belongs now. What moves there and how is `move`'s part. */
 function place() {
   const now = Date.now() / 1000, narrow = matchMedia('(max-width: 760px)').matches;
   const week = groupsOf(D.projects, state.by, now), year = yearsOf(D.projects, state.by, now), isYear = state.span === YEAR;
   const scales = scalesOf(now, D.projects), scale = scales[state.span], left = scale(endNow(now)) - 1, right = left + 1 / nowAt(narrow);
-  // What is older than a week has a place only while it is in view.
   const isNear = (task) => task.end >= weekFrom(now) || (scale(task.end) > left && scale(task.start) < right), has = (row) => row.tasks.some(isNear);
   const laneOf = (row) => (isYear ? 0 : LANE * Math.max(0, ...row.branches.filter(isNear).map((task) => task.lane)));
   const groups = (isYear ? year : week.map((group) => ({ ...group, rows: group.rows.filter(has), whole: group.whole.filter(has) }))).filter((group) => group.rows.length);
@@ -184,7 +174,6 @@ function place() {
 const seen = { at: new Map(), labels: new Map(), boxes: new Map(), span: TODAY, end: null };
 let course = null, frame = 0;
 
-/** Everything goes from where it is to where it belongs together, however often that changes on the way. */
 function move(ms) {
   const from = new Map(), to = new Map(scene.at);
   for (const [key, it] of seen.at) {
@@ -225,14 +214,12 @@ function scaled(t, span = seen.span) {
   const i = Math.min(Math.floor(span), YEAR - 1);
   return mix(scene.scales[i](t), scene.scales[i + 1](t), span - i);
 }
-/** Where now is and how far along the end is, worked out once for each place the timeline is in. */
 let origin = {};
 function X(t) {
   if (origin.scene !== scene || origin.end !== seen.end || origin.span !== seen.span || origin.wide !== measured) origin = { scene, end: seen.end, span: seen.span, wide: measured, x: nowX(), along: scaled(seen.end) };
   return origin.x * (1 + scaled(t) - origin.along);
 }
 
-/** The time that is `value` along, between the first day and now. */
 function timeOf(value, span) {
   let low = farFrom(scene.now), high = scene.now;
   for (let i = 0; i < 32; i++) {
@@ -242,18 +229,14 @@ function timeOf(value, span) {
   return high;
 }
 const timeAt = (x) => timeOf(scaled(seen.end) - 1 + x / nowX());
-/** The `end` that brings a time to a place on the screen, as far as the timeline goes. Nothing means now. */
 function endFor(t, x, span = seen.span) {
   const least = scaled(farFrom(scene.now), span) + 1, value = scaled(t, span) + 1 - x / nowX();
   return value >= 1 || least >= 1 ? null : timeOf(Math.max(value, least), span);
 }
-/** What fades where the edge of the screen comes near. */
 const roomFor = (px) => clamp((widthOf() - X(scene.now) - px) / 24, 0, 1);
 
-/** How far down a branch is: all the way once its two bends have room, and on its line where they have none. A teammate's always is. */
 const depthOf = (task) => (!task.branch ? 0 : task.apart ? LANE * task.lane : LANE * clamp((Math.min(X(task.end), widthOf() + BEND) - X(task.start) - BEND * 2.5) / 8, 0, 1));
 
-/** One icon where several would touch, with another behind it. A release says more than what went into it. */
 function marksOf(row) {
   const rank = { ship: 2, drop: 1, done: 0 }, kept = [];
   const all = row.tasks.flatMap((task) => task.marks.map((mark) => ({ ...mark, task, x: X(mark.at), deep: mark.kind === 'drop' ? depthOf(task) : 0, with: [] })));
@@ -293,16 +276,13 @@ function pathsOf(row, y) {
   return paths;
 }
 
-/** The first rows, but never without one that something waits on: a row at rest gives way to it. */
 function fitting(rows) {
   const waits = new Set(rows.filter((row) => headsOf(row).length));
   let room = ROWS - waits.size;
   return rows.filter((row) => waits.has(row) || room-- > 0);
 }
 
-/** What a task waits for: the person, or something its agent is stuck on, or else to be merged. */
 const waitOf = ({ job, state, person }) => (job && isBlocked(job) ? 'blocked' : job?.state === 'yours' && !person ? 'yours' : state === 'open' ? 'merge' : null);
-/** What a row has where now is, on its line and on a branch: an agent at work, or work that waits. */
 function headsOf(row) {
   if (row.year) return [];
   const heads = [], rank = (task) => (waitOf(task) === 'blocked' ? 0 : task.live ? 1 : 2);
@@ -319,7 +299,6 @@ function draw() {
   const nowLine = Math.min(X(scene.now), widthOf());
   const at = seen.at, rows = [...seen.labels.values()].map((label) => label.row).filter((row) => at.has(row.key));
   const lit = state.hover?.row ?? (scene.opened && state.row), dim = (row) => (lit && row.key !== lit ? 0.5 : 1);
-  // With a person chosen, only what is theirs keeps its colour.
   const isOf = (tone) => !state.who || !isTogether() || tone === `person ${state.who}`, has = (row) => (row.tasks.some((task) => isOf(task.tone)) ? 1 : ABSENT);
 
   keep($('svg'), rows.flatMap((row) => pathsOf(row, at.get(row.key).y)), () => s('path', {}), (el, path) => {
@@ -378,12 +357,10 @@ function draw() {
 }
 
 const canMove = () => state.span !== YEAR;
-/** With the upright line in place, only what it crosses keeps its colour, and a project not yet begun is faint. */
 const isPointing = () => state.head && state.span !== YEAR;
 const isUnder = (from, to) => !isPointing() || (from <= state.head && state.head <= to);
 const isThere = (project) => !isPointing() || !project || project.work.hours.some(([hour]) => hour * HOUR <= state.head);
 const isSeen = (x) => x >= -1 && x <= widthOf() + 1;
-/** Which task a row is called by: mine that is under way, or else the newest. */
 const chief = (row) => row.tasks.find((task) => !task.person && (task.live || task.state === 'open')) || row.tasks[0];
 const titleOf = (group) => group.project?.name || (isTogether() ? called(group.owner.slice(7)) || T.me : nameOfOwner(group.owner));
 function labelOf({ row, group, two }) {
@@ -472,7 +449,6 @@ function logOf(group) {
   return entries.sort((a, b) => b.at - a.at);
 }
 
-/** Who did it: a teammate by name, and my agents by theirs. */
 const byline = ({ agent, model, person }) => (person ? [face(person), h('span', { class: 'cut' }, called(person))] : [logo(agent), h('span', { class: 'cut' }, nameOf(agent, model))]);
 const unfolded = new Set();
 function log() {
@@ -492,7 +468,6 @@ function log() {
 }
 
 const NOTES = 5;
-/** What was learned in the project that is open, in the log's own shape. */
 function notes() {
   const project = scene.opened?.project, some = project && !state.settings && state.span !== YEAR ? [...project.told.notes, ...(isTogether() ? project.told.mates.flatMap((mate) => mate.notes.map((note) => ({ ...note, person: mate.name }))) : [])].sort((a, b) => b.at - a.at) : [];
   $('notes').hidden = !some.length;
@@ -508,7 +483,6 @@ function notes() {
   $('notes-rest').textContent = state.learned ? T.less : T.more(some.length - NOTES);
 }
 
-/** What the next agent would be handed of the work on the chosen line: its files, how the last test went, and how the last answer began. */
 function handoff() {
   const row = !state.settings && scene.opened?.rows.find((one) => one.key === state.row), jobs = row ? row.tasks.filter((task) => task.job).map((task) => ({ ...task.job, person: task.person })).filter((job) => (job.state === 'working' || job.state === 'yours')) : [];
   $('handoff').hidden = !jobs.length;
@@ -576,7 +550,6 @@ function panel() {
   $('settings').replaceChildren(...rows);
 }
 
-/** What is under the pointer, in words: a line's own meaning shows only when someone asks for it. */
 function hoverAt(event) {
   const box = $('lines').getBoundingClientRect(), x = event.clientX - box.left, y = event.clientY - box.top;
   const label = event.target.closest?.('.row');
@@ -624,7 +597,6 @@ function hover(found) {
 }
 
 let settling = 0;
-/** The timeline is where the hand puts it. What it shows is settled once the hand is still. */
 function hold(span, end) {
   if (state.hover) hover(null);
   seen.span = span;
@@ -635,36 +607,30 @@ function hold(span, end) {
   draw();
   clearTimeout(settling);
 }
-/** Moves everything that many pixels to the right, which brings back what was earlier. */
 const drag = (px) => hold(seen.span, endFor(seen.end, nowX() + px));
 const settle = (change = {}) => { settling = setTimeout(() => choose(change, 320), STILL); };
 
-/** Puts the upright line on a time. On now, it is gone. */
 function point(t) {
   state.head = t && X(scene.now) - X(t) > 6 ? Math.max(t, farFrom(scene.now)) : null;
   draw();
 }
-/** The `end` that keeps the upright line in view, which is the one there is unless the line would be lost. */
 function endWith(head, span, end) {
   if (!head) return end;
   const x = nowX() * (1 + scaled(head, span) - scaled(end ?? scene.now, span));
   return isSeen(x) ? end : endFor(head, nowX() / 2, span);
 }
-/** The last day in view. */
 function lastDay() {
   const span = state.span === YEAR ? state.near : state.span;
   return dayOf(state.end ? timeOf(scaled(state.end, span) - 1 + widthOf() / nowX(), span) - MINUTE : scene.now);
 }
 const endOn = (day, span) => (day >= dayOf(scene.now) ? null : endFor(dayOf(day, 1), widthOf(), span));
 
-/** Another span of the same days. */
 function look(span) {
   if (span === YEAR) return choose({ span, all: false, whole: false, row: null }, 800);
   const { head } = state, held = head && state.span !== YEAR && isSeen(X(head));
   const end = !state.end ? endWith(head, span, null) : held ? endFor(head, X(head), span) : endOn(lastDay(), span);
   choose({ span, near: span, end, all: false, whole: false, row: null }, 560 + 80 * Math.abs(span - state.span));
 }
-/** As many days earlier or later as are in view. */
 const page = (way) => choose({ end: endOn(dayOf(lastDay(), way * SPANS[state.span]), state.span) });
 
 function zoom(by, x) {
@@ -735,7 +701,6 @@ $('entries').onclick = ({ target }) => {
 };
 const placeOf = (event) => event.clientX - $('axis').getBoundingClientRect().left;
 let held = null;
-/** Held against an edge, the upright line takes the timeline along. */
 function carry() {
   if (!held?.pointing) return;
   const over = held.x < EDGE ? EDGE - held.x : Math.min(widthOf() - EDGE - held.x, 0);
@@ -753,7 +718,6 @@ $('time').addEventListener('pointerdown', (event) => {
   held = { x, y: event.clientY, points: Boolean(ruler || onNow || event.target.closest('#head')), moved: false };
   if (ruler && !onNow && x >= 0) { point(timeAt(x)); held.moved = true; follow(event); }
 });
-/** From here on the pointer is the timeline's, wherever it goes. */
 function follow(event) {
   $('time').setPointerCapture(event.pointerId);
   $('time').classList.add(held.points ? 'pointing' : 'moving');

@@ -1,7 +1,3 @@
-//! Small text helpers. Everything an agent reads from Pelta is short on purpose.
-
-/// Text from somewhere else as one line, without the characters that could hide part of it or
-/// redraw a terminal, and no longer than this many characters.
 pub fn one_line(text: &str, most: usize) -> String {
     let mut line = String::new();
     let mut chars = 0;
@@ -26,13 +22,12 @@ pub fn one_line(text: &str, most: usize) -> String {
     line
 }
 
-/// Text of several lines, each without what a person would not see, cut after this many characters.
 pub fn seen(text: &str, most: usize) -> String {
     let is_kept = |c: &char| is_seen(*c) || ['\n', '\t'].contains(c);
     text.chars().filter(is_kept).take(most).collect()
 }
 
-/// Whether a person would see it. What they cannot see, a model still reads.
+/// What a person cannot see, a model still reads.
 fn is_seen(c: char) -> bool {
     !c.is_control()
         && !matches!(c,
@@ -52,7 +47,6 @@ fn is_seen(c: char) -> bool {
             | '\u{E0000}'..='\u{E0FFF}')
 }
 
-/// How long ago, in one short word or two.
 pub fn ago(seconds: i64) -> String {
     match seconds.max(0) {
         0..60 => "just now".to_string(),
@@ -62,7 +56,6 @@ pub fn ago(seconds: i64) -> String {
     }
 }
 
-/// The first few of a list, and how many more there are.
 pub fn some_of(items: &[String], most: usize, uncounted: usize) -> String {
     let shown = items[..items.len().min(most)].join(", ");
     match items.len().saturating_sub(most) + uncounted {

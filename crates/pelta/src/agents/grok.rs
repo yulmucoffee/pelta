@@ -1,5 +1,3 @@
-//! Grok Build.
-
 use super::json_hooks::{self, hook, Can, Entry, Hooks};
 use crate::core::agent::{Agent, Event, Reply};
 use serde_json::Value;

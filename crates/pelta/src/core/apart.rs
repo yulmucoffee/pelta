@@ -1,8 +1,5 @@
-//! Processes that go on after the one that started them.
-
 use std::process::Command;
 
-/// Cuts a child loose from the terminal and the process that starts it.
 pub fn on_its_own(command: &mut Command) {
     #[cfg(unix)]
     {

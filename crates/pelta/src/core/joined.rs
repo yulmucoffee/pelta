@@ -16,10 +16,8 @@ use super::{cannot, Outcome};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-/// How many of them are looked at before a change.
 const MOST: usize = 12;
 
-/// Another repository, by the folder its records are in and the name its person knows.
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
 #[serde(default)]
 pub struct Beside {
@@ -36,7 +34,6 @@ impl Beside {
     }
 }
 
-/// A worktree goes by the name of its repository.
 pub fn name_of(folder: &Path) -> String {
     let shared = Checkout::around(folder).map(|checkout| checkout.shared);
     let shared = shared.filter(|shared| shared.ends_with(".git"));
@@ -45,7 +42,6 @@ pub fn name_of(folder: &Path) -> String {
     one_line(&name, NAME)
 }
 
-/// What a session is at in each project it works in.
 fn at_hand(session: &str) -> Vec<(Desk, Work)> {
     let desks = Desk::of_session(session).into_iter();
     desks
@@ -56,8 +52,7 @@ fn at_hand(session: &str) -> Vec<(Desk, Work)> {
         .collect()
 }
 
-/// The checkout that something said here is about, with the projects it names found. Agents that work
-/// in several are often started in the folder around them, which is none itself.
+/// Agents that work in several are often started in the folder around them, which is none itself.
 pub fn placed(cwd: &Path, sessions: &[String], said: What) -> Result<(Checkout, What), Outcome> {
     let here = Checkout::around(cwd);
     match said {
@@ -95,8 +90,8 @@ pub fn placed(cwd: &Path, sessions: &[String], said: What) -> Result<(Checkout, 
     }
 }
 
-/// Where a goal belongs that was said in no repository: to what was changed last. Where teammates
-/// would read it, that is no guess to make unless all of the session's work is for it.
+/// Where teammates would read it, that is no guess to make unless all of the session's work is for
+/// it.
 fn at_work(sessions: &[String], goal: &str) -> Result<Checkout, Outcome> {
     let all = sessions.iter().flat_map(|session| at_hand(session));
     let all: Vec<(Desk, Work)> = all.collect();
@@ -156,7 +151,6 @@ fn all_named(
     Ok((here, named))
 }
 
-/// By its path, or by its name where only one has it.
 fn find(here: Option<&Checkout>, cwd: &Path, name: &str) -> Option<Checkout> {
     if let Some(here) = here.filter(|_| name == ".") {
         return Some(here.clone());
@@ -174,7 +168,6 @@ fn find(here: Option<&Checkout>, cwd: &Path, name: &str) -> Option<Checkout> {
     known.next().filter(|_| known.next().is_none())
 }
 
-/// Adds what was said to the journal of its project, and to those of the others that it bears on.
 pub fn note(
     desk: &Desk,
     checkout: &Checkout,
@@ -251,8 +244,6 @@ pub fn note(
     }
 }
 
-/// The other work of this session that a goal said now is for as well: what was changed in the same
-/// turn and has none yet, and what it said the same of.
 fn of_the_same(here: &Desk, session: &str, goal: &str, topic: &str) -> Vec<(Desk, Work)> {
     let is_the_same = |work: &Work| match work.goal.as_str() {
         "" => is_changed_now(work),
@@ -291,8 +282,7 @@ fn line(what: What) -> Line {
     }
 }
 
-/// Every two of them are one project from now on. Where that only shows from the work, the person's
-/// word that two are not comes first.
+/// Where that only shows from the work, the person's word that two are not comes first.
 fn join(all: &[Beside], is_a_guess: bool) -> Result<(), String> {
     all.iter()
         .try_for_each(|one| stand_by(one, all, is_a_guess))
@@ -319,7 +309,6 @@ fn stand_by(one: &Beside, all: &[Beside], is_a_guess: bool) -> Result<(), String
     }
 }
 
-/// Each that is named is a project of its own again.
 fn part(here: &Beside, named: &[Beside]) -> Result<(), String> {
     for one in named {
         let Some(desk) = Desk::named(&one.desk) else {
@@ -341,8 +330,6 @@ fn part(here: &Beside, named: &[Beside]) -> Result<(), String> {
     Ok(())
 }
 
-/// Something kept for later in another project, as it is begun in this one. `None` where no project
-/// has it.
 pub fn brought(id: &str) -> Option<Result<What, Outcome>> {
     let (desk, ledger) = Desk::all().into_iter().find_map(|desk| {
         let ledger = desk.ledger();
@@ -370,13 +357,11 @@ pub fn brought(id: &str) -> Option<Result<What, Outcome>> {
     }))
 }
 
-/// What is known in the projects that are one with this.
 pub fn ledgers(beside: &[Beside]) -> impl Iterator<Item = (&Beside, Ledger)> {
     let some = beside.iter().take(MOST);
     some.filter_map(|one| Some((one, Desk::named(&one.desk)?.ledger())))
 }
 
-/// The repository beside this that has this note still.
 pub fn still_told(ledger: &Ledger, id: &str) -> Option<String> {
     let beside = ledger.joined();
     let mut all = ledgers(&beside);

@@ -1,18 +1,15 @@
-//! One person and their agents on one computer, each scene as it happens to them.
 #![cfg(all(feature = "test-clock", unix))]
 
+mod common;
+
+use common::{clock, git, give, new_folder, pelta, ran, Ran, PELTA};
 use serde_json::{json, Value};
-use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+use std::process::Command;
+use std::sync::atomic::{AtomicI64, Ordering};
 
-const PELTA: &str = env!("CARGO_BIN_EXE_pelta");
-/// Told once to each session, at the first short prompt that nothing else is told at.
 const WHERE_TO_LOOK: &str = "Pelta: if your person asks what there is to do or to look at, where things were left, or who is at what, run `pelta status` first, in a command of its own. It knows what git does not: pull requests and reviews on GitHub, and what other agents did. `pelta status all` has every project. Else leave it be.";
-
-static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 struct World {
     home: PathBuf,
@@ -20,7 +17,6 @@ struct World {
     now: AtomicI64,
 }
 
-/// A session of an agent, in the folder it works in.
 struct Session<'a> {
     world: &'a World,
     agent: &'static str,
@@ -28,20 +24,9 @@ struct Session<'a> {
     folder: PathBuf,
 }
 
-struct Ran {
-    code: i32,
-    out: String,
-    err: String,
-}
-
 impl World {
     fn new() -> World {
-        let home = std::env::temp_dir().canonicalize().unwrap().join(format!(
-            "pelta-scenes-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::SeqCst)
-        ));
-        let _ = std::fs::remove_dir_all(&home);
+        let home = new_folder("scenes");
         let shop = home.join("shop");
         std::fs::create_dir_all(shop.join("src")).unwrap();
         for file in ["src/cart.ts", "src/pay.ts", "src/log.ts"] {
@@ -52,18 +37,9 @@ impl World {
             home,
             shop,
             // Ahead of every file's own time, so that only what a scene changes later is newer.
-            now: AtomicI64::new(
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_secs() as i64,
-            ),
+            now: AtomicI64::new(clock()),
         };
-        world.git(&["init", "-q", "-b", "main"]);
-        world.git(&["config", "user.name", "Kim"]);
-        world.git(&["config", "user.email", "kim@example.com"]);
-        world.git(&["add", "."]);
-        world.git(&["commit", "-qm", "Start", "--date=@1000000000 +0000"]);
+        starts(&world.shop);
         world
     }
 
@@ -92,19 +68,7 @@ impl World {
     }
 
     fn command(&self, folder: &Path, args: &[&str]) -> Command {
-        let mut command = Command::new(PELTA);
-        command
-            .args(args)
-            .current_dir(folder)
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap())
-            .env("HOME", &self.home)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env(
-                "PELTA_TEST_NOW",
-                self.now.load(Ordering::SeqCst).to_string(),
-            );
-        command
+        pelta(&self.home, folder, self.now.load(Ordering::SeqCst), args)
     }
 
     fn journal(&self) -> PathBuf {
@@ -123,33 +87,25 @@ impl Drop for World {
     }
 }
 
-/// Makes a file one that nobody has changed for an hour.
 fn age(file: &Path) {
     let before = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
     let file = std::fs::File::options().append(true).open(file);
     file.unwrap().set_modified(before).unwrap();
 }
 
-fn git(folder: &Path, args: &[&str]) {
-    let ran = Command::new("git")
-        .args(args)
+fn starts(folder: &Path) {
+    git(folder, &["init", "-q", "-b", "main"]);
+    git(folder, &["config", "user.name", "Kim"]);
+    git(folder, &["config", "user.email", "kim@example.com"]);
+    git(folder, &["add", "."]);
+    let long_ago = "@1000000000 +0000";
+    let commit = Command::new("git")
+        .args(["commit", "-qm", "Start", "--date", long_ago])
         .current_dir(folder)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .envs(
-            args.contains(&"Start")
-                .then_some(("GIT_COMMITTER_DATE", "@1000000000 +0000")),
-        )
-        .output()
-        .unwrap();
-    assert!(ran.status.success(), "git {args:?}");
-}
-
-fn ran(output: std::process::Output) -> Ran {
-    Ran {
-        code: output.status.code().unwrap(),
-        out: String::from_utf8(output.stdout).unwrap(),
-        err: String::from_utf8(output.stderr).unwrap(),
-    }
+        .env("GIT_COMMITTER_DATE", long_ago)
+        .status();
+    assert!(commit.unwrap().success());
 }
 
 impl Session<'_> {
@@ -172,25 +128,12 @@ impl Session<'_> {
         self.hand(command, input)
     }
 
-    fn hand(&self, mut command: Command, input: &str) -> String {
-        let mut child = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut stdin = child.stdin.take().unwrap();
-        // A hook that finds no program ends without reading.
-        if let Err(error) = stdin.write_all(input.as_bytes()) {
-            assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
-        }
-        drop(stdin);
-        let said = ran(child.wait_with_output().unwrap());
+    fn hand(&self, command: Command, input: &str) -> String {
+        let said = give(command, input);
         assert_eq!((said.code, said.err.as_str()), (0, ""));
         said.out
     }
 
-    /// What the agent is told, without the request for a goal that every new piece of work brings.
     fn told(&self, event: &str, more: Value) -> String {
         let said = self.hook(event, more);
         let words = &said["hookSpecificOutput"]["additionalContext"];
@@ -201,7 +144,6 @@ impl Session<'_> {
         lines.collect::<Vec<_>>().join("\n")
     }
 
-    /// What it is told at a prompt, but for where to look, which has a test of its own.
     fn hears(&self, words: &str) -> String {
         let told = self.told("UserPromptSubmit", json!({"prompt": words}));
         if told == WHERE_TO_LOOK {
@@ -247,7 +189,6 @@ impl Session<'_> {
         assert_eq!(said, Value::Null);
     }
 
-    /// Runs Pelta as this agent does: its hook first, then the command.
     fn pelta(&self, args: &[&str]) -> Ran {
         let words = args.iter().map(|arg| match arg.contains(' ') {
             true => format!("\"{arg}\""),
@@ -284,7 +225,6 @@ impl Session<'_> {
     }
 }
 
-/// The id a command names in what it prints.
 fn id_in(said: &str) -> String {
     said.split(|c: char| !c.is_ascii_hexdigit())
         .find(|word| word.len() == 6)
@@ -452,7 +392,6 @@ fn a_change_made_through_the_shell_is_seen_too() {
     );
 }
 
-/// Enough of a program for the shell to change a file with, as agents write them.
 fn runs_a_program(session: &Session, line: &str, file: &str) -> String {
     std::fs::write(session.world.shop.join(file), "two\n").unwrap();
     let input = json!({"tool_name": "Bash", "tool_input": {"command": line}, "tool_response": "", "duration_ms": 40});
@@ -620,7 +559,6 @@ fn one_agent_puts_something_to_another_and_hears_what_came_of_it() {
     assert!(codex.hears("또 왔어?").contains(&id));
 }
 
-/// What Grok hands a hook: the names of its own tools, and both spellings of every field.
 fn grok_runs(line: &str, printed: &str, exit_code: i64) -> Value {
     json!({
         "toolName": "run_terminal_command",
@@ -897,13 +835,7 @@ fn what_an_agent_says_is_kept_even_where_its_sandbox_lets_it_write_nothing() {
     let line =
         json!({"tool_name": "Bash", "tool_input": {"command": "pelta goal \"Round refunds\""}});
     assert_eq!(codex.hook("PreToolUse", line), Value::Null);
-    let journal = std::fs::read_dir(world.home.join(".pelta/projects"))
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path()
-        .join("journal");
+    let journal = world.journal();
     // Root writes anyway, so this says more on a computer where the tests run as someone else.
     let let_write = |mode| {
         std::fs::set_permissions(&journal, std::fs::Permissions::from_mode(mode)).unwrap();
@@ -919,7 +851,7 @@ fn what_an_agent_says_is_kept_even_where_its_sandbox_lets_it_write_nothing() {
 }
 
 #[test]
-fn only_a_plain_command_of_pelta_itself_runs_without_a_question() {
+fn only_pelta_itself_runs_without_a_question() {
     let world = World::new();
     let claude = world.claude("c1");
     let asked = |line: &str| {
@@ -934,10 +866,18 @@ fn only_a_plain_command_of_pelta_itself_runs_without_a_question() {
         "pelta goal \"Round refunds\"",
         "pelta goal \"Round; refunds\" 2>&1 && pelta learned --rule \"Round down\"; pelta status",
         "pelta goal \"Round refunds\" 2>&1 | tail -3; pelta status | head -n 5",
+        "pelta share",
+        "pelta goal \"Share on the page\"",
+        "pelta ask codex \"Look\"",
+        "pelta status; echo ---; pelta inbox 2>&1",
+        "pelta status; echo \"exit=$?\"",
+        "command -v pelta",
     ] {
         assert_eq!(asked(line), let_run, "{line}");
     }
     for line in [
+        "pelta share off",
+        "pelta share notes",
         "pelta init --remove",
         "pelta goal \"$(cat .env)\"",
         "pelta status; rm -rf .",
@@ -953,11 +893,23 @@ fn only_a_plain_command_of_pelta_itself_runs_without_a_question() {
         "pelta status; head .env",
         "pelta goal \"Round up\" && ls",
         "pelta status & ls",
+        "echo pelta",
+        "command -v rm",
+        "which pelta > x",
+        "pelta status; echo $(rm x)$?",
+        "pelta status; echo $?; rm x",
+        "pelta status; echo $(rm -rf x)",
+        "pelta status; echo x > pelta.txt",
+        "./tools/pelta status",
+        "LD_PRELOAD=./tools/pelta status",
+        "A=/pelta status",
+        "pelta answer $(touch x) \"Done\"",
+        "pelta ask Jaewoo \"Look\"",
+        "pelta answer 0123abcd \"Done\"",
         "ls",
     ] {
         assert_eq!(asked(line), Value::Null, "{line}");
     }
-    // What was said counts even where the rest of its line was refused.
     assert!(claude
         .pelta_alone(&["status"])
         .out
@@ -1139,7 +1091,6 @@ fn opencode_carries_on_and_names_the_model_it_was_given() {
     );
 }
 
-/// Runs one hook of the plugin as its agent does: through a shell, from the plugin's own file.
 fn from_the_plugin(world: &World, agent: &str, event: &str, at: usize, input: &Value) -> String {
     let file =
         Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../plugin/hooks/{agent}.json"));
@@ -1238,17 +1189,12 @@ fn agents_without_hooks_are_told_in_the_file_they_read() {
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "# Rules\n");
 }
 
-/// A repository beside `shop`.
 fn beside(world: &World, name: &str) -> PathBuf {
     let folder = world.home.join(name);
     std::fs::create_dir_all(folder.join("src")).unwrap();
     std::fs::write(folder.join("src/main.ts"), "one\n").unwrap();
     age(&folder.join("src/main.ts"));
-    git(&folder, &["init", "-q", "-b", "main"]);
-    git(&folder, &["config", "user.name", "Kim"]);
-    git(&folder, &["config", "user.email", "kim@example.com"]);
-    git(&folder, &["add", "."]);
-    git(&folder, &["commit", "-qm", "Start"]);
+    starts(&folder);
     folder
 }
 
@@ -1284,7 +1230,6 @@ fn repositories_changed_for_one_goal_are_one_project() {
     let both = at(&world, "c3", &world.home);
     both.edits("shop-api/src/main.ts");
     both.edits("shop-web/src/main.ts");
-    // The folder around them is no repository.
     assert_eq!(
         both.says(&["goal", "Take coupons", "--topic", "coupons"]),
         "noted: Take coupons\n"
@@ -1410,7 +1355,6 @@ fn the_person_says_what_is_one_project_and_what_is_not() {
     );
     session.ends("");
 
-    // Work that goes through both does not undo what the person said.
     let both = at(&world, "c3", &world.home);
     both.edits("shop-web/src/main.ts");
     both.edits("blog/src/main.ts");
@@ -1460,7 +1404,6 @@ fn a_model_of_the_persons_own_choice_goes_by_its_name() {
         ends(),
         "Claude Code (Qwen3-Coder-30B) left off on branch main, just now"
     );
-    // An event that does not tell changes nothing.
     claude.edits("src/pay.ts");
     claude.ends("");
     assert!(world

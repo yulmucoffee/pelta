@@ -1,6 +1,3 @@
-//! What Pelta reads from a repository on this computer: what was done, and what is not in the main
-//! branch yet. It writes nothing, and asks no other computer: that is `courier`.
-
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -50,8 +47,6 @@ fn text(cwd: &Path, args: &[&str]) -> Option<String> {
     git(cwd, args).map(|out| String::from_utf8_lossy(&out).into_owned())
 }
 
-/// Every branch and tag, one a line: `commit<TAB>tagged commit<TAB>name<TAB>what it points to<TAB>time`.
-/// The same text means the same history, so it also tells whether to read that again.
 pub fn refs(cwd: &Path) -> Option<String> {
     text(
         cwd,
@@ -68,8 +63,6 @@ pub fn refs(cwd: &Path) -> Option<String> {
 /// Enough for a busy year, and a bound on what a huge repository can cost.
 const MOST: &str = "--max-count=20000";
 
-/// The commits of every branch since a time, one a line: `id<TAB>parents<TAB>tree<TAB>written
-/// <TAB>committed<TAB>name<TAB>email<TAB>who it was written with<TAB>subject`.
 pub fn commits(cwd: &Path, since: i64) -> Option<String> {
     text(
         cwd,
@@ -84,7 +77,6 @@ pub fn commits(cwd: &Path, since: i64) -> Option<String> {
     )
 }
 
-/// The full message of every merge since a time, each after a line of `\u{1}id`.
 pub fn merges(cwd: &Path, since: i64) -> Option<String> {
     text(
         cwd,
@@ -100,7 +92,6 @@ pub fn merges(cwd: &Path, since: i64) -> Option<String> {
     )
 }
 
-/// The files each commit since a time left behind, after a line of `\u{1}id`, in git's raw format.
 pub fn changes(cwd: &Path, since: i64) -> Option<String> {
     text(
         cwd,
@@ -118,14 +109,12 @@ pub fn changes(cwd: &Path, since: i64) -> Option<String> {
     )
 }
 
-/// Who wrote each of the latest commits since a time, one a line: `name<TAB>email`.
 pub fn signatures(cwd: &Path, since: i64) -> Option<String> {
     let since = format!("--since={since}");
     let args = ["log", "--branches", "--remotes", "--max-count=2000"];
     text(cwd, &[&args[..], &[&since, "--format=%an%x09%ae"]].concat())
 }
 
-/// The name and the email this computer signs commits with here.
 pub fn signature(cwd: &Path) -> (String, String) {
     let of = |key| setting(cwd, key).unwrap_or_default();
     (of("user.name"), of("user.email"))
@@ -141,7 +130,6 @@ pub fn setting(cwd: &Path, name: &str) -> Option<String> {
         .filter(|out| !out.is_empty())
 }
 
-/// The remote the people of a repository share: `origin`, or the only one there is.
 pub fn remote(cwd: &Path) -> Option<String> {
     let names = text(cwd, &["remote"])?;
     let names: Vec<&str> = names.lines().collect();
@@ -155,7 +143,6 @@ pub fn shared_address(cwd: &Path) -> Option<String> {
     address(cwd, &remote(cwd)?)
 }
 
-/// The `owner/name` it has on GitHub.
 pub fn place_on_github(cwd: &Path) -> Option<String> {
     super::courier::on_github(&shared_address(cwd)?)
 }
@@ -166,33 +153,28 @@ pub fn address(cwd: &Path, remote: &str) -> Option<String> {
         .filter(|out| !out.is_empty())
 }
 
-/// Whether a push goes to another place than a fetch comes from.
 pub fn pushes_elsewhere(cwd: &Path, remote: &str) -> bool {
     let push = text(cwd, &["remote", "get-url", "--push", "--all", remote]);
     let fetch = address(cwd, remote);
     push.map(|out| out.trim().to_string()) != fetch
 }
 
-/// Whether the remote has the latest commit of this branch, as far as this computer knows.
 pub fn is_pushed(cwd: &Path, branch: &str) -> bool {
     let there =
         remote(cwd).and_then(|remote| commit_of(cwd, &format!("refs/remotes/{remote}/{branch}")));
     there.is_some() && there == commit_of(cwd, &format!("refs/heads/{branch}"))
 }
 
-/// What a branch holds that the main branch does not.
 #[derive(Default, Clone)]
 pub struct Pending {
     pub commit: String,
-    /// The subject of its latest commit of its own.
     pub subject: String,
     pub committed: Vec<String>,
     pub uncommitted: Vec<String>,
-    /// Files git was never told of. One of these may be anything, so it counts only where an agent made it.
+    /// One of these may be anything, so it counts only where an agent made it.
     pub untracked: HashSet<String>,
 }
 
-/// `None` when the branch is gone. An empty `branch` is whatever is checked out.
 pub fn pending(folder: &Path, branch: &str, is_checked_out: bool) -> Option<Pending> {
     let tip = match is_checked_out {
         true => "HEAD".to_string(),
@@ -294,7 +276,6 @@ fn commit_of(cwd: &Path, name: &str) -> Option<String> {
     .map(|out| out.trim().to_string())
 }
 
-/// The main branch as this computer last saw it. Without a remote, the one here.
 fn main_branch(cwd: &Path, branch: &str) -> Option<String> {
     let shared = remote(cwd).map(|remote| {
         ["HEAD", "main", "master"].map(|name| format!("refs/remotes/{remote}/{name}"))
@@ -311,8 +292,6 @@ fn main_branch(cwd: &Path, branch: &str) -> Option<String> {
     }
 }
 
-/// The commit that last changed one of these files in the main branch since a time, and when. For
-/// work that is nowhere else any more, that is the one that brought it there.
 pub fn landed(cwd: &Path, branch: &str, since: i64, files: &[&str]) -> Option<(String, i64)> {
     let main = main_branch(cwd, branch).unwrap_or_else(|| "HEAD".to_string());
     let since = format!("--since={since}");
@@ -342,14 +321,12 @@ pub fn is_tracked(cwd: &Path, file: &str) -> bool {
     text(cwd, &args).is_some()
 }
 
-/// A commit in the main branch.
 pub struct Landed {
     pub at: i64,
     pub email: String,
     pub subject: String,
 }
 
-/// What reached the main branch since a time, latest first.
 pub fn landed_since(cwd: &Path, since: i64) -> Vec<Landed> {
     let main = main_branch(cwd, "").unwrap_or_else(|| "HEAD".to_string());
     let since = format!("--since={since}");
@@ -377,22 +354,18 @@ pub fn landed_since(cwd: &Path, since: i64) -> Vec<Landed> {
     landed.collect()
 }
 
-/// A commit made on this computer, and what it left of the files asked about.
 pub struct Made {
     pub commit: String,
     pub at: i64,
     pub files: BTreeMap<String, String>,
 }
 
-/// The commits made here on this branch since a time that changed any of these files, latest first.
-/// Those that came from elsewhere are not among them, whoever wrote them.
 pub fn made_since(cwd: &Path, branch: &str, since: i64, files: &[&str]) -> Vec<Made> {
     const MOST: &str = "-50";
     const EACH: &str = "--format=%H %gd %gs";
     let branch = format!("refs/heads/{branch}");
     let args = ["log", "-g", MOST, "--date=unix", EACH, &branch, "--"];
     let moves = text(cwd, &args).unwrap_or_default();
-    // Each is a commit, the name of the branch with the time of the move, and how it came.
     let made = moves.lines().filter_map(|line| {
         let (commit, rest) = line.split_once(' ')?;
         let (when, how) = rest.split_once("@{")?.1.split_once("} ")?;
@@ -410,7 +383,6 @@ pub fn made_since(cwd: &Path, branch: &str, since: i64, files: &[&str]) -> Vec<M
     .collect()
 }
 
-/// Which of these files a commit changed, each with the name git has for what is in it now.
 fn left_by(cwd: &Path, commit: &str, files: &[&str]) -> Option<BTreeMap<String, String>> {
     let mut args = vec!["--literal-pathspecs", "diff-tree", "--root", "-r", "-z"];
     args.extend(["--no-commit-id", "--no-renames", commit, "--"]);
@@ -425,7 +397,6 @@ fn left_by(cwd: &Path, commit: &str, files: &[&str]) -> Option<BTreeMap<String, 
     (!left.is_empty()).then_some(left)
 }
 
-/// The names git would have for what is in these files now.
 pub fn contents(cwd: &Path, files: &[&str]) -> BTreeMap<String, String> {
     let there: Vec<&str> = files
         .iter()
@@ -446,7 +417,6 @@ pub fn contents(cwd: &Path, files: &[&str]) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// Whether the main branch has this commit, or had these files as it left them when they landed.
 pub fn is_what_landed(cwd: &Path, branch: &str, made: &str, landed: &str, files: &[&str]) -> bool {
     let main = main_branch(cwd, branch).unwrap_or_else(|| "HEAD".to_string());
     let is_there = text(cwd, &["merge-base", "--is-ancestor", made, &main]).is_some();

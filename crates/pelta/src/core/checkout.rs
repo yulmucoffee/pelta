@@ -6,14 +6,11 @@ use std::path::{Path, PathBuf};
 #[derive(Clone)]
 pub struct Checkout {
     pub folder: PathBuf,
-    /// The git data of this checkout alone.
     own: PathBuf,
-    /// The git data every worktree of the repository shares, which names the repository here.
     pub shared: PathBuf,
 }
 
 impl Checkout {
-    /// The checkout around a file or folder, which need not exist yet.
     pub fn around(path: &Path) -> Option<Checkout> {
         let path = real(path);
         let folder = path.ancestors().find(|at| at.join(".git").exists())?;
@@ -35,7 +32,6 @@ impl Checkout {
         })
     }
 
-    /// Empty when no branch is checked out.
     pub fn branch(&self) -> String {
         std::fs::read_to_string(self.own.join("HEAD"))
             .ok()
@@ -43,7 +39,6 @@ impl Checkout {
             .unwrap_or_default()
     }
 
-    /// A file by the name git has for it.
     pub fn name_of(&self, file: &Path) -> Option<String> {
         let file = real(file);
         let name = file.strip_prefix(&self.folder).ok()?.to_str()?;
@@ -51,7 +46,6 @@ impl Checkout {
     }
 }
 
-/// The path without links in it. Of a file that is not there yet, the folders that are.
 fn real(path: &Path) -> PathBuf {
     for at in path.ancestors() {
         if let Ok(found) = at.canonicalize() {

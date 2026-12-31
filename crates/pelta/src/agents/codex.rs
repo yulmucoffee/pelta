@@ -1,5 +1,3 @@
-//! Codex.
-
 use super::json_hooks::{self, Can, Hooks, EVERY_AGENT};
 use crate::core::agent::{Agent, Event, Reply};
 use serde_json::Value;
@@ -48,7 +46,6 @@ impl Agent for Codex {
     fn is_current(&self, file: &Path) -> bool {
         HOOKS.is_current(file)
     }
-    /// Codex runs a hook only after its owner has looked at it.
     fn connected(&self) -> &'static str {
         "connected once you allow Pelta's hooks: type /hooks in Codex"
     }
@@ -70,7 +67,6 @@ impl Agent for Codex {
     }
 }
 
-/// Reads the one table Codex writes for a plugin, whichever marketplace it came from.
 fn turns_the_plugin_on(config: &str) -> bool {
     let mut is_ours = false;
     config.lines().map(str::trim).any(|line| {
