@@ -35,15 +35,19 @@ fn it_serves_one_page_to_this_computer_and_ends_when_that_closes() {
         "-m",
         "Start",
     ]);
-    let shown = Command::new(env!("CARGO_BIN_EXE_pelta"))
-        .args(["show", "--print"])
-        .current_dir(&shop)
-        .env("HOME", &home)
-        .env_remove("PELTA_HOME")
-        .env_remove("CLAUDE_CONFIG_DIR")
-        .output()
-        .unwrap();
-    let address = String::from_utf8(shown.stdout).unwrap();
+    let show = || {
+        let shown = Command::new(env!("CARGO_BIN_EXE_pelta"))
+            .args(["show", "--print"])
+            .current_dir(&shop)
+            .env("HOME", &home)
+            .env_remove("PELTA_HOME")
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .output()
+            .unwrap();
+        String::from_utf8(shown.stdout).unwrap()
+    };
+    let address = show();
+    assert_eq!(address, show(), "the address stays the same");
     let (host, secret) = address
         .trim()
         .strip_prefix("http://")

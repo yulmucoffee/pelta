@@ -924,7 +924,7 @@ addEventListener('resize', () => render());
 document.documentElement.lang = locale;
 Object.assign(state, history.state);
 const events = new EventSource('events');
-events.onmessage = ({ data }) => { const first = !D; D = JSON.parse(data); render(first ? 0 : 320); };
+events.onmessage = ({ data }) => { const before = D; D = JSON.parse(data); if (before && before.version !== D.version) return location.reload(); render(before ? 320 : 0); };
 events.onerror = () => setTimeout(() => { if (events.readyState !== EventSource.OPEN) { $('gone').textContent = T.gone; $('gone').hidden = false; } }, 8000);
 events.onopen = () => { $('gone').hidden = true; };
 setInterval(() => { if (!course || performance.now() > course.start + course.ms) render(); }, 15000);

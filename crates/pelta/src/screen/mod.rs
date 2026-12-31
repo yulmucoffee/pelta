@@ -3,8 +3,8 @@
 //! `pelta show` starts a small server on its own and opens the browser at it. The server pushes
 //! what git and the agents tell to the page whenever it changes, and ends by itself once the page is closed.
 //!
-//! The page can change settings, so the address carries a secret made for this run. Another
-//! website cannot know it, and cannot reach the server under another name.
+//! The page can change settings, so the address carries a secret. Another website cannot know
+//! it, and cannot reach the server under another name. The address is made once and stays the same.
 
 mod repositories;
 mod told;
@@ -16,9 +16,10 @@ use crate::core::faces::{self, Faces};
 use crate::core::pulls::Pulls;
 use crate::core::{agent, apart, init};
 use repositories::Repositories;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -54,9 +55,10 @@ const WITHOUT_AN_ANSWER: Duration = Duration::from_secs(10 * 60);
 const AFTER_LAST_PAGE: Duration = Duration::from_secs(6);
 const BEFORE_FIRST_PAGE: Duration = Duration::from_secs(60);
 const REQUEST_LIMIT: u64 = 16 * 1024;
+/// Below what systems hand out by themselves, so another program rarely stands there.
+const PORTS: std::ops::Range<u16> = 20_000..32_000;
+const FOR_THE_LAST_TO_END: Duration = Duration::from_secs(2);
 
-/// The address comes back through a pipe, so Pelta never writes it down. The browser that opens it
-/// is given it, as any page's address is.
 pub fn start() -> Result<String, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut command = Command::new(exe);
@@ -108,6 +110,57 @@ pub fn open(address: &str) -> bool {
         .is_ok_and(|status| status.success())
 }
 
+#[derive(Default, Serialize, Deserialize)]
+struct Address {
+    port: u16,
+    secret: String,
+}
+
+impl Address {
+    fn kept() -> Result<Address, String> {
+        let home = desk::home().ok_or("no home folder")?;
+        let file = home.join("screen.json");
+        let kept: Address = desk::read(&file);
+        if !kept.secret.is_empty() {
+            return Ok(kept);
+        }
+        let any = u16::from_str_radix(&desk::random(2)?, 16).map_err(|e| e.to_string())?;
+        let new = Address {
+            port: PORTS.start + any % PORTS.len() as u16,
+            secret: desk::random(16)?,
+        };
+        desk::make_folder(&home)?;
+        desk::write(&file, &new)?;
+        Ok(new)
+    }
+
+    /// A screen that is still open ends to make room, so the one shown is of the installed version.
+    /// Its pages connect again by themselves. If another program is there, this once it is another port.
+    fn listen(&self) -> std::io::Result<TcpListener> {
+        let start = Instant::now();
+        while start.elapsed() < FOR_THE_LAST_TO_END {
+            if let Ok(listener) = TcpListener::bind((Ipv4Addr::LOCALHOST, self.port)) {
+                return Ok(listener);
+            }
+            let _ = self.end_the_last();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+    }
+
+    fn end_the_last(&self) -> std::io::Result<()> {
+        let mut last = TcpStream::connect((Ipv4Addr::LOCALHOST, self.port))?;
+        last.set_read_timeout(Some(Duration::from_millis(300)))?;
+        let host = format!("127.0.0.1:{}", self.port);
+        write!(
+            last,
+            "POST /{}/end HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\n\r\n",
+            self.secret
+        )?;
+        last.read(&mut [0; 64]).map(drop)
+    }
+}
+
 struct Server {
     host: String,
     secret: String,
@@ -119,18 +172,18 @@ struct Server {
 }
 
 pub fn serve() {
-    let Ok(listener) = TcpListener::bind(("127.0.0.1", 0)) else {
+    let Ok(address) = Address::kept() else {
+        return;
+    };
+    let Ok(listener) = address.listen() else {
         return;
     };
     let Ok(port) = listener.local_addr().map(|address| address.port()) else {
         return;
     };
-    let Ok(secret) = desk::random(16) else {
-        return;
-    };
     let server = Arc::new(Server {
         host: format!("127.0.0.1:{port}"),
-        secret,
+        secret: address.secret,
         pages: AtomicUsize::new(0),
         acted: AtomicBool::new(false),
         shown: Mutex::new((0, Arc::new(String::from("{}")))),
@@ -326,6 +379,10 @@ fn answer(server: &Server, stream: TcpStream) -> std::io::Result<()> {
             None => reply(&stream, "404 Not Found", "text/plain", ""),
         },
         ("POST", action) if request.origin == format!("http://{}", server.host) => {
+            if action == "end" {
+                reply(&stream, "200 OK", "text/plain", "")?;
+                std::process::exit(0);
+            }
             let said = act(action, request.body.trim());
             server.acted.store(true, Ordering::SeqCst);
             let (status, text) = match &said {
