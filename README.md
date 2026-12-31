@@ -120,7 +120,7 @@ to use it.
 | "Keep the blog off that page" | `pelta settings hide blog`, and `pelta settings show blog` to have it back. `pelta settings` in your terminal lets you choose from a list. What is written down stays the same |
 | "Is Pelta working?" | `pelta doctor`: which agents are connected and when each was last heard from, and whether a newer Pelta is out |
 
-![The page: under each project the parts of it that were worked on, with a line for each task, solid where it was worked on and dotted where it waited, and what is next after now](docs/screen.png)
+![The page: under each project the parts of it that were worked on, with a line for each task, solid where it was worked on and dotted where it waited, and what is next after now](docs/screen.gif)
 
 The page begins with the last three hours, and goes from one hour to a year. A task has its line while the time you
 look at has work on it, so lines come and go as you move along. Time in which nobody worked is folded into a band
