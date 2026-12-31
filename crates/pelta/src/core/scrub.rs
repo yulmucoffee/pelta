@@ -261,7 +261,8 @@ fn looks_secret(word: &str) -> bool {
                 && part.bytes().any(|b| b.is_ascii_alphabetic())
         });
     let is_address = word.split_once('@').is_some_and(|(before, after)| {
-        !before.is_empty() && after.contains('.') && !is_a_version(after)
+        let is_a_package = !before.contains(':') && is_a_version(after);
+        !before.is_empty() && after.contains('.') && !is_a_package
     });
     let has_a_sign_in = word.split_once("://").is_some_and(|(_, rest)| {
         rest.split('/')
@@ -275,8 +276,8 @@ fn looks_secret(word: &str) -> bool {
 fn is_a_version(word: &str) -> bool {
     let numbers = word.trim_start_matches(['v', '^', '~']);
     let parts: Vec<&str> = numbers.split('.').collect();
-    let begins_with_a_number = |part: &&str| part.starts_with(|c: char| c.is_ascii_digit());
-    (2..=3).contains(&parts.len()) && parts.iter().all(begins_with_a_number)
+    let is_a_number = |part: &&str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    (2..=3).contains(&parts.len()) && parts.iter().all(is_a_number)
 }
 
 fn without_folders<'a>(word: &'a str, bare: &'a str) -> &'a str {
@@ -391,6 +392,8 @@ mod tests {
             ("비밀번호는 qwer1234 입니다", "비밀번호는 [hidden] 입니다"),
             ("mail kim@example.com about it", "mail [hidden] about it"),
             ("log in as deploy@10.0.0.5", "log in as [hidden]"),
+            ("log in as kim:hunter2@10.1", "log in as [hidden]"),
+            ("log in with P@5.5word", "log in with [hidden]"),
             (
                 "rotate 9f86d081884c7d659a2feaa0c55ad015 now",
                 "rotate [hidden] now",
