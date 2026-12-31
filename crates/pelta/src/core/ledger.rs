@@ -58,6 +58,8 @@ pub struct Session {
     pub agent: String,
     pub model: String,
     pub at: i64,
+    /// Its turn is over, and nothing came after that.
+    pub is_at_rest: bool,
     pub work: String,
     pub took_over: Option<TookOver>,
     pub told: Vec<String>,
@@ -186,6 +188,7 @@ impl Ledger {
                 session.model.clone_from(model);
             }
             session.at = line.at;
+            session.is_at_rest = matches!(line.what, What::Ended(_));
             session.told.extend(line.told.iter().cloned());
             let old = session.told.len().saturating_sub(MOST_TOLD);
             session.told.drain(..old);

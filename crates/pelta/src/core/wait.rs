@@ -39,19 +39,20 @@ pub fn wait(id: &str, event: &str) -> Option<String> {
         .into_iter()
         .filter(awaited)
         .collect();
-    let last_seen = || -> Option<i64> {
+    // Its person can be quicker with the next words than this is with its first look.
+    let ended = || -> Option<i64> {
         let seen = desks.iter().filter_map(|desk| {
-            let ledger = desk.ledger();
-            ledger.sessions.get(at.session).map(|session| session.at)
+            let session = desk.ledger().sessions.remove(at.session)?;
+            Some(session.is_at_rest.then_some(session.at))
         });
-        seen.max()
+        seen.collect::<Option<Vec<i64>>>()?.into_iter().max()
     };
-    let was_seen = last_seen()?;
+    let has_ended = ended()?;
     let mut asked = Instant::now();
     // An agent that was killed takes nothing down with itself.
     while start.elapsed() < PATIENCE && parent() == agents_process {
         // Its person went on with it. The end of that turn starts another of these.
-        if last_seen()? != was_seen {
+        if ended()? != has_ended {
             return None;
         }
         for desk in &desks {
