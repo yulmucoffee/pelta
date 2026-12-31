@@ -6,7 +6,9 @@
 //! The page can change settings, so the address carries a secret. Another website cannot know
 //! it, and cannot reach the server under another name. The address is made once and stays the same.
 
+mod hidden;
 mod repositories;
+mod settings;
 mod told;
 mod topics;
 mod work;
@@ -15,6 +17,7 @@ use crate::core::desk::{self, now};
 use crate::core::faces::{self, Faces};
 use crate::core::pulls::Pulls;
 use crate::core::{agent, apart, init};
+use hidden::Hidden;
 use repositories::Repositories;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -26,6 +29,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+
+pub use settings::command as settings;
+pub use topics::list as topics;
 
 const PAGE: &str = include_str!("view.html");
 const PARTS: [(&str, &str); 4] = [
@@ -209,6 +215,7 @@ fn watch(server: &Server) {
     let mut looked: Option<Instant> = None;
     let mut alone_since = Instant::now();
     let mut had_a_page = false;
+    let mut hidden = Hidden::kept();
     loop {
         if server.pages.load(Ordering::SeqCst) > 0 {
             had_a_page = true;
@@ -230,8 +237,10 @@ fn watch(server: &Server) {
         }
         let is_more = repositories.hear() | (had_a_page && asking.goes_on(&mut repositories));
         let acted = server.acted.swap(false, Ordering::SeqCst);
-        if is_old || is_more || acted {
-            let text = data(&repositories).to_string();
+        // It is changed in the terminal too.
+        let before = std::mem::replace(&mut hidden, Hidden::kept());
+        if is_old || is_more || acted || before != hidden {
+            let text = data(&repositories, &hidden).to_string();
             if let Ok(mut shown) = server.shown.lock() {
                 if *shown.1 != text {
                     *shown = (shown.0 + 1, Arc::new(text));
@@ -451,20 +460,33 @@ fn act(action: &str, body: &str) -> Result<String, String> {
     match action {
         "connect" => init::init(choice(false)),
         "disconnect" => init::init(choice(true)),
+        "hide" | "show" => {
+            let keys: Vec<String> = serde_json::from_str(body).map_err(|e| e.to_string())?;
+            Hidden::change(keys, action == "hide").map(|()| String::new())
+        }
         _ => Err("no such action".to_string()),
     }
 }
 
-fn data(repositories: &Repositories) -> Value {
-    let shown = repositories.shown();
-    let projects = shown.iter().map(|repository| {
+fn data(repositories: &Repositories, hidden: &Hidden) -> Value {
+    let mut all = repositories.shown();
+    all.sort_by_key(|repository| std::cmp::Reverse(repository.work.last));
+    let listed = all.iter().map(|repository| {
         json!({
-            "name": repository.name, "folder": repository.folder.to_string_lossy(),
+            "key": repository.key, "name": repository.name,
+            "hidden": hidden.has(&repository.key), "last": repository.work.last,
+        })
+    });
+    let shown = all.iter().filter(|repository| !hidden.has(&repository.key));
+    let projects = shown.map(|repository| {
+        json!({
+            "key": repository.key, "name": repository.name, "folder": repository.folder.to_string_lossy(),
             "work": drawn(repository.work), "told": repository.told.drawn(|name| repositories.faces.of(repository.place, name)),
         })
     });
     json!({
         "version": env!("CARGO_PKG_VERSION"), "projects": projects.collect::<Vec<_>>(), "links": links(),
+        "all": listed.collect::<Vec<_>>(), "asked": hidden.was_asked(),
         "face": repositories.faces.of("", ""),
     })
 }

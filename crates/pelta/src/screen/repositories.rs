@@ -1,8 +1,8 @@
 use super::told::{self, Stage, Told, Written};
-use super::work::{History, Work};
+use super::work::{History, Shown, Work};
 use crate::core::checkout::Checkout;
 use crate::core::courier::on_github;
-use crate::core::desk::Desk;
+use crate::core::desk::{self, Desk};
 use crate::core::faces::{Faces, Person};
 use crate::core::issues::Issues;
 use crate::core::ledger::TURN;
@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 const MOST: usize = 64;
 const AT_ONCE: usize = 8;
 pub struct Repository<'a> {
+    pub key: String,
     pub folder: &'a Path,
     pub name: &'a str,
     pub work: &'a Work,
@@ -99,19 +100,10 @@ impl Repositories {
     }
 
     pub fn look(&mut self, folders: &[PathBuf], now: i64) {
-        self.found.clear();
-        let mut seen = HashSet::new();
-        for folder in folders {
-            for at in below(folder) {
-                if let Some(project) = Checkout::around(&at).map(|checkout| checkout.shared) {
-                    if seen.insert(project.clone()) {
-                        self.found.push((project, at));
-                    }
-                }
-            }
-        }
-        self.found.truncate(MOST);
-        self.read.retain(|project, _| seen.contains(project));
+        self.found = find(folders);
+        let found = &self.found;
+        self.read
+            .retain(|project, _| found.iter().any(|(other, _)| other == project));
 
         for some in self.found.chunks(AT_ONCE) {
             let (read, pulls) = (&self.read, &self.pulls);
@@ -167,6 +159,7 @@ impl Repositories {
                     }
                 }
                 Some(Repository {
+                    key: key(read.origin.as_deref(), project),
                     folder,
                     name: &read.name,
                     work: &read.work,
@@ -176,6 +169,55 @@ impl Repositories {
             })
             .collect()
     }
+}
+
+fn find(folders: &[PathBuf]) -> Vec<(PathBuf, PathBuf)> {
+    let mut found = Vec::new();
+    let mut seen = HashSet::new();
+    for at in folders.iter().flat_map(|folder| below(folder)) {
+        if let Some(project) = Checkout::around(&at).map(|checkout| checkout.shared) {
+            if seen.insert(project.clone()) {
+                found.push((project, at));
+            }
+        }
+    }
+    found.truncate(MOST);
+    found
+}
+
+/// What a project is known by, so that every clone of it is the same one.
+fn key(origin: Option<&str>, project: &Path) -> String {
+    match origin {
+        Some(origin) => origin.to_lowercase(),
+        None => project.to_string_lossy().into_owned(),
+    }
+}
+
+fn name(origin: Option<&str>, folder: &Path) -> String {
+    let name = origin.and_then(|origin| origin.rsplit('/').next());
+    let of_folder = || Some(folder.file_name()?.to_string_lossy().into_owned());
+    name.map(str::to_string)
+        .or_else(of_folder)
+        .unwrap_or_default()
+}
+
+/// The key and the name of every project there is, without reading what was done in it.
+pub fn known() -> Vec<(String, String)> {
+    let mut known: Vec<(String, String)> = Vec::new();
+    for (project, folder) in find(&desk::folders()) {
+        let origin = git::origin(&folder).as_deref().and_then(place);
+        let key = key(origin.as_deref(), &project);
+        if !known.iter().any(|(other, _)| *other == key) {
+            known.push((key, name(origin.as_deref(), &folder)));
+        }
+    }
+    known
+}
+
+pub fn tasks_in(folder: &Path) -> Option<Vec<Shown>> {
+    let refs = git::refs(folder)?;
+    let read = read_one(folder, refs, &Pulls::known(), desk::now());
+    read.history.is_some().then_some(read.work.tasks)
 }
 
 impl Read {
@@ -227,16 +269,7 @@ impl Read {
 fn read_one(folder: &Path, refs: String, pulls: &Pulls, now: i64) -> Read {
     let address = git::origin(folder);
     let origin = address.as_deref().and_then(place);
-    let name = origin
-        .as_deref()
-        .and_then(|origin| origin.rsplit('/').next())
-        .map(str::to_string)
-        .or_else(|| {
-            folder
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-        })
-        .unwrap_or_default();
+    let name = name(origin.as_deref(), folder);
     let desk = told::desk(folder);
     if let Some(desk) = &desk {
         // A branch moved or a turn ran out, with no agent there to notice.

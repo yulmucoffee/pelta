@@ -15,7 +15,8 @@ use super::work::{Kind, Note, Work, LAST_WORDS};
 
 const CARD: usize = 600;
 const FILES: usize = 5;
-const TOPICS: usize = 6;
+/// With more than this, a list of them says less than it should.
+pub const TOPICS: usize = 7;
 const MOST_NEWS: usize = 3;
 const BRIEF: usize = 160;
 
@@ -196,12 +197,12 @@ pub fn origin(note: &Note, now: i64) -> String {
 }
 
 pub fn no_goal(ledger: &Ledger, work: &Work, left_off: Option<&Work>) -> Word {
-    let topics: Vec<String> = ledger.topics().into_iter().map(str::to_string).collect();
+    let topics = ledger.topics();
     let known = match topics.is_empty() {
-        true => String::new(),
+        true => " A whole project has about five topics, each as broad as payments or accounts, in your person's language.".to_string(),
         false => format!(
-            " Topics here so far: {}. Use one of them if it fits.",
-            topics[..topics.len().min(TOPICS)].join(", ")
+            " Topics here: {}. Take the one this falls under. A new one is only for a part of the project that none of these is about.",
+            topics.join(", ")
         ),
     };
     let session = ledger.sessions.get(&work.session);

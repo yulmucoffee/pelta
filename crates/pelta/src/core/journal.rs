@@ -60,6 +60,11 @@ pub enum What {
         line: String,
     },
     Unlearned(String),
+    /// Topics that are part of this one from now on, and commits that nobody said the topic of.
+    Filed {
+        topic: String,
+        under: Vec<String>,
+    },
     Kept {
         id: String,
         goal: String,

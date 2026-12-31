@@ -112,7 +112,8 @@ fn chosen(only: Option<&str>) -> Result<Vec<&'static dyn Agent>, String> {
 pub fn link(agent: &dyn Agent) -> &'static str {
     let is_here = agent.folder().is_some_and(|dir| dir.is_dir());
     match agent.file().filter(|_| is_here) {
-        Some(file) if agent.is_connected(&file) || agent.has_the_plugin() => "connected",
+        Some(_) if agent.has_the_plugin() => "plugin",
+        Some(file) if agent.is_connected(&file) => "connected",
         Some(_) => "not connected",
         None => "not installed",
     }

@@ -4,7 +4,7 @@ Your coding agents work in the same project and know nothing of each other. Pelt
 memory: what each is working on, where it left off, and what it learned.
 
 You keep using Claude Code, Codex, Grok and OpenCode as you do now. There is no account, no server, nothing
-running in the background, and no model that Pelta calls. It is one program of 2.1 MB.
+running in the background, and no model that Pelta calls. It is one program of 2.2 MB.
 
 ## What changes for you
 
@@ -111,8 +111,10 @@ only when you agree. Codex runs a hook only after you allowed it: type
 | "Show me my GitHub issues there too" | `pelta issues on` |
 | "Whoever has time should do this" | `pelta ask team "<what>"`, in a project you share. All see it until someone takes it on |
 | "Show me Pelta" | `pelta show`, a page in your browser |
+| "Keep the blog off that page" | `pelta settings hide blog`, and `pelta settings show blog` to have it back. `pelta settings` in your terminal lets you choose from a list. What is written down stays the same |
+| "Sort the old work into topics" | `pelta topics`, which lists the work that has none, then `pelta topics "<topic>" <commit>...` |
 
-![The page: each project with a line for each topic over three days, and how it stands at its end](docs/screen.png)
+![The page: each project with a line for each task of the last three days. When there are more than fit, a topic shares one line](docs/screen.png)
 
 ## What it writes down, and where
 

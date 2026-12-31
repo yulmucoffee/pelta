@@ -1,10 +1,7 @@
 const MINUTE = 60, HOUR = 60 * MINUTE, DAY = 24 * HOUR, WEEK = 7 * DAY;
-/** Lines of a topic, and of a project before topics without me take one each. */
-const LINES = 5, MOST_LINES = 12;
-const LIVE = 20 * MINUTE, REST = 2 * HOUR, LONG_REST = 2 * WEEK;
-const ENDED = 5 * DAY;
-/** A shorter branch than this leaves its line for too short a time to be worth a bend. */
-const BRANCH = 2 * HOUR;
+/** About what a page holds. With more, what belongs together shares a line. */
+const ROOM = 20;
+const LIVE = 20 * MINUTE, LONG_REST = 2 * WEEK;
 const TODAY = 0, MONTH = 3, YEAR = 4;
 const SPANS = [1, 3, 7, 30];
 
@@ -21,12 +18,12 @@ const todayFrom = (now) => dayOf(now, -1, new Date(now * 1000).getHours() < 12 ?
 
 function tasksOf(project, now) {
   const work = project.work || { tasks: [], releases: [] }, mates = new Map(project.told.mates.map((mate) => [mate.name, mate]));
-  const tasks = work.tasks.map((task, i) => {
+  const tasks = work.tasks.map((task) => {
     const last = task.parts.at(-1)[1], left = task.state === 'open' && last < weekFrom(now), state = left ? 'left' : task.state;
     const live = (state === 'open' || state === 'direct') && (task.working || now - last <= LIVE);
     const parts = live ? [...task.parts.slice(0, -1), [task.parts.at(-1)[0], now]] : task.parts;
     const job = task.of && (task.person ? mates.get(task.person) : project.told).work.find((some) => some.id === task.of);
-    const one = { ...task, job, tone: isTogether() ? `person ${task.person || ''}` : task.agent, id: `${project.folder}|${i}`, people: [task.person || ''], project, state, parts, last, live, start: parts[0][0], end: live || state === 'open' ? now : last, marks: [] };
+    const one = { ...task, job, tone: isTogether() ? `person ${task.person || ''}` : task.agent, people: [task.person || ''], project, state, parts, last, live, start: parts[0][0], end: live || state === 'open' ? now : last, marks: [] };
     if (state === 'merged') one.marks.push({ at: last, kind: 'done', text: task.title });
     if (state === 'dropped') one.marks.push({ at: last, kind: 'drop', text: task.title, why: task.why });
     for (const [at, names] of task.failures) one.marks.push({ at, kind: 'fail', text: names.join(', ') });
@@ -36,7 +33,6 @@ function tasksOf(project, now) {
   return tasks.filter(Boolean);
 }
 
-const overlap = (a, b) => a.start < b.end && b.start < a.end;
 /** What people do together is told by task: open work on the same one is one line, whoever is at it. */
 function joined(tasks) {
   const made = [...Map.groupBy(tasks.filter((task) => task.state === 'open'), (task) => task.same).values()].map((some) => {
@@ -51,82 +47,44 @@ function joined(tasks) {
   });
   return [...tasks.filter((task) => task.state !== 'open'), ...made];
 }
-const isMine = (task) => task.people.includes('');
-/** Mine first, then what is stuck, then what moves. When it began and not when it last moved, so that lines keep their places. */
-const inOrder = (tasks) => tasks.filter((task) => task.works).sort((a, b) => isMine(b) - isMine(a) || (statusOf(b) === 'issue') - (statusOf(a) === 'issue') || b.live - a.live || b.start - a.start);
-
-function branchesOf(tasks) {
-  const branches = inOrder(tasks).slice(1), hasNames = branches.length > 0;
-  branches.forEach((task, i) => { task.lane = i + 1; });
-  for (const task of tasks.filter((one) => !one.works).sort((a, b) => b.end - b.start - (a.end - a.start) || b.start - a.start)) {
-    if (task.end - task.start < BRANCH) continue;
-    if (task.state !== 'direct' && !branches.some((other) => overlap(task, other)) && tasks.some((other) => other !== task && !branches.includes(other) && overlap(task, other))) { task.lane = 1; task.isUnderName = hasNames; branches.push(task); }
-  }
-  return branches;
-}
-
-const isSame = (one, other) => one?.tone === other.tone && String(one.people) === String(other.people);
-function rowOf(key, tasks, now, rest = ENDED) {
-  const branches = new Set(branchesOf(tasks)), stretches = [], trunk = inOrder(tasks)[0];
-  for (const task of tasks) {
-    task.branch = branches.has(task);
-    // A branch leaves its line and comes back to it, so the line reaches at least from the one to the other.
-    if (task.branch) for (const at of task.state === 'merged' ? [task.start, task.end] : [task.start]) stretches.push({ from: at, to: at, of: task.works ? trunk : task });
-    else for (const [from, to] of task.parts) stretches.push({ from, to, of: task });
-  }
-  stretches.sort((a, b) => a.from - b.from);
-  const line = [];
-  let reached = null;
-  for (const { from, to, of } of stretches) {
-    const last = line.at(-1);
-    if (reached && from > reached.to && from - reached.to <= rest) {
-      const wasShort = from - reached.to <= REST;
-      if (wasShort && isSame(last?.of, of) && !last.rest) last.to = from;
-      else line.push({ from: reached.to, to: from, of: reached.of, rest: !wasShort });
-    }
-    const open = line.at(-1);
-    if (open && !open.rest && isSame(open.of, of) && from <= open.to) open.to = Math.max(open.to, to);
-    else line.push({ from, to, of });
-    if (!reached || to >= reached.to) reached = { to, of };
-  }
-  const waits = tasks.some((task) => task.state === 'open' && !task.branch);
-  if (waits && reached.to < now) line.push({ from: reached.to, to: now, of: reached.of, rest: true });
-  const newestFirst = [...tasks].sort((a, b) => b.last - a.last);
-  return { key, tasks: newestFirst, line, branches: [...branches], last: newestFirst[0].last, start: Math.min(...tasks.map((task) => task.start)), end: Math.max(...tasks.map((task) => task.end)) };
-}
-
-function rowsOf(tasks, now) {
-  const topics = [...Map.groupBy(tasks, (task) => task.topic)].map(([topic, some]) => ({ key: `${some[0].project.folder}|${topic}|${some[0].by || ''}`, some, open: inOrder(some) }));
-  const isLong = !state.open && topics.reduce((sum, { open }) => sum + Math.min(open.length, LINES), 0) > MOST_LINES;
-  const rows = topics.map(({ key, some, open }) => {
-    const most = isLong && !open.some(isMine) ? 1 : LINES, isFolded = open.length > most + 1, left = isFolded && !state.unfolded.has(key) ? new Set(open.slice(most)) : new Set();
-    return { ...rowOf(key, some.filter((task) => !left.has(task)), now), isFolded, left: left.size };
-  });
-  const weight = (row) => row.last + (row.end === now ? DAY : 0);
-  return rows.sort((a, b) => weight(b) - weight(a));
-}
-
-const wholeOf = (tasks, now) => rowOf(`${tasks[0].project.folder}|all|${tasks[0].by}`, tasks.map((task) => ({ ...task })), now);
 const newest = (some) => Math.max(0, ...some.map((one) => one.last));
 
+/** Every task is a row of its own, in the order they began, so that rows come and go at the ends and never change places. */
 function groupsOf(projects, by, now) {
   const groups = new Map();
   for (const project of projects) {
-    const tasks = tasksOf(project, now).filter((task) => task.end >= farFrom(now));
-    const keys = by === 'project' ? [project.folder] : [...new Set(tasks.map(ownerOf))];
-    for (const key of keys) {
-      const some = by === 'project' ? (isTogether() ? joined(tasks) : tasks) : tasks.filter((task) => ownerOf(task) === key).map((task) => ({ ...task, by: key || 'me' }));
-      if (!some.length) continue;
-      const group = groups.get(key) || { key, by, project: by === 'project' ? project : null, owner: by === 'agent' ? key : null, parts: [] };
-      group.parts.push(some);
+    const all = tasksOf(project, now).filter((task) => task.end >= farFrom(now)), tasks = by === 'project' && isTogether() ? joined(all) : all;
+    for (const [key, some] of Map.groupBy(tasks, (task) => (by === 'project' ? project.folder : ownerOf(task)))) {
+      const group = groups.get(key) || { key, by, project: by === 'project' ? project : null, owner: by === 'agent' ? key : null, sections: [] };
+      for (const [name, own] of Map.groupBy(some, (task) => (by === 'project' ? task.topic : project.name))) group.sections.push({ key: `${key}|${project.folder}|${name}`, name, tasks: own.sort((a, b) => b.start - a.start) });
       groups.set(key, group);
     }
   }
-  const made = [...groups.values()].map((group) => {
-    const parts = group.parts.sort((a, b) => newest(b) - newest(a));
-    return { ...group, last: newest(parts.flat()), rows: parts.flatMap((tasks) => rowsOf(tasks, now)), whole: parts.map((tasks) => wholeOf(tasks, now)) };
-  });
+  const made = [...groups.values()].map((group) => ({
+    ...group, isNamed: group.sections.some(({ name }) => name), last: newest(group.sections.flatMap(({ tasks }) => tasks)), sections: group.sections.sort((a, b) => newest(b.tasks) - newest(a.tasks)),
+  }));
   return sideBySide(made.sort((a, b) => b.last - a.last));
+}
+
+/** Puts what is in view on about as many lines as a page holds: a line for each task while they fit, then for each topic, the largest first, then for each project. What needs someone keeps a line of its own. */
+function laidOut(all, isInView, isOpened) {
+  const groups = all.map((group) => ({
+    ...group, isLine: false, sections: group.sections.map((section) => ({ ...section, isLine: false, isUnfolded: state.unfolded.has(section.key), tasks: section.tasks.filter(isInView) })).filter(({ tasks }) => tasks.length),
+  })).filter(({ sections }) => sections.length);
+  const isAlone = (task) => needsMe(task) || statusOf(task) === 'issue';
+  const rows = ({ tasks, isLine, isUnfolded }) => (isUnfolded ? 1 : isLine ? 1 + tasks.filter(isAlone).length : tasks.length);
+  const tall = (group) => (group.isLine ? 1 : group.sections.reduce((sum, section) => sum + rows(section), 1));
+  const isFull = () => groups.reduce((sum, group) => sum + tall(group), 0) > ROOM;
+  const shared = ({ tasks, isUnfolded }) => (isUnfolded ? 0 : tasks.filter((task) => !isAlone(task)).length);
+  for (const section of groups.flatMap(({ sections }) => sections).filter((one) => shared(one) > 1).sort((a, b) => shared(b) - shared(a))) {
+    if (!isFull()) break;
+    section.isLine = true;
+  }
+  if (!isOpened) for (const group of [...groups].sort((a, b) => tall(b) - tall(a))) {
+    if (!isFull()) break;
+    group.isLine = tall(group) > 2;
+  }
+  return groups.map((group) => ({ ...group, sections: group.sections.map((section) => ({ ...section, alone: section.isLine && !section.isUnfolded ? section.tasks.filter(isAlone) : [], tasks: section.isLine ? section.tasks.filter((task) => !isAlone(task)) : section.tasks })) }));
 }
 
 function sideBySide(groups) {
@@ -162,10 +120,9 @@ function yearsOf(projects, by, now) {
     parts.at(-1)[1] = live ? now : Math.min(last + DAY, now);
     const agent = [...one.agents].sort((a, b) => b[1] - a[1])[0][0];
     const task = { tone: isTogether() ? 'person ' : agent, people: [''], id: `year ${one.key}`, project: one.project, agent, parts, start: days[0], last, end: parts.at(-1)[1], state: 'direct', marks: [] };
-    const row = { ...rowOf(task.id, [task], now, Infinity), year: true, since: live ? days[0] : null };
-    return { key: one.key, by, project: one.project, owner: by === 'agent' ? one.key : null, last, rows: [row] };
+    return { key: one.key, by, project: one.project, owner: by === 'agent' ? one.key : null, last, task: { ...task, year: true, since: live ? days[0] : null } };
   });
-  return sideBySide(made.sort((a, b) => b.last - a.last || b.rows[0].start - a.rows[0].start));
+  return sideBySide(made.sort((a, b) => b.last - a.last || b.task.start - a.task.start));
 }
 
 function yearFrom(now) {

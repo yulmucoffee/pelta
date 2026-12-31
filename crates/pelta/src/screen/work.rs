@@ -1,5 +1,4 @@
 use super::told::{self, Job, Mate, Records, Stage, Told};
-use super::topics;
 use crate::core::agent;
 use crate::core::git;
 use crate::core::pulls::{Fate, Pull, Pulls, Waiting};
@@ -33,6 +32,8 @@ pub struct Shown {
     pub person: Option<String>,
     pub title: String,
     pub topic: String,
+    /// The commit it is known by.
+    pub commit: String,
     pub state: State,
     pub is_working: Option<bool>,
     pub parts: Vec<(i64, i64)>,
@@ -122,8 +123,7 @@ struct Task {
     commits: Vec<String>,
     /// What others wrote on the same branch.
     beside: Vec<String>,
-    files: Vec<String>,
-    topic: Option<String>,
+    topic: String,
     is_working: Option<bool>,
     why: String,
     job: Option<String>,
@@ -135,11 +135,14 @@ struct Task {
 }
 
 impl Task {
+    fn last_commit(&self) -> Option<&String> {
+        self.landed.as_ref().or(self.commits.last())
+    }
+
     fn take_in(&mut self, branch: Task) {
         self.at.extend(branch.at);
         self.at.sort_unstable();
         self.agent = self.agent.take().or(branch.agent);
-        // Its own commits say more of it than the one they became, which its files still need.
         self.commits.extend(branch.commits);
     }
 }
@@ -181,9 +184,6 @@ impl History {
         });
         tasks.retain(|task| is_shared || task.author.is_none());
         take_back(&mut tasks);
-        for task in &mut tasks {
-            task.files = left.files(&task.commits);
-        }
         let year = over_the_year(&commits);
         let used: HashSet<&String> = tasks
             .iter()
@@ -329,6 +329,7 @@ impl History {
                 task.failures.push((failure.at, failure.names.clone()));
             }
         }
+        file(&mut tasks, &told.mine.filed);
         join(&mut tasks);
         let mut work = done(tasks, &self.commits, &names, self.since);
         let ends = work.tasks.iter().filter_map(|task| task.parts.last());
@@ -632,15 +633,6 @@ impl<'a> Leftovers<'a> {
         }
         Leftovers { of }
     }
-
-    fn files(&self, commits: &[String]) -> Vec<String> {
-        commits
-            .iter()
-            .filter_map(|id| self.of.get(id.as_str()))
-            .flatten()
-            .map(|(path, _)| path.to_string())
-            .collect()
-    }
 }
 
 fn is_landing_of(commits: &Commits, task: &Task, own: &[&str], left: &Leftovers) -> bool {
@@ -758,14 +750,9 @@ fn done(
 ) -> Work {
     tasks.retain(|task| task.at.last().is_some_and(|last| *last >= since));
     tasks.sort_by_key(|task| task.at[0]);
-    let files: Vec<Vec<&str>> = tasks
-        .iter()
-        .map(|task| task.files.iter().map(String::as_str).collect())
-        .collect();
-    let folders = topics::folders(&files);
 
     let mut work = Work::default();
-    for (index, (task, folder)) in tasks.iter().zip(folders).enumerate() {
+    for (index, task) in tasks.iter().enumerate() {
         let own = task.commits.iter().map(|id| (id, task.person.clone()));
         let beside = task.beside.iter().filter_map(|id| {
             let who = names.get(&commits[id].author)?;
@@ -795,7 +782,8 @@ fn done(
             model: task.model.clone(),
             person: task.person.clone(),
             title: task.title.clone(),
-            topic: task.topic.clone().unwrap_or(folder),
+            topic: task.topic.clone(),
+            commit: task.last_commit().cloned().unwrap_or_default(),
             state: task.state,
             is_working: task.is_working,
             parts: parts(&task.at),
@@ -920,7 +908,6 @@ fn tell(tasks: &mut Vec<Task>, told: &Records, person: Option<&str>, since: i64)
                     },
                     person: person.map(str::to_string),
                     at: vec![job.began, job.at],
-                    files: job.touched.keys().cloned().collect(),
                     ..Task::default()
                 };
                 say(&mut task, job, told);
@@ -929,6 +916,26 @@ fn tell(tasks: &mut Vec<Task>, told: &Records, person: Option<&str>, since: i64)
             None => {}
         }
     }
+}
+
+fn file(tasks: &mut [Task], filed: &BTreeMap<String, String>) {
+    for task in tasks {
+        let commits = task.landed.iter().chain(&task.commits);
+        let of_commit = |id: &String| filed.iter().find(|(name, _)| is_short_for(name, id));
+        let found = match task.topic.is_empty() {
+            true => { commits }.find_map(of_commit).map(|(_, topic)| topic),
+            false => filed.get(&task.topic),
+        };
+        if let Some(topic) = found {
+            task.topic.clone_from(topic);
+        }
+    }
+}
+
+pub const SHORT: usize = 8;
+
+fn is_short_for(name: &str, commit: &str) -> bool {
+    name.len() >= SHORT && commit.starts_with(name)
 }
 
 /// Open work is one task when it is for the same issue or request, when one of the two said that it
@@ -970,7 +977,7 @@ fn join(tasks: &mut [Task]) {
 
 fn say(task: &mut Task, job: &Job, told: &Records) {
     if !job.topic.is_empty() {
-        task.topic = Some(job.topic.clone());
+        task.topic.clone_from(&job.topic);
     }
     if task.agent.is_none() && !job.agent.is_empty() {
         task.agent = Some(job.agent.clone());
@@ -1185,7 +1192,7 @@ mod tests {
     }
 
     #[test]
-    fn every_task_keeps_its_name_and_says_where_it_was() {
+    fn every_task_keeps_its_name() {
         let repo = Repo::new("follow");
         repo.branch("cart", "cart/Empty the cart", CLAUDE, &[900, 850]);
         repo.merge("cart", "Empty the cart", 840);
@@ -1197,10 +1204,10 @@ mod tests {
         assert_eq!(
             drawn(&work),
             [
-                "Empty the cart, cart, Merged, claude, 900-840",
-                "Show the total, cart, Merged, claude, 800-750",
-                "Take a coupon, coupons, Open, codex, 600-550 300-300",
-                "Read a code, coupons, Open, codex, 200-200",
+                "Empty the cart, , Merged, claude, 900-840",
+                "Show the total, , Merged, claude, 800-750",
+                "Take a coupon, , Open, codex, 600-550 300-300",
+                "Read a code, , Open, codex, 200-200",
             ]
         );
         assert_eq!(work.log[0].title, "Read a code");
@@ -1297,7 +1304,7 @@ mod tests {
                 "Round refunds down, payments, Open, claude, 100-70",
                 "Sort the log, log, Open, codex, 60-1",
                 "Retry at once, payments, Dropped, codex, 50-40",
-                "a.rs, cart, Open, codex, 30-20",
+                "a.rs, , Open, codex, 30-20",
             ]
         );
         assert_eq!(work.tasks[1].is_working, Some(true));
@@ -1352,16 +1359,6 @@ mod tests {
         assert_eq!(work.releases[0].name, "v1");
         assert_eq!(work.releases[0].task, 0);
         assert_eq!(work.last, NOW - 200 * MINUTE);
-    }
-
-    #[test]
-    fn a_folder_named_in_another_script_is_a_topic_as_it_is_written() {
-        let repo = Repo::new("script");
-        repo.commit(200, "가게/Open the shop", Some(CODEX));
-        assert_eq!(
-            drawn(&repo.read()),
-            ["Open the shop, 가게, Direct, codex, 200-200"]
-        );
     }
 
     #[test]

@@ -16,6 +16,8 @@ pelta: what your agents work on in a project, where each left off, and what they
 
   pelta goal \"<what for>\" --topic \"<a word>\" [--blocked \"<by what>\"]   say what a change is for
                                    `--with <id>` is for what is done together with a teammate
+  pelta topics                     the topics here, and the work that is under none
+  pelta topics \"<topic>\" <topic or commit>...    put those under one broad topic
   pelta learned                    all that was learned here
   pelta learned [--rule | --dead-end] \"<line>\"    keep a line for whoever works here next
   pelta learned drop <id>          take it out
@@ -36,6 +38,8 @@ pelta: what your agents work on in a project, where each left off, and what they
                                    Where the project is shared they are read already. `off` stops
                                    the reading of open pull requests too
   pelta show                       open the screen in the browser, for your person
+  pelta settings                   which projects that screen shows, and which agents are connected
+  pelta settings hide <project>    keep a project off the screen. `show <project>` brings it back
   pelta init [<agent>] [--remove]  connect your agents (run once)
   pelta init AGENTS.md [--remove]  tell agents without hooks, in this project's file";
 
@@ -72,13 +76,15 @@ fn main() -> ExitCode {
             in_folder(|cwd| commands::status_of(&cwd, file))
         }
         ["learned"] => in_folder(|cwd| commands::all_learned(&cwd)),
-        ["goal" | "learned" | "later" | "ask" | "answer", ..] => {
+        ["topics"] => in_folder(|cwd| screen::topics(&cwd)),
+        ["goal" | "topics" | "learned" | "later" | "ask" | "answer", ..] => {
             in_folder(|cwd| commands::say(&cwd, &args))
         }
         ["share", rest @ ..] => in_folder(|cwd| share::command(&cwd, rest)),
         ["issues", "on"] => in_folder(|cwd| commands::issues(&cwd, true)),
         ["issues", "off"] => in_folder(|cwd| commands::issues(&cwd, false)),
         ["init", rest @ ..] => command_init(rest),
+        ["settings", rest @ ..] => screen::settings(rest),
         ["show"] => command_show(false),
         ["show", "--print"] => command_show(true),
         [other, ..] => cannot(&format!("no command `{other}`"), "pelta --help"),

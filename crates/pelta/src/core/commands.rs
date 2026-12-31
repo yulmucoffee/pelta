@@ -28,7 +28,6 @@ const MOST: usize = 10;
 const FILES: usize = 5;
 /// It is cut once the secrets are out of it.
 const WHOLE: usize = usize::MAX;
-const TOPICS: usize = 6;
 const ISSUE: &str = "--issue";
 const NEW: &str = "new";
 const UNTIL_SENT: Duration = Duration::from_secs(30);
@@ -42,10 +41,29 @@ pub fn read(args: &[&str]) -> Option<Result<What, Outcome>> {
     Some(match *command {
         "goal" => goal(rest),
         "learned" => learned(rest),
+        "topics" => topics(rest),
         "later" => later(rest),
         "ask" => ask(rest),
         "answer" => answer(rest),
         _ => return None,
+    })
+}
+
+fn topics(args: &[&str]) -> Result<What, Outcome> {
+    let said = args.split_first().filter(|(topic, under)| {
+        !topic.starts_with('-') && !topic.trim().is_empty() && !under.is_empty()
+    });
+    let (topic, under) = said.ok_or_else(|| {
+        cannot(
+            "a topic takes what belongs under it",
+            "pelta topics \"<topic>\" <topic or commit>...",
+        )
+    })?;
+    let topic = one_line(topic, WHOLE);
+    let under = under.iter().map(|one| one_line(one, WHOLE));
+    Ok(What::Filed {
+        under: under.filter(|one| *one != topic).collect(),
+        topic,
     })
 }
 
@@ -669,13 +687,19 @@ fn report(said: &What, after: &Ledger, whom: &str) -> Outcome {
             words.retain(|words| !words.is_empty());
             let mut said = format!("noted{whom}: {}", words.join(" / blocked: "));
             let mut others = after.topics();
+            let is_too_many = others.len() > say::TOPICS;
             others.retain(|other| other != topic);
             // The same part of a project under two names would be two lines on the screen.
             if !others.is_empty() && !goal.is_empty() {
-                others.truncate(TOPICS);
                 said.push_str(&format!("\nother topics here: {}", others.join(", ")));
             }
+            if is_too_many && !goal.is_empty() {
+                said.push_str("\nThat is more than your person can take in. Put those of one part of the project under one broad topic: `pelta topics \"<topic>\" \"<a topic of these>\" \"<another>\"`, until about five are left");
+            }
             done(said)
+        }
+        What::Filed { topic, under } => {
+            done(format!("under {topic} from now on: {}", under.join(", ")))
         }
         What::Learned { id, .. } => done(format!(
             "kept as {id}. Your person's agents are told when it bears on what they do. `pelta learned drop {id}` takes it out"

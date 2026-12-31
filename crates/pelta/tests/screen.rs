@@ -118,6 +118,24 @@ fn it_serves_one_page_to_this_computer_and_ends_when_that_closes() {
     assert!(data.contains("\"title\":\"pay.rs\""), "{data}");
     assert!(data.contains("\"working\":true"), "{data}");
 
+    assert!(data.contains("\"asked\":false"), "{data}");
+    let key = data
+        .split("\"key\":\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap();
+    let body = format!("[{key:?}]");
+    let answer = http(
+        host,
+        &format!("POST /{secret}/hide HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\nContent-Length: {}\r\n\r\n{body}", body.len()),
+    );
+    assert!(answer.starts_with("HTTP/1.1 200 OK"), "{answer}");
+    let data = lines.find(|line| line.starts_with("data: ")).unwrap();
+    assert!(data.contains("\"projects\":[]"), "{data}");
+    assert!(data.contains("\"asked\":true"), "{data}");
+
     drop(lines);
     let deadline = Instant::now() + Duration::from_secs(30);
     while TcpStream::connect(host).is_ok() {

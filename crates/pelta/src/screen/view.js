@@ -61,20 +61,18 @@ const ICONS = {
 const SVG = 'http://www.w3.org/2000/svg';
 const NOW_AT = 0.73, NOW_AT_NARROW = 0.9, NEXT = 48, NEXT_ROOM = 180;
 const SHORTEST = 6;
-const PROJECTS = 5, ROWS = 7, YEARS = 12, ENTRIES = 8;
-const LANE = 28, BEND = 32;
+const YEARS = 12, ENTRIES = 8, ASKS = 3;
+const SECTION = 10, REST_ROW = 30;
 const isNarrow = () => matchMedia('(max-width: 760px)').matches;
 /** There is no room beside the timeline, so the panel is over all of the page. */
 const isWhole = () => matchMedia('(max-width: 900px)').matches;
-/** How far below its row a task's lane is. A phone writes a teammate's name above their line, and a branch of mine may be there too. */
-const laneAt = (task) => task.lane * (task.works && isNarrow() ? 54 : LANE);
 const STILL = 160;
 const EDGE = 16;
 const ABSENT = 0.35;
-const HOME = { open: null, row: null, task: null, settings: false };
+const HOME = { open: null, row: null, settings: false };
 
 const $ = (id) => document.getElementById(id);
-/** `end` is the time that stands where now does while the timeline has not been moved. `head` is the time the upright line was put on. `near` is the span before the year, which has no other time to show. */
+/** `row` is the task that was pressed. `end` is the time that stands where now does while the timeline has not been moved. `head` is the time the upright line was put on. `near` is the span before the year, which has no other time to show. */
 const state = { ...HOME, span: TODAY, near: TODAY, end: null, head: null, by: 'project', together: true, who: null, all: false, unfolded: new Set(), hover: null };
 let D = null, scene = null;
 
@@ -140,11 +138,6 @@ function moment(t) {
 const isToday = (t) => dayOf(t) === dayOf(scene.now);
 const when = (t) => (isToday(t) ? clock(t) : `${monthDay(t)} ${clock(t)}`);
 const range = (a, b) => (b - a < MINUTE ? when(a) : dayOf(a) === dayOf(b) ? `${when(a)}–${clock(b)}` : `${when(a)}–${isToday(b) ? `${T.today} ` : ''}${when(b)}`);
-function restFor(seconds) {
-  const [size, unit] = seconds >= DAY ? [DAY, 'day'] : seconds >= HOUR ? [HOUR, 'hour'] : [MINUTE, 'minute'];
-  return T.rest(Math.round(seconds / size), unit);
-}
-
 async function post(action, body) {
   await fetch(action, { method: 'POST', body });
 }
@@ -161,83 +154,78 @@ function statusOf(task) {
   if (task.state !== 'open') return null;
   return has(troubleOf) ? 'issue' : has(({ pull }) => pull?.changes) ? 'changes' : has(({ pull }) => pull?.review) ? 'review' : has(({ pull }) => pull && !pull.draft) ? 'merge' : 'idle';
 }
-const isOnMe = (task, status) => (task.works || [task]).some((work) => (status === 'review' ? work.pull?.toMe : !work.person && (status === 'issue' ? troubleOf(work) : status === 'changes' && work.pull?.changes)));
-/** Its pull request was closed or went in, which the agent's own records do not say. */
-const isOver = (project, job) => Boolean(project.work?.tasks.some((task) => task.of === job.id && task.state !== 'open'));
-
-function headline() {
-  const now = Date.now() / 1000, recent = weekFrom(now), open = D.projects.flatMap((project) => tasksOf(project, now)).filter((task) => task.state === 'open' && task.last >= recent).sort((a, b) => b.last - a.last);
-  for (const status of ['issue', 'changes', 'review']) {
-    const task = open.find((one) => statusOf(one) === status && isOnMe(one, status));
-    if (task) return { of: task.project.name, say: T[status], sub: (status === 'issue' && troubleOf(task).split('\n')[0]) || task.title };
-  }
-  if (D.projects.length) return { say: T.clear };
-  return { say: T.connected, sub: T.first };
+const isOnMe = (task, status) => (task.works || [task]).some((work) => (status === 'review' ? work.pull?.toMe : !work.person && (status === 'issue' ? troubleOf(work) : status === 'changes' ? work.pull?.changes : status === 'merge')));
+const ASKED = ['issue', 'changes', 'review', 'merge'];
+const needsMe = (task) => task.state === 'open' && ASKED.includes(statusOf(task)) && isOnMe(task, statusOf(task));
+/** What waits for this person, the most urgent first. */
+function asked() {
+  const tasks = D.projects.flatMap((project) => { const all = tasksOf(project, scene.now); return isTogether() ? joined(all) : all; });
+  return tasks.filter(needsMe).map((task) => ({ key: task.id, task, status: statusOf(task) })).sort((a, b) => ASKED.indexOf(a.status) - ASKED.indexOf(b.status) || b.task.last - a.task.last);
 }
 
 const endNow = (now) => (state.span === YEAR ? now : state.end ?? now);
 
-function place() {
-  const now = Date.now() / 1000, narrow = isNarrow();
-  const week = groupsOf(D.projects, state.by, now), year = yearsOf(D.projects, state.by, now), isYear = state.span === YEAR;
-  const scales = scalesOf(now, D.projects), scale = scales[state.span], left = scale(endNow(now)) - 1, right = left + 1 / nowAt(narrow);
-  const isNear = (task) => task.end >= weekFrom(now) || (scale(task.end) > left && scale(task.start) < right), has = (row) => row.tasks.some(isNear);
-  const laneOf = (row) => (isYear ? 0 : Math.max(0, ...row.branches.filter(isNear).map(laneAt)) + (row.isFolded ? LANE : 0));
-  const groups = (isYear ? year : week.map((group) => ({ ...group, rows: group.rows.filter(has), whole: group.whole.filter(has) }))).filter((group) => group.rows.length);
+/** What the data says, whatever part of it is looked at. */
+function gather() {
+  const now = Date.now() / 1000;
+  return { now, narrow: isNarrow(), week: groupsOf(D.projects, state.by, now), year: yearsOf(D.projects, state.by, now), scales: scalesOf(now, D.projects) };
+}
+/** Puts a row to every task in view. `span` is between two spans while it is being changed by hand. */
+function arrange(span = state.span) {
+  const { now, narrow, week, year } = scene, isYear = state.span === YEAR, groups = isYear ? year : week;
   // The year is drawn from commits, which name the agent and not its model.
-  const agent = isYear && state.by === 'agent' && state.open?.split(' ')[0];
-  const opened = state.open && (groups.find((group) => group.key === state.open) || (agent && groups.find((group) => group.key === agent)) || [...week, ...year].find((group) => group.key === state.open));
+  const opened = state.open && (groups.find((group) => group.key === state.open) || (isYear && state.by === 'agent' && groups.find((group) => group.key === state.open.split(' ')[0])) || [...week, ...year].find((group) => group.key === state.open));
   if (state.open && !opened) state.open = null;
-  const at = new Map(), labels = [], boxes = [];
-  const lineUp = narrow ? 24 : 0;
-  const put = (group, row, y, two) => {
-    row.later = row.tasks[0].project?.told.work.find((job) => job.after && isKept(job) && row.tasks.some((task) => task.of === job.after))?.goal;
-    at.set(row.key, { y: y + lineUp, o: 1 });
-    const beside = row.branches.filter((task) => task.works), tight = beside.length > 0 || row.isFolded;
-    labels.push({ key: row.key, row, group, two: two && !tight, tight });
-    at.set(`label ${row.key}`, { y, o: 1 });
-    for (const task of beside) {
-      const key = `${row.key} ${task.lane}`;
-      labels.push({ key, row, group, task, tight });
-      at.set(`label ${key}`, { y: y + laneAt(task), o: 1 });
-    }
-    if (row.isFolded) {
-      const key = `${row.key} rest`;
-      labels.push({ key, row, group, isRest: true, tight });
-      at.set(`label ${key}`, { y: y + Math.max(0, ...beside.map(laneAt)) + (lineUp ? LANE + 16 : LANE), o: 1 });
+  const left = scaled(endNow(now), span) - 1, right = left + 1 / nowAt(narrow), isIn = (from, to) => scaled(to, span) >= left && scaled(from, span) <= right, isNow = isIn(now, now);
+  const isInView = (task) => task.parts.some(([from, to]) => isIn(from, to)) || task.marks.some(({ at }) => isIn(at, at)) || (isNow && (task.live || needsMe(task)));
+  const at = new Map(), labels = [], boxes = [], rowOf = new Map(), lineUp = narrow ? 24 : 0, gap = narrow ? 56 : 32;
+  const put = (label, y) => {
+    labels.push(label);
+    at.set(`label ${label.key}`, { y, o: 1 });
+    for (const task of label.task ? [label.task] : label.tasks || []) {
+      rowOf.set(task.id, { task, row: label.key });
+      at.set(task.id, { y: y + lineUp, o: 1 });
     }
   };
-  let height = 0, hidden = 0;
-  if (opened) {
-    const rows = groups.includes(opened) ? groups.find((group) => group === opened).rows : [], gap = rows.length > ROWS && !narrow ? 40 : 64;
-    let y = 52;
-    const shown = state.all ? rows : fitting(rows);
-    for (const row of shown) { put(opened, row, y, !isYear && gap === 64); y += gap + laneOf(row); }
-    hidden = rows.length - fitting(rows).length;
-    height = y - gap + 52 + lineUp;
-  } else if (isYear) {
-    const gap = narrow ? 56 : 36;
-    groups.slice(0, state.all ? undefined : YEARS).forEach((group, i) => { put(group, group.rows[0], 20 + i * gap, false); height = 20 + i * gap + 28 + lineUp; });
-    hidden = Math.max(0, groups.length - YEARS);
+  /** Returns where the next row would go. */
+  const fill = (group, from) => {
+    let y = from;
+    group.sections.forEach(({ key, name, tasks, alone, isLine, isUnfolded }, i) => {
+      if (i) y += SECTION;
+      if (isLine && !isUnfolded) { put({ key, group, tasks, who: name, unfolds: key }, y); y += gap; }
+      const most = state.unfolded.has(`${key} all`) ? Infinity : ROOM, own = isLine && !isUnfolded ? alone : tasks.slice(0, most);
+      own.forEach((task, n) => { put({ key: task.id, task, group, who: n || (isLine && !isUnfolded) ? '' : name }, y); y += gap; });
+      if (!isUnfolded) return;
+      if (tasks.length > own.length) { put({ key: `${key} all`, group, title: T.fold(tasks.length - own.length), unfolds: `${key} all` }, y); y += REST_ROW; }
+      put({ key: `${key} less`, group, title: T.less, unfolds: key }, y);
+      y += REST_ROW;
+    });
+    return y;
+  };
+  let height = 0, hidden = 0, stopped = [];
+  if (isYear) {
+    const shown = opened ? groups.filter((group) => group === opened) : groups.slice(0, state.all ? undefined : YEARS), yearGap = narrow ? 56 : 36;
+    shown.forEach((group, i) => { put({ key: group.task.id, task: group.task, group }, 20 + i * yearGap); height = 48 + i * yearGap + lineUp; });
+    if (!opened) hidden = Math.max(0, groups.length - YEARS);
   } else {
-    const gap = narrow ? 56 : 32;
-    for (const group of groups.slice(0, state.all ? undefined : PROJECTS)) {
-      const rows = fitting(group.by === 'agent' ? group.whole : group.rows);
-      let y = 52;
-      for (const row of rows) { put(group, row, height + y, false); y += gap + laneOf(row); }
-      const tall = y - gap + 28 + lineUp;
-      boxes.push({ key: group.key, group, tall });
+    const all = (opened ? [opened] : groups).filter((group) => group.sections), shown = laidOut(all, isInView, Boolean(opened));
+    if (isNow) stopped = all.flatMap((group) => group.sections.flatMap(({ tasks }) => tasks)).filter((task) => task.state === 'open' && !isInView(task)).sort((a, b) => b.last - a.last);
+    if (opened) height = shown.length ? fill(shown[0], 20) : 0;
+    else for (const group of shown.slice(0, state.all ? undefined : ROOM)) {
+      if (group.isLine) { put({ key: group.key, group, tasks: group.sections.flatMap(({ tasks, alone }) => [...tasks, ...alone]), isProject: true }, height + 24); height += gap + 16; continue; }
+      const end = fill(group, height + 52);
+      boxes.push({ key: group.key, group, tall: end - height - 4 });
       at.set(`box ${group.key}`, { y: height, o: 1 });
-      height += tall + 24;
+      height = end + 20;
     }
-    hidden = Math.max(0, groups.length - PROJECTS);
+    if (!opened) hidden = Math.max(0, shown.length - ROOM);
   }
   at.set('more', { y: height, o: hidden ? 1 : 0 });
-  at.set('end', { y: height + (hidden ? 40 : 0), o: 1 });
-  return { now, narrow, opened, at, labels, boxes, hidden, scales, empty: !groups.length };
+  at.set('end', { y: height + (hidden ? 40 : 0) || 52, o: 1 });
+  Object.assign(scene, { opened, at, labels, boxes, rowOf, hidden, stopped, empty: !labels.length });
 }
 
-const seen = { at: new Map(), labels: new Map(), boxes: new Map(), span: TODAY, end: null, covered: 0 };
+const seen = { at: new Map(), labels: new Map(), boxes: new Map(), tasks: new Map(), span: TODAY, end: null, covered: 0 };
 let course = null, frame = 0;
 
 function move(ms) {
@@ -248,6 +236,7 @@ function move(ms) {
     if (!to.has(key)) to.set(key, { y: it.y, o: 0 });
   }
   for (const [key, it] of to) if (!from.has(key)) from.set(key, seen.at.size ? { y: it.y, o: 0 } : it);
+  for (const [id, one] of scene.rowOf) seen.tasks.set(id, one);
   for (const label of scene.labels) seen.labels.set(label.key, label);
   for (const box of scene.boxes) seen.boxes.set(box.key, box);
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -266,7 +255,7 @@ function step(time) {
   seen.covered = mix(...course.covered, k);
   if (done === 1) {
     for (const key of seen.at.keys()) if (!scene.at.has(key)) seen.at.delete(key);
-    for (const [kept, prefix] of [[seen.labels, 'label '], [seen.boxes, 'box ']]) for (const key of kept.keys()) if (!seen.at.has(prefix + key)) kept.delete(key);
+    for (const [kept, prefix] of [[seen.labels, 'label '], [seen.boxes, 'box '], [seen.tasks, '']]) for (const key of kept.keys()) if (!seen.at.has(prefix + key)) kept.delete(key);
   }
   draw();
   if (done < 1) frame = requestAnimationFrame(step);
@@ -305,120 +294,80 @@ function endFor(t, x, span = seen.span) {
 }
 const roomFor = (px) => clamp((widthOf() - X(scene.now) - px) / 24, 0, 1);
 
-/** On a phone the name of the next task is where a branch that is over would bend to. */
-const depthOf = (task) => (!task.branch || (task.isUnderName && scene.narrow) ? 0 : task.works ? laneAt(task) : LANE * clamp((Math.min(X(task.end), widthOf() + BEND) - X(task.start) - BEND * 2.5) / 8, 0, 1));
-
-function marksOf(row) {
+function marksOf(tasks) {
   const rank = { ship: 3, drop: 2, fail: 1, done: 0 }, kept = [];
-  const all = row.tasks.flatMap((task) => task.marks.map((mark) => ({ ...mark, task, x: X(mark.at), deep: mark.kind === 'drop' || mark.kind === 'fail' ? depthOf(task) : 0, with: [] })));
+  // On a line of many, that they are done goes without saying, and their marks would hide them.
+  const all = tasks.flatMap((task) => task.marks.filter(({ kind }) => tasks.length === 1 || kind !== 'done').map((mark) => ({ ...mark, task, x: X(mark.at), with: [] })));
   for (const mark of all.sort((a, b) => rank[b.kind] - rank[a.kind] || b.at - a.at)) {
     if (mark.x < -8 || mark.x > widthOf() + 8) continue;
-    const near = kept.find((other) => Math.abs(other.x - mark.x) < 26 && Math.abs(other.deep - mark.deep) < 12);
+    const near = kept.find((other) => Math.abs(other.x - mark.x) < 26);
     if (near) near.with.push(mark); else kept.push(mark);
   }
   return kept;
 }
-
-function pathsOf(row, y) {
-  const paths = [], wide = widthOf();
-  const push = (d, span, of, extra) => paths.push({ key: `${row.key} ${paths.length}`, d, span, of, row, ...extra });
-  const across = (from, to, of, depth, rest, least = SHORTEST) => {
-    const right = X(to), left = rest ? X(from) + 6 : Math.min(X(from), right - least);
-    if (right < -60 || left > wide + 60 || (rest && right - left < 0)) return;
-    push(`M${Math.max(left, -60)} ${y + depth}H${rest ? right - 3 : right}`, [from, to], of, { rest });
-  };
-  for (const { from, to, of, rest } of row.line) if (rest || to > from) across(from, to, of, 0, rest); else if (!row.branches.some((task) => task.start === from || task.end === from)) across(from, to, of, 0);
-  for (const task of row.branches) {
-    const depth = depthOf(task), own = [task.start, task.end], low = y + depth, start = X(task.start), end = X(task.end), comesBack = task.state === 'merged', k = task.works ? clamp((end - start) / BEND / 2.5, 0, 1) : depth / LANE;
-    if (end < -60 || start > wide + 60) continue;
-    const inner = start + BEND * k, outer = comesBack ? end - BEND * k : end;
-    if (depth) push(`M${start} ${y}C${(start + inner) / 2} ${y} ${(start + inner) / 2} ${low} ${inner} ${low}`, own, task);
-    if (depth && comesBack) push(`M${outer} ${low}C${(outer + end) / 2} ${low} ${(outer + end) / 2} ${y} ${end} ${y}`, own, task);
-    const within = (x) => clamp(x, Math.max(inner, -60), Math.min(outer, wide + 60));
-    task.parts.forEach(([from, to], i) => {
-      const left = within(X(from)), right = within(Math.max(X(to), X(from) + 3));
-      const before = i ? within(X(task.parts[i - 1][1])) : null;
-      if (depth && i && left - before > 8) push(`M${before + 6} ${low}H${left - 3}`, own, task, { rest: true });
-      if (right > left || i === 0) push(`M${left} ${low}H${Math.max(right, left + 1)}`, own, task);
-    });
-    const last = within(X(task.parts.at(-1)[1]));
-    if (depth && outer - last > 8 && (task.state === 'open' || comesBack)) push(`M${last + 6} ${low}H${outer - 3}`, own, task, { rest: true });
-  }
-  return paths;
+/** A line is only where there was work. */
+function pathsOf(task, y) {
+  const wide = widthOf();
+  return task.parts.map(([from, to], i) => ({ key: `${task.id} ${i}`, task, right: X(to), left: Math.min(X(from), X(to) - SHORTEST) }))
+    .filter(({ left, right }) => right > -60 && left < wide + 60).map((path) => ({ ...path, d: `M${Math.max(path.left, -60)} ${y}H${Math.min(path.right, wide + 60)}` }));
 }
-
-const isAhead = (task) => task.live || task.state === 'open';
-function fitting(rows) {
-  const waits = new Set(rows.filter((row) => !row.year && row.tasks.some(isAhead)));
-  let room = ROWS - waits.size;
-  return rows.filter((row) => waits.has(row) || room-- > 0);
-}
-
-function headsOf(row) {
-  if (row.year) return [];
-  const heads = [], rank = (task) => (statusOf(task) === 'issue' ? 0 : task.live ? 1 : 2);
-  // A branch without room for its bends is on its line, and only one word fits there.
-  for (const task of row.tasks.filter(isAhead).sort((a, b) => rank(a) - rank(b))) {
-    const depth = depthOf(task);
-    if (!heads.some((head) => Math.abs(head.depth - depth) < 12)) heads.push({ key: `${row.key} ${task.branch ? task.lane : 0}`, row, task, depth, wait: statusOf(task) });
-  }
-  if (row.later && !heads.some((head) => !head.depth)) heads.push({ key: `${row.key} later`, row, depth: 0, wait: 'later' });
-  return heads;
-}
+const laterOf = (task) => task.project?.told.work.find((job) => job.after && isKept(job) && task.of === job.after)?.goal;
+const WAITS = ['issue', 'changes', 'working', 'merge', 'review', 'idle', 'later', null];
+const waitOf = (task) => (task.year ? null : statusOf(task) || (laterOf(task) && 'later'));
 
 function draw() {
-  const nowLine = Math.min(X(scene.now), widthOf());
-  const at = seen.at, rows = [...seen.labels.values()].filter((label) => label.key === label.row.key).map((label) => label.row).filter((row) => at.has(row.key));
-  const lit = state.hover?.row, dim = (row) => (lit && row.key !== lit ? 0.5 : 1);
-  const isOf = (one) => !state.who || !isTogether() || one.people.includes(state.who);
+  const nowLine = Math.min(X(scene.now), widthOf()), at = seen.at, labels = [...seen.labels.values()], shown = [...seen.tasks.values()].filter(({ task }) => at.has(task.id));
+  const lit = scene.labels.find(({ key }) => key === state.hover?.row)?.key, dim = (id) => dimOf(seen.tasks.get(id).row), dimOf = (key) => (lit && key !== lit ? 0.5 : 1);
+  const isOf = (one) => !state.who || !isTogether() || one.people.includes(state.who), isLit = (task) => isUnder(task.start, task.end) && isOf(task);
 
-  keep($('svg'), rows.flatMap((row) => pathsOf(row, at.get(row.key).y)), () => s('path', {}), (el, path) => {
-    el.setAttribute('d', path.d);
-    el.setAttribute('class', [path.rest && 'rest', path.of.tone === 'person ' && 'mine'].filter(Boolean).join(' '));
-    el.style.stroke = isUnder(...path.span) && isOf(path.of) ? colorOf(path.of.tone) : 'var(--rest)';
-    el.style.opacity = at.get(path.row.key).o * dim(path.row);
+  keep($('svg'), shown.flatMap(({ task }) => pathsOf(task, at.get(task.id).y)), () => s('path', {}), (el, { d, task }) => {
+    el.setAttribute('d', d);
+    el.setAttribute('class', task.tone === 'person ' ? 'mine' : '');
+    el.style.stroke = isLit(task) ? colorOf(task.tone) : 'var(--rest)';
+    el.style.opacity = at.get(task.id).o * dim(task.id);
   });
-  keep($('marks'), rows.flatMap((row) => marksOf(row).map((mark) => ({ ...mark, row, key: `${mark.task.id} ${mark.kind} ${mark.at}` }))), (mark) => h('div', { class: 'mark' }, icon(mark.kind, TONES[mark.kind])), (el, mark) => {
-    const { y, o } = at.get(mark.row.key);
+  keep($('marks'), [...Map.groupBy(shown, ({ row }) => row).values()].flatMap((some) => marksOf(some.map(({ task }) => task))).map((mark) => ({ ...mark, key: `${mark.task.id} ${mark.kind} ${mark.at}` })), (mark) => h('div', { class: 'mark' }, icon(mark.kind, TONES[mark.kind])), (el, mark) => {
+    const { y, o } = at.get(mark.task.id);
     el.className = `mark${mark.with.length && mark.kind !== 'ship' ? ' many' : ''}`;
-    el.style.cssText = `left:${mark.x}px;top:${y + mark.deep}px;opacity:${o};color:${isUnder(mark.task.start, mark.task.end) && isOf(mark.task) ? TONES[mark.kind] : 'var(--rest)'}`;
-    el.firstChild.style.cssText = `opacity:${dim(mark.row)}`;
+    el.style.cssText = `left:${mark.x}px;top:${y}px;opacity:${o};color:${isLit(mark.task) ? TONES[mark.kind] : 'var(--rest)'}`;
+    el.firstChild.style.cssText = `opacity:${dim(mark.task.id)}`;
   });
-  const heads = rows.flatMap(headsOf);
-  keep($('heads'), heads, () => h('div', {}, h('i'), h('b'), h('button', { class: 'cut', tabindex: -1 })), (el, { row, task, depth, wait }) => {
-    const { y, o } = at.get(row.key);
-    el.className = !task ? 'later' : task.live ? 'live' : 'idle';
-    el.style.cssText = `left:${nowLine}px;top:${y + depth}px;opacity:${o * dim(row) * roomFor(0)};--own:${task && isUnder(task.start, task.end) && isOf(task) ? colorOf(task.tone) : 'var(--rest)'}`;
-    el.children[1].hidden = !task || !wait || scene.narrow;
-    el.lastChild.style.cssText = `opacity:${roomFor(NEXT + 40) * (!task || isOf(task) ? 1 : ABSENT)};max-width:${widthOf() - nowLine - NEXT - 8}px`;
-    el.lastChild.className = `cut ${wait}${task && isOnMe(task, wait) ? ' mine' : ''}`;
-    el.lastChild.dataset.row = row.key;
-    el.lastChild.dataset.task = task?.id ?? '';
-    el.lastChild.dataset.label = task?.works && task.branch ? `${row.key} ${task.lane}` : row.key;
+  const said = new Set(), heads = shown.map(({ task, row }) => ({ key: task.id, row, task, wait: waitOf(task) })).filter(({ task, wait }) => wait || (task.live && !task.year)).sort((a, b) => WAITS.indexOf(a.wait) - WAITS.indexOf(b.wait));
+  // There is room for one word after a line.
+  for (const head of heads) { if (said.has(head.row)) head.wait = null; else said.add(head.row); }
+  keep($('heads'), heads, () => h('div', {}, h('i'), h('button', { class: 'cut', tabindex: -1 })), (el, { task, wait }) => {
+    const { y, o } = at.get(task.id);
+    el.style.cssText = `left:${nowLine}px;top:${y}px;opacity:${o * dim(task.id) * roomFor(0)};--own:${isLit(task) ? colorOf(task.tone) : 'var(--rest)'}`;
+    el.firstChild.hidden = !task.live;
+    el.lastChild.style.cssText = `opacity:${roomFor(NEXT + 40) * (isOf(task) ? 1 : ABSENT)};max-width:${widthOf() - nowLine - NEXT - 8}px`;
+    el.lastChild.className = `cut ${wait}${isOnMe(task, wait) ? ' mine' : ''}`;
+    el.lastChild.dataset.row = seen.tasks.get(task.id).row;
     el.lastChild.hidden = !wait || !roomFor(NEXT + 40);
-    el.lastChild.textContent = wait === 'later' ? row.later : own(T.waits, wait) || '';
+    el.lastChild.textContent = wait === 'later' ? laterOf(task) : own(T.waits, wait) || '';
   });
 
-  keep($('boxes'), [...seen.boxes.values()], (box) => h('button', { class: 'box', 'data-key': box.key }, h('span', { class: 'name cut' })), (el, box) => {
-    const { y, o } = at.get(`box ${box.key}`);
+  keep($('boxes'), [...seen.boxes.values()], (box) => h('div', { class: 'box' }, h('button', { class: 'open', 'data-key': box.key }, h('span', { class: 'cut' })), h('button', { class: 'hide' }, T.hide)), (el, box) => {
+    const { y, o } = at.get(`box ${box.key}`), { project } = box.group;
     el.style.cssText = `top:${y}px;height:${box.tall}px;opacity:${o}`;
-    el.firstChild.style.opacity = isThere(box.group.project) ? 1 : ABSENT;
-    el.firstChild.textContent = titleOf(box.group);
+    el.firstChild.firstChild.style.opacity = isThere(project) ? 1 : ABSENT;
+    el.firstChild.firstChild.textContent = titleOf(box.group);
+    el.lastChild.hidden = !project;
+    el.lastChild.dataset.hide = project?.key ?? '';
     el.inert = !scene.at.has(`box ${box.key}`);
   });
-  keep($('names'), [...seen.labels.values()], (label) => h('button', { class: 'row', 'data-key': label.key }), (el, label) => {
-    const { y, o } = at.get(`label ${label.key}`), { row } = label, task = label.task || chief(row);
-    el.style.cssText = `top:${y}px;opacity:${o * dim(row) * (label.isRest || (label.task ? isOf(task) : row.tasks.some(isOf)) ? 1 : ABSENT) * (isThere(task.project) ? 1 : ABSENT)}`;
-    el.className = `row${label.isRest ? ' rest' : ''}${label.tight ? ' tight' : ''}${(label.task ? task.live : row.tasks.some((one) => one.live)) && !row.year ? ' live' : ''}${row.year ? ' year' : ''}`;
+  keep($('names'), labels, (label) => h('button', { class: 'row', 'data-key': label.key }), (el, label) => {
+    const { y, o } = at.get(`label ${label.key}`), { task, group } = label;
+    el.style.cssText = `top:${y}px;opacity:${o * dimOf(label.key) * ((label.tasks || [task]).some((one) => !one || (isOf(one) && isThere(one.project))) ? 1 : ABSENT)}`;
+    el.className = `row${label.title ? ' rest' : ''}${(label.tasks || [task]).some((one) => one?.live && !one.year) ? ' live' : ''}${task?.year || label.isProject ? ' year' : ''}${group.isNamed || task?.year || label.isProject ? '' : ' plain'}`;
     el.inert = !scene.at.has(`label ${label.key}`);
-    el.setAttribute('aria-pressed', String(Boolean(scene.opened) && state.row === row.key && (state.task ?? row.key) === label.key));
-    const text = labelOf(label), sign = signOf(task.agent, text);
+    el.setAttribute('aria-pressed', String(Boolean(scene.opened) && state.row === label.key));
+    const text = labelOf(label), sign = signOf(task?.agent, text, group.isNamed);
     if (el.sign === sign) return;
     el.sign = sign;
-    el.replaceChildren(h('span', { class: 'who' }, text.logo && logo(task.agent), h('span', { class: 'cut' }, text.who)),
-      h('span', { class: 'what' }, h('span', { class: 'title' }, h('span', { class: 'cut' }, text.title), text.wait && h('span', { class: text.wait }, T.waits[text.wait])), text.more && h('small', {}, text.more)),
+    el.replaceChildren(...(text.logo || text.who || !el.classList.contains('plain') ? [h('span', { class: 'who' }, text.logo && logo(task.agent), text.who && h('span', { class: 'cut' }, text.who))] : []),
+      h('span', { class: 'what' }, h('span', { class: 'title' }, h('span', { class: 'cut' }, text.title), text.wait && h('span', { class: text.wait }, T.waits[text.wait]))),
       ...(text.people ? [faces(text.people)] : []));
-    el.title = row.year || label.isRest ? '' : [task.title, text.people && namesOf(text.people)].filter(Boolean).join('\n');
+    el.title = !task || task.year ? '' : [task.title, text.people && namesOf(text.people)].filter(Boolean).join('\n');
   });
   $('now').style.cssText = `left:${nowLine}px;opacity:${roomFor(0)}`;
   $('head').hidden = !state.head || state.span === YEAR;
@@ -427,7 +376,7 @@ function draw() {
   $('time').classList.toggle('year', state.span === YEAR);
   $('area').style.height = `${at.get('end').y}px`;
   $('more').style.cssText = `top:${at.get('more').y}px;opacity:${at.get('more').o}`;
-  axis(heads.some((head) => head.wait && scene.at.has(head.row.key)));
+  axis(heads.some((head) => head.wait && scene.at.has(head.key)));
 }
 
 const canMove = () => state.span !== YEAR;
@@ -436,27 +385,25 @@ const isUnder = (from, to) => !isPointing() || (from <= state.head && state.head
 const isThere = (project) => !isPointing() || !project || project.work.hours.some(([hour]) => hour * HOUR <= state.head);
 const isSeen = (x) => x >= -1 && x <= widthOf() + 1;
 const isCurrent = (task) => task.live || task.state === 'open';
-/** What the row is named after: what is on its line now, mine before others'. */
-const chief = (row) => row.tasks.find((task) => task.works && !task.branch) || row.tasks.find((task) => !task.person && isCurrent(task)) || row.tasks[0];
 const NAMES = 5;
 /** A face says who I am, so only the others are named beside it. */
 const namesOf = (all, people = all.filter(Boolean)) => people.length > 0 && T.people(people.slice(0, NAMES).map(nameOfPerson).join(', '), Math.max(0, people.length - NAMES));
 const titleOf = (group) => group.project?.name || (isTogether() ? group.owner.slice(7) || T.me : nameOfOwner(group.owner));
-function labelOf({ row, group, two, task: beside, isRest }) {
-  if (isRest) return { title: row.left ? T.fold(row.left) : T.less };
-  const task = beside || chief(row), isByTask = isTogether() && group.by === 'project';
-  if (row.year) {
-    const title = row.since ? T.since(monthDay(row.since)) : T.until(monthDay(row.last));
-    if (scene.opened) return { logo: true, who: nameOf(task.agent), title };
-    return { logo: group.by === 'agent', who: titleOf(group), title };
+function labelOf({ task, tasks, group, who = '', title, isProject }) {
+  if (title) return { who, title };
+  if (tasks) {
+    const people = isTogether() && group.by === 'project' && [...new Set(tasks.toSorted((a, b) => b.last - a.last).flatMap((one) => one.people))].sort((a, b) => Boolean(a) - Boolean(b));
+    return { who: isProject ? titleOf(group) : who, title: isProject || who || !group.isNamed ? T.tasks(tasks.length) : T.rest(tasks.length), ...(people && { people }) };
   }
-  const byAgent = group.by === 'agent';
-  const label = { logo: !byAgent && !isByTask, who: beside ? '' : byAgent && !scene.opened ? task.project.name : task.topic || nameOf(task.agent, task.model), title: task.title };
-  if (isByTask) label.people = task.works ? task.people : [];
+  if (task.year) {
+    const title = task.since ? T.since(monthDay(task.since)) : T.until(monthDay(task.last));
+    return scene.opened ? { logo: true, who: nameOf(task.agent), title } : { logo: group.by === 'agent', who: titleOf(group), title };
+  }
+  const isByTask = isTogether() && group.by === 'project', label = { logo: group.by === 'project' && !isByTask, who, title: task.title };
+  if (isByTask) label.people = task.people;
   // A phone has no room after now.
   const wait = scene.narrow && statusOf(task);
   if (wait && (wait === 'issue' || isOnMe(task, wait))) label.wait = wait;
-  if (two) label.more = [T.tasks(row.tasks.length), own(T.work, task.state)].filter(Boolean).join(', ');
   return label;
 }
 
@@ -511,24 +458,24 @@ function logOf(group, tasks) {
   if (state.span === YEAR) {
     const weeks = D.projects.filter((project) => !group.project || project === group.project).flatMap((project) => (project.work?.weeks || []).map((week) => ({ project, week })));
     if (!group.project) return [];
-    return weeks.map(({ week: [at, title, n] }) => ({ key: `week ${at}`, at, agent: group.rows[0].tasks[0].agent, plain: true, text: title + (n > 1 ? T.others(n - 1) : '') }));
+    return weeks.map(({ week: [at, title, n] }) => ({ key: `week ${at}`, at, agent: group.task?.agent, plain: true, text: title + (n > 1 ? T.others(n - 1) : '') }));
   }
   const of = tasks && new Set(tasks.flatMap((task) => task.works || [task]).map((task) => task.id));
   const entries = [], said = new Set();
   for (const project of D.projects) {
     if (group.project && project !== group.project) continue;
     const name = group.project ? null : project.name;
-    const isIts = (task, id, person) => (isTogether() || !person) && (group.project || ownerOf({ ...task, tone: `person ${person || ''}` }) === group.owner) && (!of || of.has(id));
+    const isIts = (task, person) => (isTogether() || !person) && (group.project || ownerOf({ ...task, tone: `person ${person || ''}` }) === group.owner) && (!of || of.has(task.id));
     project.work?.log.forEach((entry, i) => {
-      const task = project.work.tasks[entry.task], id = `${project.folder}|${entry.task}`;
+      const task = project.work.tasks[entry.task], words = `${task.id} ${entry.title}`;
       // One piece of work is often committed under the same words again and again.
-      if (!isIts(task, id, entry.person) || said.has(`${id} ${entry.title}`)) return;
-      said.add(`${id} ${entry.title}`);
+      if (!isIts(task, entry.person) || said.has(words)) return;
+      said.add(words);
       entries.push({ key: `${project.folder} ${i} ${entry.at}`, at: entry.at, agent: entry.agent, model: entry.agent && task.model, person: entry.person, name, icon: { merged: 'done', dropped: 'drop' }[entry.state], text: entry.title });
     });
     (project.work?.releases || []).forEach((release) => {
-      const task = project.work.tasks[release.task], id = `${project.folder}|${release.task}`;
-      if (task && isIts(task, id, task.person)) entries.push({ key: `${project.folder} ${release.name}`, at: release.at, agent: task.agent, model: task.model, person: task.person, name, icon: 'ship', text: T.release(release.name) });
+      const task = project.work.tasks[release.task];
+      if (task && isIts(task, task.person)) entries.push({ key: `${project.folder} ${release.name}`, at: release.at, agent: task.agent, model: task.model, person: task.person, name, icon: 'ship', text: T.release(release.name) });
     });
   }
   return entries.sort((a, b) => b.at - a.at);
@@ -537,7 +484,7 @@ function logOf(group, tasks) {
 const byline = ({ agent, model, person }) => (isTogether() || person ? h('span', { title: nameOfPerson(person || '') }, face(person || '')) : h('span', { title: nameOf(agent, model) }, logo(agent)));
 const unfolded = new Set();
 /** An older day is said once, where it begins. */
-function list(place, rest, key, all, most) {
+function list(place, rest, key, all, most, title) {
   const isWhole = state.unfolded.has(key), entries = isWhole ? all : all.slice(0, most);
   const dayAt = (i) => (isToday(entries[i].at) ? clock(entries[i].at) : monthDay(entries[i].at));
   keep(place, entries.map((entry, i) => ({ ...entry, day: i && dayAt(i) === dayAt(i - 1) ? '' : dayAt(i), isFirst: i > 0 && dayOf(entry.at) !== dayOf(entries[i - 1].at) })), (entry) => h(entry.kind ? 'div' : 'button', { class: 'entry', 'data-key': entry.key }), (el, entry) => {
@@ -551,10 +498,11 @@ function list(place, rest, key, all, most) {
   });
   rest.hidden = all.length <= most;
   rest.dataset.key = key;
-  rest.textContent = isWhole ? T.less : T.more(all.length - most);
+  rest.textContent = title || (isWhole ? T.less : T.more(all.length - most));
+  if (title) rest.setAttribute('aria-expanded', isWhole);
 }
 function log() {
-  const group = scene.opened, entries = group && !state.settings ? logOf(group) : [];
+  const group = scene.opened, entries = group && !isPanel() ? logOf(group) : [];
   $('log').hidden = !entries.length;
   $('log-name').textContent = T.log;
   list($('entries'), $('rest'), `${group?.key} log`, entries, ENTRIES);
@@ -562,10 +510,20 @@ function log() {
 
 const NOTES = 5;
 function notes() {
-  const project = scene.opened?.project, some = project && !state.settings && state.span !== YEAR ? [...project.told.notes, ...(isTogether() ? project.told.mates.flatMap((mate) => mate.notes.map((note) => ({ ...note, person: mate.name }))) : [])].sort((a, b) => b.at - a.at) : [];
+  const project = scene.opened?.project, some = project && !isPanel() && state.span !== YEAR ? [...project.told.notes, ...(isTogether() ? project.told.mates.flatMap((mate) => mate.notes.map((note) => ({ ...note, person: mate.name }))) : [])].sort((a, b) => b.at - a.at) : [];
   $('notes').hidden = !some.length;
   $('notes-name').textContent = T.learned;
   list($('lessons'), $('notes-rest'), `${project?.folder} notes`, some.map((note) => ({ ...note, key: note.id, text: note.line })), NOTES);
+}
+
+/** What stands still takes no row. It is at the end of the page, for whoever looks for it. */
+function folds() {
+  const some = isPanel() ? [] : scene.stopped, gone = isPanel() || scene.opened ? [] : D.all.filter((project) => project.hidden);
+  list($('stopped'), $('stopped-more'), 'stopped', some.map((task) => { const status = statusOf(task); return { key: task.id, at: task.last, agent: task.agent, model: task.model, person: task.person, text: task.title, name: [!scene.opened && task.project.name, status !== 'idle' && T.waits[status]].filter(Boolean).join(', ') }; }), 0, T.stopped(some.length));
+  $('hidden-more').hidden = !gone.length;
+  $('hidden-more').textContent = T.hidden(gone.length);
+  $('hidden-more').setAttribute('aria-expanded', state.unfolded.has('hidden'));
+  keep($('hidden'), state.unfolded.has('hidden') ? gone : [], ({ key, name }) => h('div', { class: 'gone' }, h('span', { class: 'cut' }, name), h('button', { class: 'act', 'data-show': key }, T.show)), () => {});
 }
 
 const isTold = (job) => job?.state === 'working' || job?.state === 'yours';
@@ -573,13 +531,13 @@ const FILES = 4;
 const pathOf = (file) => file.split('/').slice(-2).join('/');
 const toldOf = (job, title) => [job.goal !== title && h('p', { class: 'goal' }, job.goal), job.blocked && h('p', { class: 'issue' }, job.blocked), job.said && h('p', {}, job.said),
   job.files.length > 0 && h('p', { class: 'fine', title: job.files.join('\n') }, job.files.slice(0, FILES).map(pathOf).join(', ') + (job.files.length > FILES ? T.others(job.files.length - FILES) : '')), job.check && h('p', { class: 'fine' }, h('code', {}, job.check.command), ` ${job.check.passed ? T.passed : T.failed}`)].filter(Boolean);
-/** What is known of the task that was pressed, beside the timeline. */
+/** What is known of the task that was pressed, beside the timeline. It stays while the timeline is moved. */
 function side() {
-  const label = scene.opened && state.row && scene.labels.find(({ key }) => key === (state.task ?? state.row));
-  $('side').hidden = !label;
-  $('page').classList.toggle('split', Boolean(label));
-  if (!label) return;
-  const { row, key } = label, task = label.task || chief(row), { works, people, title } = task, status = isCurrent(task) && statusOf(task), parts = [];
+  const task = !isPanel() && state.span !== YEAR && state.row && scene.opened?.sections?.flatMap(({ tasks }) => tasks).find(({ id }) => id === state.row);
+  $('side').hidden = !task;
+  $('page').classList.toggle('split', Boolean(task));
+  if (!task) return;
+  const { id: key, works, people, title } = task, status = isCurrent(task) && statusOf(task), parts = [];
   $('shut').replaceChildren(icon(isWhole() ? 'back' : 'shut'));
   $('title').textContent = title;
   $('status').textContent = own(T.waits, status) || own(T.work, task.state) || '';
@@ -592,7 +550,7 @@ function side() {
       parts.push({ key: `${key} ${person}`, title, person, agents: [...new Set(some.flatMap((work) => work.agents))], status: people.length > 1 && statusOf({ state: 'open', works: some }), jobs: some.map((work) => work.job).filter(isTold) });
     }
     if (people.length > MOST_SHOWN + 1) parts.push({ key: `${key} people`, more: isAll ? T.less : T.more(people.length - MOST_SHOWN) });
-  } else parts.push(...row.tasks.filter((one) => isTold(one.job)).map(({ job }) => ({ key: job.id, title, jobs: [job] })));
+  } else if (isTold(task.job)) parts.push({ key, jobs: [task.job] });
   keep($('handoff'), parts, () => h('div', {}), (el, part) => {
     const sign = signOf(part);
     if (el.sign === sign) return;
@@ -600,7 +558,7 @@ function side() {
     if (part.more) return el.replaceChildren(h('button', { class: 'more', 'data-key': part.key }, part.more));
     el.replaceChildren(...[part.agents && h('p', { class: 'by' }, pill(part.person, part.agents), part.status && h('span', {}, T.waits[part.status])), ...part.jobs.flatMap((job) => toldOf(job, title))].filter(Boolean));
   });
-  list($('its-log'), $('its-rest'), `${key} log`, logOf(scene.opened, works ? [task] : row.tasks), ENTRIES);
+  list($('its-log'), $('its-rest'), `${key} log`, logOf(scene.opened, [task]), ENTRIES);
 }
 
 /** Of many, those who moved last. */
@@ -612,15 +570,26 @@ function shownOf(names) {
   const latest = new Set([...names].sort((a, b) => last.get(b) - last.get(a)).slice(0, most));
   return names.filter((name) => latest.has(name) || name === state.who);
 }
+/** Which projects to look at is asked once, before the first look. One needs no asking. */
+const isAsking = () => !D.asked && D.all.length > 1;
+const isPanel = () => state.settings || isAsking();
 function header() {
-  const top = state.settings ? { say: T.settings } : scene.opened ? { say: titleOf(scene.opened) } : headline();
-  $('say').replaceChildren(...[top.of && h('span', {}, top.of), top.say].filter(Boolean));
-  $('sub').hidden = !top.sub;
-  $('sub').textContent = $('sub').title = top.sub || '';
-  $('back').hidden = !state.settings && !scene.opened;
-  $('gear').style.visibility = state.settings ? 'hidden' : '';
+  const isHome = !isPanel() && !scene.opened, asks = isHome ? asked() : [], isAll = asks.length <= ASKS + 1 || state.unfolded.has('asks');
+  $('say').textContent = isAsking() ? T.which : state.settings ? T.settings : scene.opened ? titleOf(scene.opened) : D.all.length ? T.clear : T.connected;
+  $('say').hidden = asks.length > 0;
+  $('sub').hidden = D.all.length > 0 || isPanel();
+  $('sub').textContent = T.first;
+  keep($('asks'), isAll ? asks : asks.slice(0, ASKS), ({ key }) => h('button', { class: 'ask', 'data-key': key }, h('span'), h('b'), h('span', { class: 'cut' })), (el, { task, status }) => {
+    const words = [task.project.name, T.asks[status], (status === 'issue' && troubleOf((task.works || [task]).find(troubleOf)).split('\n')[0]) || task.title];
+    words.forEach((text, i) => { el.children[i].textContent = text; });
+    el.title = task.title;
+  });
+  $('asks-more').hidden = asks.length <= ASKS + 1;
+  $('asks-more').textContent = isAll ? T.less : T.more(asks.length - ASKS);
+  $('back').hidden = isAsking() || (!state.settings && !scene.opened);
+  $('gear').style.visibility = isPanel() ? 'hidden' : '';
   $('bys').style.visibility = scene.opened ? 'hidden' : '';
-  document.querySelector('.tabs').style.visibility = state.settings ? 'hidden' : '';
+  document.querySelector('.tabs').style.visibility = isPanel() ? 'hidden' : '';
   const some = scene.opened?.project ? scene.opened.project.told.mates.map((mate) => mate.name) : mates(), shown = shownOf(some);
   $('team').hidden = !some.length;
   $('together').setAttribute('aria-checked', String(state.together));
@@ -655,63 +624,62 @@ function render(ms = 0) {
   tell(T.undrawn(all.filter((project) => !sound.includes(project)).map((project) => project.name).join(', ')));
 }
 function paint(ms) {
-  scene = place();
+  scene = gather();
+  $('time').hidden = isPanel() || !D.all.length;
+  measured = $('axis').clientWidth;
+  arrange();
   header();
   notes();
-  $('time').hidden = state.settings || !D.projects.length;
-  $('settings').hidden = !state.settings;
-  if (state.settings) return panel();
-  measured = $('axis').clientWidth;
-  $('none').hidden = !scene.empty && !(scene.opened && !scene.labels.length);
+  aside();
+  $('settings').hidden = !isPanel();
+  if (isPanel()) return panel();
   $('none').textContent = T.nothing;
-  $('more').hidden = !scene.hidden;
-  $('more').textContent = state.all ? T.less : T.more(scene.hidden);
   log();
   side();
   move(ms);
 }
 
+const setHidden = (isHidden, keys) => post(isHidden ? 'hide' : 'show', JSON.stringify(keys));
+/** What is chosen on the first page, before it is said. */
+let picked = null;
 function panel() {
-  const sign = JSON.stringify(D.links);
-  if ($('settings').sign === sign) return;
-  $('settings').sign = sign;
-  const rows = [h('h2', {}, T.agents)];
-  for (const [agent, link] of Object.entries(D.links || {})) {
-    if (link === 'not installed') continue;
-    const on = link === 'connected';
-    rows.push(h('div', { class: 'setting' }, h('span', {}, T.hooks(nameOf(agent))), h('span', {}, on ? T.on : T.off),
-      h('button', { class: 'act', onclick: () => post(on ? 'disconnect' : 'connect', agent) }, on ? T.disconnect : T.connect)));
+  const items = [], isFirst = isAsking();
+  if (isFirst) picked ??= new Set(D.all.filter(({ last }) => last > scene.now - LONG_REST).map(({ key }) => key));
+  else if (D.all.length) items.push({ key: 'projects', head: T.projects });
+  for (const { key, name, hidden } of D.all) items.push({ key: `project ${key}`, name, isOn: isFirst ? picked.has(key) : !hidden, press: isFirst ? () => { if (!picked.delete(key)) picked.add(key); render(); } : () => setHidden(!hidden, [key]) });
+  if (!isFirst) {
+    items.push({ key: 'agents', head: T.agents });
+    for (const [agent, link] of Object.entries(D.links)) if (link !== 'not installed') items.push({ key: `agent ${agent}`, agent, name: nameOf(agent), isOn: link !== 'not connected', by: link === 'plugin' && T.plugin, press: () => post(link === 'connected' ? 'disconnect' : 'connect', agent) });
   }
-  $('settings').replaceChildren(...rows);
+  keep($('choices'), items, ({ head, agent }) => (head ? h('h2', {}, head) : h('button', { class: 'setting', role: 'switch' }, agent && logo(agent), h('span', { class: 'cut' }), h('small'), h('i'))), (el, item) => {
+    if (item.head) return;
+    el.querySelector('.cut').textContent = item.name;
+    el.querySelector('small').textContent = item.by || '';
+    el.setAttribute('aria-checked', String(item.isOn));
+    el.disabled = Boolean(item.by);
+    el.onclick = item.press;
+  });
+  $('start').hidden = !isFirst;
+  $('start').disabled = !picked?.size;
+  $('start').textContent = T.start;
 }
 
-const rowKey = (el) => scene.labels.find(({ key }) => key === el?.dataset.key)?.row.key;
 function hoverAt(event) {
   const box = $('lines').getBoundingClientRect(), x = event.clientX - box.left, y = event.clientY - box.top;
   const label = event.target.closest?.('.row');
-  if (label) return { row: rowKey(label) };
+  if (label) return { row: label.dataset.key };
   if (x < 0) return null;
-  for (const label of scene.labels.filter((one) => one.key === one.row.key)) {
-    const { row } = label, far = y - seen.at.get(row.key).y;
-    if (far < -14 || far > Math.max(LANE, ...row.branches.map(laneAt)) + 14) continue;
-    const mark = marksOf(row).find((one) => Math.abs(one.x - x) <= 13 && Math.abs(one.deep - far) <= 14);
-    if (mark) return { row: row.key, x: mark.x, y, task: mark.task, text: wordsFor(mark), time: when(mark.at) };
-    const head = x > X(scene.now) + 6 && headsOf(row).find((one) => one.task && Math.abs(one.depth - far) <= 14);
-    if (head) return { row: row.key, x, y, task: head.task, text: [head.task.title, head.wait === 'issue' && troublesOf(head.task.works || [head.task])].filter(Boolean).join('\n'), time: T.since(when(head.task.start)) };
-    const near = row.tasks.filter((task) => Math.abs(depthOf(task) - far) <= 12 && x >= X(task.start) - 4 && x <= Math.max(X(task.end), X(task.start) + SHORTEST) + 6);
-    const task = near.find((one) => one.parts.some(([from, to]) => x >= X(from) - 3 && x <= X(to) + 3)) || near[0];
-    if (task) {
-      const found = task.parts.findIndex(([, to]) => x <= X(to) + 3), i = found < 0 && task.end === task.last ? task.parts.length - 1 : found, part = task.parts[i];
-      if (part && x >= X(part[0]) - 4) return { row: row.key, x, y, task, year: row.year, text: row.year ? labelText(row) : task.title, time: row.year ? '' : part[1] === scene.now ? T.since(when(part[0])) : range(...part) };
-      const from = (part ? task.parts[i - 1] : task.parts.at(-1))[1], to = part ? part[0] : task.end;
-      return { row: row.key, x, y, task, year: row.year, text: row.year ? restFor(to - from) : `${task.title}\n${restFor(to - from)}`, time: row.year ? `${monthDay(from)}–${monthDay(to)}` : part ? range(from, to) : T.since(when(from)) };
-    }
-    const gap = Math.abs(far) <= 12 && row.line.find((one) => one.rest && x >= X(one.from) && x <= X(one.to));
-    if (gap) return { row: row.key, x, y, task: gap.of, text: restFor(gap.to - gap.from), time: range(gap.from, gap.to) };
-  }
-  return null;
+  const row = scene.labels.find((one) => (one.task || one.tasks) && Math.abs(seen.at.get((one.task || one.tasks[0]).id).y - y) <= 14);
+  if (!row) return null;
+  const tasks = row.tasks || [row.task], mark = marksOf(tasks).find((one) => Math.abs(one.x - x) <= 13), partOf = (one) => one.parts.find(([from, to]) => x >= Math.min(X(from), X(to) - SHORTEST) - 4 && x <= X(to) + 4);
+  if (mark) return { row: row.key, x: mark.x, y, task: mark.task, text: wordsFor(mark), time: when(mark.at) };
+  const task = tasks.find(partOf) || (x > X(scene.now) + 6 && tasks.find(isCurrent)), found = { row: row.key, x, y, task };
+  if (!task) return { row: row.key };
+  if (x > X(scene.now) + 6 && waitOf(task)) return { ...found, text: [task.title, statusOf(task) === 'issue' && troublesOf(task.works || [task])].filter(Boolean).join('\n'), time: T.since(when(task.start)) };
+  const part = partOf(task);
+  return part ? { ...found, year: task.year, text: task.year ? labelText(task) : task.title, time: task.year ? '' : part[1] === scene.now ? T.since(when(part[0])) : range(...part) } : { row: row.key };
 }
-const labelText = (row) => (row.since ? T.since(monthDay(row.since)) : `${monthDay(row.start)}–${monthDay(row.last)}`);
+const labelText = (task) => (task.since ? T.since(monthDay(task.since)) : `${monthDay(task.start)}–${monthDay(task.last)}`);
 const MANY = 6;
 function wordsFor(mark) {
   const say = ({ kind, text, why }) => (kind === 'ship' ? T.release(text) : kind === 'fail' ? T.checks(text) : [text, kind === 'done' ? T.work.merged : T.work.dropped].join(' ') + (why ? `\n${why}` : ''));
@@ -732,16 +700,27 @@ function hover(found) {
   if (!same) draw();
 }
 
+/** What stands around the rows and changes with them. */
+function aside() {
+  folds();
+  $('none').hidden = !scene.empty;
+  $('more').hidden = !scene.hidden;
+  $('more').textContent = state.all ? T.less : T.more(scene.hidden);
+}
 let settling = 0;
 function hold(span, end) {
   if (state.hover) hover(null);
   seen.span = span;
   seen.end = end ?? scene.now;
   state.end = end;
-  course.span = [seen.span, seen.span];
-  course.end = [seen.end, seen.end];
-  draw();
   clearTimeout(settling);
+  const were = String([...scene.at.keys()]);
+  arrange(span);
+  const isChanged = were !== String([...scene.at.keys()]);
+  if (isChanged) move(240);
+  course.span = [span, span];
+  course.end = [seen.end, seen.end];
+  if (isChanged) aside(); else draw();
 }
 const drag = (px) => hold(seen.span, endFor(seen.end, nowX() + px));
 const settle = (change = {}) => { settling = setTimeout(() => choose(change, 320), STILL); };
@@ -762,7 +741,7 @@ function lastDay() {
 const endOn = (day, span) => (day >= dayOf(scene.now) ? null : endFor(dayOf(day, 1), widthOf(), span));
 
 function look(span) {
-  if (span === YEAR) return choose({ span, all: false, row: null }, 800);
+  if (span === YEAR) return choose({ span, all: false }, 800);
   const { head } = state, held = head && state.span !== YEAR && isSeen(X(head));
   const end = !state.end ? endWith(head, span, null) : held ? endFor(head, X(head), span) : endOn(lastDay(), span);
   choose({ span, near: span, end, all: false }, 560 + 80 * Math.abs(span - state.span));
@@ -788,6 +767,8 @@ function choose(change, ms = 560) {
 }
 /** Opening is a step in the browser's history, so its own Back button closes it. */
 function visit(place) {
+  // So that going back is also back to the time that was looked at.
+  if ('end' in place) history.replaceState({ ...HOME, ...history.state, end: state.end }, '');
   history.pushState({ ...HOME, ...place }, '');
   arrive(history.state);
 }
@@ -819,30 +800,48 @@ for (const [id, way] of [['before', -1], ['after', 1]]) {
 }
 $('today').textContent = T.today;
 $('today').onclick = () => choose({ end: null, head: null });
-$('boxes').onclick = ({ target }) => { const box = target.closest('.box'); if (box) visit({ open: box.dataset.key }); };
+$('page').addEventListener('click', ({ target }) => {
+  const { hide, show } = target.closest('[data-hide], [data-show]')?.dataset ?? {};
+  if (hide || show) setHidden(Boolean(hide), [hide || show]);
+});
+$('start').onclick = () => setHidden(true, D.all.map(({ key }) => key).filter((key) => !picked.has(key)));
+$('asks').onclick = ({ target }) => {
+  const found = asked().find(({ key }) => key === target.closest('.ask')?.dataset.key);
+  if (found) visit({ by: 'project', open: found.task.project.folder, row: found.key, end: null });
+};
+$('asks-more').onclick = () => unfold('asks');
+$('hidden-more').onclick = () => unfold('hidden');
+$('stopped').addEventListener('click', (event) => {
+  const task = scene.stopped.find(({ id }) => id === event.target.closest('.entry')?.dataset.key);
+  if (!task) return;
+  event.stopPropagation();
+  visit({ by: 'project', open: task.project.folder, row: task.id, end: endFor(task.last, reach() / 2) });
+});
+$('boxes').onclick = ({ target }) => { const box = target.closest('.open'); if (box) visit({ open: box.dataset.key }); };
 /** Where the timeline was before the panel, to go back to. */
 let before = null;
-function press(row, task) {
-  if (state.row === row && (state.task ?? row) === task) return shut();
+function press(row) {
+  if (state.row === row) return shut();
   if (!state.row) {
     before = state.end;
-    if (isWhole()) history.pushState({ ...history.state, row, task, isWhole: true }, '');
+    if (isWhole()) history.pushState({ ...HOME, ...history.state, row, isWhole: true }, '');
   }
-  choose({ row, task }, 320);
+  choose({ row }, 320);
 }
 function shut() {
   if (history.state?.isWhole) return history.back();
-  history.replaceState({ ...history.state, row: null, task: null }, '');
-  choose({ row: null, task: null, end: before }, 320);
+  history.replaceState({ ...HOME, ...history.state, row: null }, '');
+  choose({ row: null, end: before ?? state.end }, 320);
 }
 $('shut').onclick = shut;
 $('shut').setAttribute('aria-label', T.shut);
 $('names').onclick = ({ target }) => {
   const label = scene.labels.find(({ key }) => key === target.closest('.row')?.dataset.key);
   if (!label) return;
-  if (label.isRest) unfold(label.row.key);
-  else if (!scene.opened) visit({ open: label.group.key });
-  else if (state.span !== YEAR) press(label.row.key, label.key);
+  if (label.isProject) visit({ open: label.group.key });
+  else if (label.unfolds) unfold(label.unfolds);
+  else if (!scene.opened) visit({ open: label.group.key, ...(!label.task.year && { row: label.key }) });
+  else if (state.span !== YEAR) press(label.key);
 };
 const unfold = (key) => { if (!state.unfolded.delete(key)) state.unfolded.add(key); render(320); };
 $('more').onclick = () => choose({ all: !state.all });
@@ -903,12 +902,11 @@ $('time').addEventListener('click', (event) => {
   const dragged = held?.moved;
   held = null;
   if (dragged) return event.stopPropagation();
-  const row = event.target.closest('#heads button')?.dataset.row ?? hoverAt(event)?.row, label = scene.labels.find(({ key }) => key === row);
+  const row = event.target.closest('#heads button')?.dataset.row;
   if (event.target.closest('.now')) choose({ end: null, head: null });
-  else if (event.target.closest('#heads button')) {
-    const { task, label: key } = event.target.closest('#heads button').dataset;
-    if (scene.opened) press(row, key);
-    else visit({ open: label.group.key, ...(label.group.rows.some((one) => one.key === row) ? { row, task: key } : { row: label.group.rows.find((one) => one.tasks.some(({ id }) => id === task))?.key ?? null }) });
+  else if (row) {
+    const label = scene.labels.find(({ key }) => key === row);
+    if (!label?.task) unfold(row); else if (scene.opened) press(row); else visit({ open: label.group.key, row });
   }
   else if (event.target.closest('#lines') && state.span !== YEAR) point(timeAt(clamp(placeOf(event), 0, widthOf())));
 }, true);
@@ -925,13 +923,13 @@ $('time').addEventListener('wheel', (event) => {
 $('area').onpointermove = (event) => { if (scene && !held?.moved && event.pointerType === 'mouse') hover(hoverAt(event)); };
 $('area').onpointerleave = () => { if (scene && state.hover) hover(null); };
 addEventListener('popstate', ({ state: place }) => {
-  if (place && place.open === state.open && !place.settings && !state.settings) choose({ row: place.row, task: place.task }); else arrive(place);
+  if (place && place.open === state.open && !place.settings && !state.settings) choose({ row: place.row }); else arrive(place);
 });
 addEventListener('keydown', ({ key, altKey, ctrlKey, metaKey, target }) => {
   if (!scene || target === $('span') || altKey || ctrlKey || metaKey) return;
-  if (key === 'Escape') { if (state.head) choose({ head: null }, 0); else if (!$('side').hidden) shut(); else if (state.open || state.settings) history.back(); }
+  if (key === 'Escape' && !isAsking()) { if (state.head) choose({ head: null }, 0); else if (!$('side').hidden) shut(); else if (state.open || state.settings) history.back(); }
   const way = { ArrowLeft: -1, ArrowRight: 1 }[key];
-  if (!way || state.settings || state.span === YEAR) return;
+  if (!way || isPanel() || state.span === YEAR) return;
   const t = Math.max((state.head ?? scene.now) + way * SPANS[state.span] * HOUR, farFrom(scene.now));
   const head = t < scene.now ? t : null;
   choose({ head, end: endWith(head ?? scene.now, state.span, state.end) }, 240);
@@ -940,8 +938,20 @@ addEventListener('resize', () => render());
 
 document.documentElement.lang = locale;
 Object.assign(state, history.state);
+/** A task is known by its place and when it began, which stay as others come before it. */
+function known(data) {
+  for (const { folder, work } of data.projects) {
+    const seen = new Map();
+    for (const task of work.tasks) {
+      const id = `${folder}|${task.parts[0][0]}`, n = seen.get(id) || 0;
+      seen.set(id, n + 1);
+      task.id = n ? `${id} ${n}` : id;
+    }
+  }
+  return data;
+}
 const events = new EventSource('events');
-events.onmessage = ({ data }) => { const before = D; D = JSON.parse(data); if (before && before.version !== D.version) return location.reload(); tell(''); render(before ? 320 : 0); };
+events.onmessage = ({ data }) => { const before = D; D = known(JSON.parse(data)); if (before && before.version !== D.version) return location.reload(); tell(''); render(before ? 320 : 0); };
 events.onerror = () => setTimeout(() => { if (events.readyState !== EventSource.OPEN) tell(T.gone); }, 8000);
 events.onopen = () => tell('');
 setInterval(() => { if (!course || performance.now() > course.start + course.ms) render(); }, 15000);

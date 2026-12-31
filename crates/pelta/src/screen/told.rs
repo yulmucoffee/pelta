@@ -30,6 +30,8 @@ pub struct Records {
     pub notes: Vec<Note>,
     /// By the id of the work: what it is known as, and what it is for.
     pub is_for: BTreeMap<String, [String; 2]>,
+    /// The topic of other topics, and of commits.
+    pub filed: BTreeMap<String, String>,
 }
 
 pub type Written = [Option<SystemTime>; 3];
@@ -62,6 +64,7 @@ impl Told {
                 work,
                 notes: ledger.notes,
                 is_for: is_for.unwrap_or_default(),
+                filed: ledger.filed,
             },
             mates: mates(desk),
             desk: desk.name(),
