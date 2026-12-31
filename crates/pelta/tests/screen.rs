@@ -242,10 +242,11 @@ fn an_agent_sorts_old_work_once_and_the_next_ones_are_told_the_parts() {
     stream
         .set_read_timeout(Some(Duration::from_secs(20)))
         .unwrap();
-    let mut lines = BufReader::new(stream).lines().map_while(Result::ok);
+    let lines = BufReader::new(stream).lines().map_while(Result::ok);
     let is_sorted = |line: &String| line.matches(r#""topic":"Money""#).count() == 3;
     assert!(
-        lines.any(|line| is_sorted(&line)),
+        // A page with nothing new to say is sent a line now and then.
+        lines.take(60).any(|line| is_sorted(&line)),
         "all of it is about one part"
     );
     let said = run(&["goal", "Pay later", "--topic", "checkout"]);

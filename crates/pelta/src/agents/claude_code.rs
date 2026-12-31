@@ -54,6 +54,9 @@ impl Agent for ClaudeCode {
     fn signs_as(&self) -> Option<&'static str> {
         Some("noreply@anthropic.com")
     }
+    fn begins_branches_with(&self) -> Option<&'static str> {
+        Some("claude/")
+    }
     fn names_its_session(&self) -> &'static str {
         "CLAUDE_CODE_SESSION_ID"
     }

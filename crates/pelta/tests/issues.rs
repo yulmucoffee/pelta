@@ -753,24 +753,28 @@ fn my_pull_request_is_on_the_page_without_its_branch_or_any_record_here() {
     let mut mine = an_open_pull(7, "kim", "OWNER");
     let date = "--date=format-local:%Y-%m-%dT%H:%M:%SZ";
     let now = git(&world.shop, &["log", "-1", "--format=%cd", date]);
+    mine["head"]["ref"] = json!("claude/coupon");
     mine["created_at"] = json!(now.trim());
     mine["updated_at"] = json!(now.trim());
     world.has_open(vec![mine, an_open_pull(8, "jaewoo", "MEMBER")]);
     world.on_github("pull-7", json!({"mergeable_state": "clean"}));
     world.on_github("pull-7-reviews", json!([]));
     let mine = json!({"number": 7, "state": "open", "head": {"sha": "a1"}});
-    world.on_github("pulls-coupon", json!([mine]));
+    world.on_github("pulls-claude-coupon", json!([mine]));
 
     let mut elsewhere = world.command(&["show", "--print"]);
     elsewhere.current_dir(&world.root);
     let titles = |tasks: Vec<Value>| -> Vec<String> {
         let open = tasks.iter().filter(|task| task["state"] == "open");
-        open.map(|task| task["title"].as_str().unwrap().to_string())
+        open.map(|task| format!("{} {}", task["agent"], task["title"]))
             .collect()
     };
     let open = tasks_on_the_page(elsewhere).map(titles);
     let mut open = open.skip_while(Vec::is_empty);
-    assert_eq!(open.next(), Some(vec!["Take a coupon".to_string()]));
+    assert_eq!(
+        open.next(),
+        Some(vec![r#""claude" "Take a coupon""#.to_string()])
+    );
 }
 
 #[test]

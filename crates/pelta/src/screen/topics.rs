@@ -49,34 +49,37 @@ impl Topics {
         untold.len() >= least && now() - self.asked >= DAY
     }
 
-    pub fn sort(desk: &Desk, untold: &[Untold]) -> Result<(), String> {
-        desk::make_folder(&desk.at)?;
+    /// What is known after it, also when no agent answered or nothing could be kept, so that it is
+    /// not asked over and over.
+    pub fn sort(desk: &Desk, untold: &[Untold]) -> Topics {
         let mut topics = Topics::of(desk);
         let untold = &untold[..untold.len().min(MOST)];
-        topics.asked = now();
-        // Kept before it is asked too, so that an agent that ends badly is not started over and over.
-        desk::write(&Topics::file(desk), &topics)?;
         let question = question(untold, &desk.ledger().topics());
+        // An agent that ran where the project is would read its files first.
+        let has_a_folder = desk::make_folder(&desk.at).is_ok();
         let answer = agent::all()
             .iter()
+            .filter(|_| has_a_folder)
             .filter_map(|agent| agent.answers())
             .find_map(|mut command| {
                 command.current_dir(&desk.at);
                 courier::run(&mut command, question.as_bytes(), PATIENCE).ok()
-            })
-            .ok_or("no agent answered")?;
-        let sorted = read(&String::from_utf8_lossy(&answer), untold.len());
-        let sorted = sorted.into_iter();
-        topics
-            .of
-            .extend(sorted.map(|(at, name)| (untold[at].commit.clone(), name)));
-        desk::write(&Topics::file(desk), &topics)?;
+            });
+        topics.asked = now();
+        let sorted = answer.map(|answer| read(&String::from_utf8_lossy(&answer), untold.len()));
+        for (at, name) in sorted.into_iter().flatten() {
+            topics.of.insert(untold[at].commit.clone(), name);
+        }
+        let is_kept = desk::write(&Topics::file(desk), &topics).is_ok();
         // Agents are told these names, so that what they do next is not about the same under another.
-        desk.add(&Line {
-            at: now(),
-            what: What::Sorted(topics.names()),
-            ..Line::default()
-        })
+        if is_kept && !topics.of.is_empty() {
+            let _ = desk.add(&Line {
+                at: now(),
+                what: What::Sorted(topics.names()),
+                ..Line::default()
+            });
+        }
+        topics
     }
 
     fn names(&self) -> Vec<String> {

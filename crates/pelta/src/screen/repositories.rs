@@ -57,9 +57,17 @@ pub struct Unsorted {
     untold: Vec<Untold>,
 }
 
+pub struct Sorted {
+    project: PathBuf,
+    topics: Topics,
+}
+
 impl Unsorted {
-    pub fn sort(&self) {
-        let _ = Topics::sort(&self.desk, &self.untold);
+    pub fn sort(self) -> Sorted {
+        Sorted {
+            topics: Topics::sort(&self.desk, &self.untold),
+            project: self.project,
+        }
     }
 }
 
@@ -122,10 +130,10 @@ impl Repositories {
         Some(unsorted)
     }
 
-    pub fn sorted(&mut self, one: &Unsorted) {
+    pub fn sorted(&mut self, one: Sorted) {
         self.sorting = None;
         if let Some(read) = self.read.get_mut(&one.project) {
-            read.topics = Topics::of(&one.desk);
+            read.topics = one.topics;
             read.tell(&self.pulls);
         }
     }

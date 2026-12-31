@@ -10,6 +10,10 @@ pub trait Agent: Sync {
     fn title(&self) -> &'static str;
     fn id(&self) -> &'static str;
     fn signs_as(&self) -> Option<&'static str>;
+    /// How the names of the branches begin that it makes by itself. All that is known of work done elsewhere.
+    fn begins_branches_with(&self) -> Option<&'static str> {
+        None
+    }
     fn names_its_session(&self) -> &'static str;
     fn file(&self) -> Option<PathBuf>;
     fn folder(&self) -> Option<PathBuf> {

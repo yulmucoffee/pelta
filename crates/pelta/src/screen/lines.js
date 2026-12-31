@@ -59,20 +59,28 @@ function placed(task, now) {
   const isOn = task.live || statusOf(task) === 'working' || (task.state === 'open' && task.last >= todayFrom(now));
   return isOn ? { ...task, place: 'working', end: now } : { ...task, place: 'stopped', end: task.last };
 }
+/** What nobody touched for longer than a day was not going on meanwhile, so it is more than one stretch. */
+function stretched(task) {
+  const stretches = united(task.parts, DAY);
+  return stretches.map(([start, end], i) => {
+    const isIn = (at) => at >= start && (i === stretches.length - 1 || at <= end), own = { ...task, start, parts: task.parts.filter(([from]) => isIn(from)), marks: task.marks.filter(({ at }) => isIn(at)) };
+    return i === stretches.length - 1 ? own : { ...own, id: `${task.id} ${start}`, end, last: end, live: false, asks: false, place: 'done' };
+  });
+}
 function allTasks(projects, now) {
   return projects.flatMap((project) => {
-    const all = tasksOf(project, now), tasks = (isTogether() ? joined(all) : all).map((task) => placed(task, now)).filter((task) => task.end >= farFrom(now));
+    const all = tasksOf(project, now), tasks = (isTogether() ? joined(all) : all).flatMap((task) => stretched(placed(task, now))).filter((task) => task.end >= farFrom(now));
     const drawn = new Map(tasks.flatMap((task) => (task.works || [task]).map(({ n }) => [n, task])));
     for (const task of tasks) { task.from = drawn.get(task.from); task.left = task.from?.end; }
     return tasks;
   });
 }
 
-/** As many lines as there were tasks at once. One that is over leaves its line to the next: to what was begun from it, or is about the same. */
+/** As many lines as there were tasks at once, with what took a moment taken for the while it surely took. One that is over leaves its line to the next: to what was begun from it, or is about the same. */
 function lanesOf(project, tasks) {
   const lanes = [];
   for (const task of tasks.toSorted((a, b) => a.start - b.start || a.end - b.end)) {
-    const free = lanes.filter((lane) => lane.at(-1).end <= task.start), isSame = (lane) => task.topic && lane.at(-1).topic === task.topic, isFrom = (lane) => lane.at(-1) === task.from;
+    const free = lanes.filter((lane) => Math.max(lane.at(-1).end, lane.at(-1).start + LIVE) <= task.start), isSame = (lane) => task.topic && lane.at(-1).topic === task.topic, isFrom = (lane) => lane.at(-1) === task.from;
     const lane = free.find((one) => isFrom(one) && isSame(one)) || free.find(isSame) || free.find(isFrom) || free[0];
     if (lane) lane.push(task); else lanes.push([task]);
   }

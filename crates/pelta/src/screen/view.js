@@ -61,7 +61,7 @@ const ICONS = {
 };
 const SVG = 'http://www.w3.org/2000/svg';
 /** Where now stands, and how far after it stands what comes next. */
-const NOW_AT = 0.73, NEXT = 62, NEXT_ROOM = 190;
+const NOW_AT = 0.76, NEXT = 62, NEXT_ROOM = 190;
 const SHORTEST = 3, BESIDE = 13;
 const BEND = [24, 96], LEAST_BEND = 14;
 const YEARS = 12, ENTRIES = 8, CHIPS = 3;
@@ -104,7 +104,7 @@ const faces = (people) => h('span', { class: 'faces' }, ...people.slice(0, FACES
 const pill = (person, agents) => h('span', { class: `pill${person ? '' : ' mine'}`, title: nameOfPerson(person) }, face(person), agents.length > 0 && h('span', { class: 'logos' }, ...agents.map((agent) => h('span', {}, logo(agent)))));
 /** What is drawn once and kept is drawn again when a picture came. */
 const signOf = (...parts) => JSON.stringify([...parts, [...PICTURES.values()].filter(Boolean).length, isTogether()]);
-const logo = (agent) => h('i', { class: `logo ${own(AGENTS, agent || '') ? agent : 'other'}`, 'aria-hidden': 'true' });
+const logo = (agent) => h('i', { class: `logo ${own(AGENTS, agent || '') ? agent : agent ? 'other' : ''}`, 'aria-hidden': 'true' });
 /** An element made once for each key and kept, so focus and movement last while the data changes. */
 function keep(parent, items, make, fill) {
   const had = parent.kept || new Map(), now = new Map();
@@ -445,20 +445,20 @@ function axis(hasNext) {
 const STATES = { merged: 'done', dropped: 'drop', reverted: 'drop' };
 /** What was done for a task, or in all of a project. Of a part of it, that is its tasks. */
 function logOf(project, task) {
-  if (task?.tasks) return task.tasks.map((one) => ({ key: one.id, at: one.last, agent: one.agent, model: one.model, person: one.person, icon: STATES[one.state], text: one.title })).sort((a, b) => b.at - a.at);
+  if (task?.tasks) return [...new Map(task.tasks.map((one) => [one.n, one])).values()].map((one) => ({ key: one.id, at: one.last, agent: one.agent, model: one.model, person: one.person, icon: STATES[one.state], text: one.title })).sort((a, b) => b.at - a.at);
   if (state.span === YEAR) return (project.work?.weeks || []).map(([at, title, n]) => ({ key: `week ${at}`, at, plain: true, text: title + (n > 1 ? T.others(n - 1) : '') }));
-  const of = task && new Set((task.works || [task]).map(({ id }) => id)), entries = [], said = new Set(), { tasks, log, releases } = project.work || { tasks: [], log: [], releases: [] };
-  const isIts = (one, person) => (isTogether() || !person) && (!of || of.has(one.id));
+  const of = task && new Set((task.works || [task]).map(({ n }) => n)), entries = [], said = new Set(), { tasks, log, releases } = project.work || { tasks: [], log: [], releases: [] };
+  const isIts = (n, person) => (isTogether() || !person) && (!of || of.has(n));
   log.forEach((entry, i) => {
     const one = tasks[entry.task], words = `${one.id} ${entry.title}`;
     // One piece of work is often committed under the same words again and again.
-    if (!isIts(one, entry.person) || said.has(words)) return;
+    if (!isIts(entry.task, entry.person) || said.has(words)) return;
     said.add(words);
     entries.push({ key: `${i} ${entry.at}`, at: entry.at, agent: entry.agent, model: entry.agent && one.model, person: entry.person, icon: STATES[entry.state], text: entry.title });
   });
   for (const { task: at, name, at: when } of releases) {
     const one = tasks[at];
-    if (one && isIts(one, one.person)) entries.push({ key: `release ${name}`, at: when, agent: one.agent, model: one.model, person: one.person, icon: 'ship', text: T.release(name) });
+    if (one && isIts(at, one.person)) entries.push({ key: `release ${name}`, at: when, agent: one.agent, model: one.model, person: one.person, icon: 'ship', text: T.release(name) });
   }
   return entries.sort((a, b) => b.at - a.at);
 }

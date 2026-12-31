@@ -13,7 +13,7 @@
   --amber: light-dark(#b25e09, #e0a458);
   --green: light-dark(#23803a, #67ce4f);
   --shadow: 0 0 0 1px light-dark(#e2e2e299, #34343499), 0 8px 24px #00000014;
-  --left: clamp(24rem, 31vw, 34rem);
+  --left: clamp(25rem, 34vw, 38rem);
   --who: 136px;
   --side: clamp(20rem, 28vw, 27.5rem);
   --tall: 32px;

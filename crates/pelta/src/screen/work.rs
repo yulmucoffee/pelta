@@ -325,8 +325,11 @@ impl History {
             let is_here = self.branches.shared.contains_key(&pull.branch)
                 || tasks.iter().any(|task| task.branch == pull.branch);
             if !is_here && pulls.pull(&waiting(&pull.branch, "")).is_some() {
+                let agent = maker(&pull.branch).map(str::to_string);
                 tasks.push(Task {
                     title: pull.title.clone(),
+                    agent: agent.clone(),
+                    agents: agent.into_iter().collect(),
                     at: vec![pull.began, pull.at],
                     branch: pull.branch.clone(),
                     ..Task::default()
@@ -404,6 +407,13 @@ fn parse(text: &str, me: &Me) -> Commits {
             ))
         })
         .collect()
+}
+
+fn maker(branch: &str) -> Option<&'static str> {
+    let is_its = |start: Option<&str>| start.is_some_and(|start| branch.starts_with(start));
+    let mut agents = agent::all().iter();
+    let maker = agents.find(|agent| is_its(agent.begins_branches_with()));
+    maker.map(|agent| agent.name())
 }
 
 fn signer(signatures: &str) -> Option<&'static str> {

@@ -19,7 +19,7 @@ use crate::core::open;
 use crate::core::pulls::Pulls;
 use crate::core::{agent, apart, init};
 use hidden::Hidden;
-use repositories::{Repositories, Unsorted};
+use repositories::{Repositories, Sorted};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -228,7 +228,8 @@ fn watch(server: &Server) {
         } else {
             BEFORE_FIRST_PAGE
         };
-        if alone_since.elapsed() > patience {
+        // What the person's agent was asked is worth waiting for, also when the page was only glanced at.
+        if alone_since.elapsed() > patience && sorting.is_none() {
             std::process::exit(0);
         }
 
@@ -297,7 +298,7 @@ impl Asking {
 
 /// One project after the other, since each starts an agent.
 fn sort(
-    under_way: &mut Option<JoinHandle<Unsorted>>,
+    under_way: &mut Option<JoinHandle<Sorted>>,
     repositories: &mut Repositories,
     hidden: &Hidden,
 ) -> bool {
@@ -305,17 +306,13 @@ fn sort(
         return false;
     }
     let sorted = under_way.take().and_then(|one| one.join().ok());
-    if let Some(one) = &sorted {
+    let is_new = sorted.is_some();
+    if let Some(one) = sorted {
         repositories.sorted(one);
     }
     let next = repositories.next_to_sort(hidden);
-    *under_way = next.map(|one| {
-        std::thread::spawn(move || {
-            one.sort();
-            one
-        })
-    });
-    sorted.is_some() || under_way.is_some()
+    *under_way = next.map(|one| std::thread::spawn(move || one.sort()));
+    is_new || under_way.is_some()
 }
 
 struct Request {
