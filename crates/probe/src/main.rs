@@ -10,13 +10,10 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const WARM_UP_RUNS: usize = 20;
-/// Sessions that each changed a file, are not merged yet, and left a note about it.
 const SESSIONS: usize = 50;
-/// People who share the project, each with as much under way as is ever sent.
 const TEAMMATES: usize = 5;
 const SESSIONS_OF_A_TEAMMATE: usize = 10;
-/// What is added between two runs of what brings the ledger up to date. An agent has it run after
-/// every change, so this is more than there ever is.
+/// An agent has it run after every change, so this is more than there ever is.
 const EVENTS_SINCE: usize = 25;
 
 fn main() {
@@ -127,7 +124,6 @@ impl Probe {
         start.elapsed()
     }
 
-    /// Lets `pelta` itself write all it would have by now.
     fn fill(&self, home: &Path, sessions: usize) {
         for session in 0..sessions {
             let name = format!("session-{session}");
@@ -152,7 +148,6 @@ impl Probe {
         self.run(&["tend", "claude-code", "Stop"], &stop, home);
     }
 
-    /// Through a repository on this computer, which teammates have clones of.
     fn share(&self, root: &Path, home: &Path) {
         let hub = root.join("hub.git").display().to_string();
         git(root, &["init", "-q", "--bare", "-b", "main", &hub]);
@@ -196,7 +191,6 @@ impl Probe {
     }
 }
 
-/// As they are kept once GitHub said what is open: 20 files each, none of them the one changed.
 fn open_pulls(home: &Path) {
     let pulls: Vec<Value> = (0..50)
         .map(|number| {

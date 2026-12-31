@@ -21,14 +21,12 @@ use std::time::Duration;
 
 const LIMIT: Duration = Duration::from_secs(20);
 const DAY: i64 = 24 * 60 * 60;
-/// How old what is known may be, beside an agent and when it is asked for.
 const EVERY: i64 = 10 * 60;
 const FRESH: i64 = 60;
 const MOST: usize = 50;
 const PREFIX: &str = "issue-";
 /// Anyone can open an issue in a public repository. These people are of the project.
 const OF_THE_PROJECT: &[&str] = &["OWNER", "MEMBER", "COLLABORATOR"];
-/// How many of the issues in one prompt are told of.
 const MOST_NAMED: usize = 3;
 const SPOKEN_OF_AS: &[&str] = &["issue", "이슈"];
 const LABELS: &[(&str, Priority)] = &[
@@ -43,7 +41,6 @@ const LABELS: &[(&str, Priority)] = &[
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
 #[serde(default)]
 pub struct Issues {
-    /// What the person said about reading them here. Unsaid, they come with sharing.
     pub wanted: Option<bool>,
     me: String,
     me_since: i64,
@@ -51,9 +48,7 @@ pub struct Issues {
     pub tried: i64,
     pub trouble: Option<String>,
     pub mine: Vec<Issue>,
-    /// Those nobody is at, opened by people of the project.
     pub free: Vec<Issue>,
-    /// How far GitHub was told of the issues that work here is linked to.
     told: BTreeMap<String, Told>,
 }
 
@@ -70,7 +65,6 @@ pub struct Issue {
 enum Told {
     Taken,
     Closed,
-    /// The work is done, and its issue was not this person's to close.
     Left,
 }
 
@@ -85,7 +79,6 @@ pub fn number(name: &str) -> Option<u64> {
     digits.parse().ok().filter(|_| is_plain)
 }
 
-/// What work on an issue goes by here.
 pub fn id_of_work(number: u64) -> String {
     id_of(&["issue", &number.to_string()])
 }
@@ -103,7 +96,6 @@ impl Issues {
         self.wanted.unwrap_or_else(|| share::is_on(desk))
     }
 
-    /// Without those that work here or a teammate's request is linked to: they are told of as that.
     pub fn not_linked<'a>(
         of: &'a [Issue],
         ledger: &Ledger,
@@ -116,8 +108,6 @@ impl Issues {
         of.iter().filter(|issue| !is_linked(issue)).collect()
     }
 
-    /// Those among what is to be done here that the person's words name: the id to start each by, its
-    /// number and what it is. What is between them and a teammate is told of as that.
     pub fn named_in(
         &self,
         words: &str,
@@ -143,8 +133,6 @@ impl Issues {
         numbers.filter_map(to_do).take(MOST_NAMED).collect()
     }
 
-    /// Whether GitHub was told that this work is done. A part of it may be what landed, so its person
-    /// hears of that.
     pub fn is_closed(&self, work: &Work) -> bool {
         work.issue_in == self.place && self.told.get(&name_in_full(work)) == Some(&Told::Closed)
     }
@@ -156,7 +144,6 @@ impl Issues {
     }
 }
 
-/// The person's word on whether the issues of this project are read.
 pub fn turn(desk: &Desk, is_on: bool) -> Result<Issues, String> {
     desk::make_folder(&desk.at)?;
     let _alone = desk.alone("issues", LIMIT * 4)?;
@@ -179,7 +166,6 @@ pub fn beside(desks: &[Desk]) {
     exchange_where_due(desks, EVERY);
 }
 
-/// For a command that shows them.
 pub fn refresh(desks: &[Desk]) {
     exchange_where_due(desks, FRESH);
 }
@@ -252,7 +238,6 @@ fn name_in_full(work: &Work) -> String {
     format!("{}#{}", work.issue_in, work.issue)
 }
 
-/// The numbers in a person's words that may be of issues: `#12`, or `12` where they speak of an issue.
 fn numbers_in(words: &str) -> BTreeSet<u64> {
     let words = words.to_lowercase();
     let is_of_issues = SPOKEN_OF_AS.iter().any(|name| words.contains(name));
@@ -270,7 +255,6 @@ fn numbers_in(words: &str) -> BTreeSet<u64> {
         .collect()
 }
 
-/// What became of linked work that GitHub was not told.
 fn untold<'a>(ledger: &'a Ledger, issues: &Issues) -> Vec<(&'a Work, Told)> {
     let news = |work: &'a Work| {
         let now = match work.state {
@@ -290,14 +274,12 @@ fn untold<'a>(ledger: &'a Ledger, issues: &Issues) -> Vec<(&'a Work, Told)> {
     linked.filter_map(news).collect()
 }
 
-/// An open issue, and the repository it is in.
 pub struct Found {
     pub number: u64,
     pub title: String,
     pub place: String,
 }
 
-/// `None` where no open issue goes by that number.
 pub fn look(desk: &Desk, number: u64) -> Result<Option<Found>, String> {
     let hub = Hub::of(desk)?;
     let issue = match hub.look(number) {
@@ -311,7 +293,6 @@ pub fn look(desk: &Desk, number: u64) -> Result<Option<Found>, String> {
     }))
 }
 
-/// Makes an issue of something kept for later or put to someone.
 pub fn make(desk: &Desk, title: &str, priority: Priority) -> Result<Found, String> {
     let hub = Hub::of(desk)?;
     let mut issue = json!({ "title": title });
@@ -340,7 +321,6 @@ fn in_words(priority: Priority) -> Option<&'static str> {
     }
 }
 
-/// A folder that this project is in.
 pub fn checkout_of(desk: &Desk) -> Option<Checkout> {
     let ledger = desk.ledger();
     let mut folders = ledger.work.iter().rev().map(|work| &work.folder);
@@ -353,7 +333,6 @@ pub fn checkout_of(desk: &Desk) -> Option<Checkout> {
         })
 }
 
-/// One repository on GitHub.
 pub(super) struct Hub {
     pub(super) place: String,
     /// Where `gh` runs, so that no setting of the repository has a part in it.
@@ -422,7 +401,7 @@ impl Hub {
             .collect())
     }
 
-    /// The issue, unless it is closed or a pull request, which goes by a number of the same row.
+    /// Issues and pull requests are numbered in one row.
     fn look(&self, number: u64) -> Result<Option<Value>, String> {
         let issue = self.asks("GET", &self.path(&format!("/issues/{number}")), None)?;
         let is_open = issue["state"] == "open" && issue.get("pull_request").is_none();
@@ -441,7 +420,6 @@ impl Hub {
         Ok(())
     }
 
-    /// Leaves it to whoever has it now.
     fn close(&self, number: u64, me: &str) -> Result<bool, String> {
         let is_mine = |issue: Value| {
             let who = issue["assignees"].as_array().into_iter().flatten();
@@ -456,7 +434,6 @@ impl Hub {
         self.asks("PATCH", &path, Some(&how)).map(|_| true)
     }
 
-    /// The repository's own field for a priority, with the option that says this one.
     fn priority_field(&self, priority: Priority) -> Option<Value> {
         let (owner, _) = self.place.split_once('/')?;
         let fields = self

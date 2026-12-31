@@ -57,7 +57,6 @@ const SHORTEST_VALUE: usize = 8;
 /// A shorter value of letters alone is likely to be one too: `production`, `postgres`.
 const SHORTEST_OF_LETTERS: usize = 16;
 
-/// What is secret in one project besides what looks it anywhere.
 #[derive(Default)]
 pub struct Secrets {
     values: Vec<String>,
@@ -83,8 +82,6 @@ impl Secrets {
         Secrets { values }
     }
 
-    /// The same words on one line without what looks secret, and with whole paths cut to the file
-    /// they name.
     pub fn hide(&self, text: &str) -> String {
         let text = self
             .values
@@ -136,7 +133,6 @@ fn values_in(env: &str) -> Vec<String> {
         .collect()
 }
 
-/// A value of an `.env` file without its quotes or the comment behind it.
 fn without_its_dress(value: &str) -> &str {
     let value = value.trim();
     for quote in ['"', '\''] {
@@ -150,7 +146,6 @@ fn without_its_dress(value: &str) -> &str {
     value.split(" #").next().unwrap_or_default().trim_end()
 }
 
-/// The value itself when one of its parts mixes letters and digits as no word does.
 fn random_part(value: &str) -> Option<&str> {
     value
         .split(|c: char| !c.is_ascii_alphanumeric())
@@ -168,19 +163,14 @@ fn password_in(address: &str) -> Option<&str> {
     sign_in.split_once(':').map(|(_, password)| password)
 }
 
-/// What the words so far say about the next one.
 #[derive(PartialEq)]
 enum Before {
     Nothing,
-    /// The name of a secret. Its value may follow a sign or a verb.
     Name,
-    /// Whatever comes now is the value.
     Value,
-    /// The value comes now, or the sentence just goes on.
     MaybeValue,
 }
 
-/// A flag of a command whose value is a secret. `None` for any other word.
 fn flag(word: &str, is_signing_in: bool) -> Option<(&str, Before)> {
     if is_signing_in && !word.starts_with("--") {
         match word.strip_prefix("-p") {

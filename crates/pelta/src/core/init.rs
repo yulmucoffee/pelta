@@ -1,5 +1,3 @@
-//! Connecting agents: puts Pelta's hooks where each agent keeps its own, and touches nothing else there.
-
 use super::agent::{self, Agent};
 use super::checkout::Checkout;
 use super::desk;
@@ -10,10 +8,9 @@ use std::path::PathBuf;
 #[derive(Default)]
 pub struct Choice<'a> {
     pub only: Option<&'a str>,
-    /// Stands in for that agent's own file, wherever it would be.
     pub file: Option<&'a str>,
     pub remove: bool,
-    /// Only agents that already are connected, so that an update brings back none a person took out.
+    /// So that an update brings back none a person took out.
     pub connected: bool,
 }
 
@@ -88,7 +85,6 @@ pub fn init(choice: Choice) -> Result<String, String> {
     Ok(lines.join("\n"))
 }
 
-/// For agents that have no hooks: four lines in the file they read, in the project around here.
 pub fn guide(remove: bool) -> Result<String, String> {
     let here = std::env::current_dir().map_err(|e| e.to_string())?;
     let checkout = Checkout::around(&here)
@@ -116,7 +112,6 @@ fn chosen(only: Option<&str>) -> Result<Vec<&'static dyn Agent>, String> {
     }
 }
 
-/// Whether this agent is on this computer, and whether Pelta's hooks are in its file.
 pub fn link(agent: &dyn Agent) -> &'static str {
     let is_here = agent.folder().is_some_and(|dir| dir.is_dir());
     match agent.file().filter(|_| is_here) {

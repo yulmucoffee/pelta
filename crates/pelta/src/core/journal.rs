@@ -8,7 +8,6 @@ use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-/// More than this is read only by `tend`. A hook then goes by the latest of it.
 const MOST_TO_CATCH_UP: u64 = 256 * 1024;
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
@@ -17,15 +16,12 @@ pub struct Line {
     pub at: i64,
     pub agent: String,
     pub session: String,
-    /// The model it ran on, or nothing for one of the agent's own. `None` where that is not known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    /// The checkout it happened in. Empty where the event names none.
     #[serde(skip_serializing_if = "is_empty")]
     pub folder: PathBuf,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub branch: String,
-    /// What this session was told at that moment, so that it is told once.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub told: Vec<String>,
     pub what: What,
@@ -38,24 +34,20 @@ fn is_empty(path: &Path) -> bool {
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
 #[serde(rename_all = "kebab-case")]
 pub enum What {
-    /// Only told something.
     #[default]
     Told,
     Prompted,
-    /// About to change these files.
     Touching(Vec<String>),
     Ran {
         command: String,
         passed: bool,
         error: String,
     },
-    /// The turn is over, with how the answer began.
     Ended(String),
     Goal {
         goal: String,
         topic: String,
         blocked: Option<String>,
-        /// It is for work in other projects as well.
         #[serde(default)]
         is_across: bool,
     },
@@ -65,7 +57,6 @@ pub enum What {
         line: String,
     },
     Unlearned(String),
-    /// Kept for later, or put to another agent or a teammate.
     Kept {
         id: String,
         goal: String,
@@ -78,14 +69,11 @@ pub enum What {
         #[serde(default, skip_serializing_if = "Priority::is_unsaid")]
         priority: Priority,
     },
-    /// This session takes it on.
     Taken(String),
-    /// The same of an issue that nothing here was linked to yet.
     Picked {
         id: String,
         issue: u64,
     },
-    /// The same of something that was kept for later in another project.
     Brought {
         id: String,
         goal: String,
@@ -93,13 +81,9 @@ pub enum What {
         priority: Priority,
         from: Beside,
     },
-    /// It was begun in another project, and is kept there now.
     Moved(String),
-    /// These are one project with this.
     Joined(Vec<Beside>),
-    /// These are not, whatever the work looks like.
     Parted(Vec<Beside>),
-    /// The person had this issue made for it, or named it. `place` is the repository it is in.
     Linked {
         id: String,
         issue: u64,
@@ -108,11 +92,9 @@ pub enum What {
     Answered {
         id: String,
         answer: String,
-        /// The teammate it came from, where one was asked.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         by: String,
     },
-    /// Not to be done after all.
     Crossed(String),
 }
 
@@ -129,8 +111,7 @@ pub fn add(journal: &Path, line: &Line) -> Result<(), String> {
         .map_err(|e| format!("cannot write {}: {e}", journal.display()))
 }
 
-/// The lines after a place in it, and the place after them. A line someone is still writing is left
-/// for the next time.
+/// A line someone is still writing is left for the next time.
 pub fn read(journal: &Path, from: u64, is_everything_wanted: bool) -> (Vec<Line>, u64) {
     let nothing = (Vec::new(), from);
     let Ok(mut file) = File::open(journal) else {

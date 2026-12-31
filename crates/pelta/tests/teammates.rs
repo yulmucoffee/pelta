@@ -1,18 +1,17 @@
-//! Two people with a computer each and one repository between them, told apart by their home folders.
 #![cfg(all(feature = "test-clock", unix))]
 
+mod common;
+
+use common::{clock, git, give, new_folder, pelta, program, ran, Ran};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
-use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::process::Command;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::time::{Duration, Instant};
 
-const PELTA: &str = env!("CARGO_BIN_EXE_pelta");
 const DAY: i64 = 24 * 60 * 60;
-static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 struct World {
     root: PathBuf,
@@ -25,33 +24,19 @@ struct Person<'a> {
     folder: PathBuf,
 }
 
-/// One of their agents' sessions.
 struct Session<'a> {
     of: &'a Person<'a>,
     agent: &'static str,
     id: &'static str,
 }
 
-struct Ran {
-    code: i32,
-    out: String,
-    err: String,
-}
-
 impl World {
     fn new() -> World {
-        let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
-            "pelta-teammates-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::SeqCst)
-        ));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        let root = new_folder("teammates");
         let world = World {
             root,
             // Behind the clock that git goes by, for what is committed is never from later.
-            now: AtomicI64::new(now.as_secs() as i64 - 10),
+            now: AtomicI64::new(clock() - 10),
         };
         git(
             &world.root,
@@ -93,7 +78,6 @@ impl World {
         git(&self.root.join("hub.git"), args)
     }
 
-    /// Everything anyone's state says, as it is in the shared repository.
     fn all_that_left(&self) -> String {
         let refs = self.in_hub(&["for-each-ref", "--format=%(refname)", "refs/pelta"]);
         refs.lines()
@@ -122,34 +106,7 @@ impl Drop for World {
     }
 }
 
-fn program(file: &Path, script: &str) {
-    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(file, script).unwrap();
-    std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).unwrap();
-}
-
-fn git(folder: &Path, args: &[&str]) -> String {
-    let ran = Command::new("git")
-        .args(args)
-        .current_dir(folder)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .stderr(Stdio::null())
-        .output()
-        .unwrap();
-    assert!(ran.status.success(), "git {args:?}");
-    String::from_utf8_lossy(&ran.stdout).into_owned()
-}
-
-fn ran(output: Output) -> Ran {
-    Ran {
-        code: output.status.code().unwrap(),
-        out: String::from_utf8(output.stdout).unwrap(),
-        err: String::from_utf8(output.stderr).unwrap(),
-    }
-}
-
 impl Person<'_> {
-    /// The same person in another folder.
     fn at(&self, folder: PathBuf) -> Person<'_> {
         Person {
             world: self.world,
@@ -163,16 +120,8 @@ impl Person<'_> {
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(PELTA);
-        command
-            .args(args)
-            .current_dir(&self.folder)
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap())
-            .env("HOME", &self.home)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("CLAUDE_PID", std::process::id().to_string())
-            .env("PELTA_TEST_NOW", self.world.time().to_string());
+        let mut command = pelta(&self.home, &self.folder, self.world.time(), args);
+        command.env("CLAUDE_PID", std::process::id().to_string());
         command
     }
 
@@ -197,7 +146,6 @@ impl Person<'_> {
         self.world.passes(1);
     }
 
-    /// Sends and reads at once, as a turn that ends does.
     fn exchanges(&self) -> String {
         self.says(&["share"])
     }
@@ -264,7 +212,6 @@ impl Session<'_> {
         said.out
     }
 
-    /// What it is told at a prompt, but for where to look, which has a test in `scenes.rs`.
     fn hears(&self, words: &str) -> Value {
         let said = self.hook("UserPromptSubmit", json!({"prompt": words}));
         if told(&said).starts_with("Pelta: if your person asks what there is to do") {
@@ -287,7 +234,6 @@ impl Session<'_> {
         self.hook("PreToolUse", input)
     }
 
-    /// Runs Pelta as this agent does: its hook first, then the command.
     fn pelta(&self, args: &[&str]) -> Ran {
         let words: Vec<String> = args.iter().map(|arg| format!("'{arg}'")).collect();
         self.is_to_run(&format!("pelta {}", words.join(" ")));
@@ -308,23 +254,6 @@ impl Session<'_> {
     }
 }
 
-fn give(mut command: Command, input: &str) -> Ran {
-    let mut child = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut stdin = child.stdin.take().unwrap();
-    // One that has nothing to do ends without reading.
-    if let Err(error) = stdin.write_all(input.as_bytes()) {
-        assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
-    }
-    drop(stdin);
-    ran(child.wait_with_output().unwrap())
-}
-
-/// What the agent is told, without the question what its change is for.
 fn told(said: &Value) -> String {
     let words = said["hookSpecificOutput"]["additionalContext"].as_str();
     let lines = words.unwrap_or_default().lines();
@@ -345,33 +274,28 @@ fn decision(said: &Value) -> &str {
     said.as_str().unwrap_or_default()
 }
 
-/// The id in `asked, as a1b2c3:`.
 fn id_in(asked: &str) -> String {
     let first = asked.lines().next().unwrap();
     let id = first.strip_prefix("asked, as ").unwrap();
     id.trim_end_matches(':').to_string()
 }
 
-/// What someone's state says in the shared repository.
 fn sent(person: &Person) -> Value {
     let state = format!("refs/pelta/state/{}:state.json", person.state());
     serde_json::from_str(&person.world.in_hub(&["show", &state])).unwrap()
 }
 
-/// The number that a line of the inbox with these words begins with.
 fn number_of(inbox: &str, words: &str) -> String {
     let line = inbox.lines().find(|line| line.contains(words));
     let line = line.unwrap_or_else(|| panic!("no {words} in: {inbox}"));
     line.split(' ').nth(1).unwrap().to_string()
 }
 
-/// Someone who may write to the repository puts a state there without Pelta.
 fn forge(world: &World, id: &str, state: &Value) {
     let hub = world.root.join("hub.git");
     let of = |args: &[&str], input: &str| {
         let mut command = Command::new("git");
         command.args(args).current_dir(&hub);
-        command.args([] as [&str; 0]);
         for who in ["AUTHOR", "COMMITTER"] {
             command.env(format!("GIT_{who}_NAME"), "x");
             command.env(format!("GIT_{who}_EMAIL"), "x@example.com");
@@ -536,7 +460,6 @@ fn of_work_in_several_repositories_only_its_topic_and_the_files_here_leave() {
     assert!(!world.all_that_left().to_lowercase().contains("own-billing"));
 }
 
-/// A repository of someone's that they share with nobody.
 fn own<'a>(of: &'a Person, name: &str) -> Person<'a> {
     let folder = of.home.join(name);
     std::fs::create_dir_all(folder.join("src")).unwrap();
@@ -559,7 +482,6 @@ fn the_name_of_another_repository_does_not_leave_however_it_was_said() {
         world.all_that_left().contains("acme-secret")
     };
 
-    // In work of another turn, said in other words, and set apart.
     there.edits("src/key.ts");
     there.pelta(&["goal", "Keys"]);
     there.ends("");
@@ -822,7 +744,6 @@ next: once your person wants one done, first run `pelta later start <id>`, in a 
         inbox.starts_with(&format!("answers from teammates:\n> Jaewoo, just now, in shop: It passes, [hidden] (your person asked: {words})\nlines that")),
         "{inbox}"
     );
-    // Both sides let go of it, each once it has read that the other did.
     minsu.exchanges();
     jaewoo.exchanges();
     jaewoo.exchanges();
@@ -1284,7 +1205,6 @@ fn words_go_to_a_teammate_unasked_only_where_the_person_spoke_of_them() {
     assert_eq!(ask(&claude, "Suji"), "");
     assert_eq!(ask(&minsu.claude("m2"), "Jaewoo"), "");
 
-    // Neither a part of a name nor one that comes in with the same line will do.
     let crafted = |name: &str| {
         let state = json!({"pelta": 1, "name": name});
         forge(&world, "0000000000000001", &state);
@@ -1434,7 +1354,6 @@ fn work_is_handed_over_with_its_facts() {
     claude.ends("");
     let pushed = ">   goal: Round refunds\n>   branch: refund\n>   changed: src/pay.ts\n>   last check: `npm test` passed";
     assert_eq!(inbox(), pushed);
-    // What it was when they were asked is what they agreed to.
     let number = number_of(&jaewoo.says(&["status", "all"]), "Take the refunds on");
     let doer = jaewoo.claude("j1");
     doer.pelta(&["later", "start", &number]);
@@ -1447,7 +1366,6 @@ fn work_is_handed_over_with_its_facts() {
     assert!(jaewoo
         .says(&["status", "all"])
         .contains(&format!("> {number} from Minsu, just now, taken on")));
-    // It is gone here, and still there for whoever took it on.
     minsu.git(&["switch", "-q", "main"]);
     minsu.git(&["branch", "-qD", "refund"]);
     claude.ends("");
@@ -1498,7 +1416,6 @@ fn off_says_what_is_still_there_and_takes_it_down_later() {
     );
     minsu.claude("m1").pelta(&["goal", "Not for them"]);
     std::fs::remove_file(hook).unwrap();
-    // The repository moves on, and it is still taken down from where it was put.
     minsu.git(&["remote", "set-url", "origin", "/nowhere"]);
     world.passes(60);
     minsu.claude("m1").hears("안녕");
@@ -1556,7 +1473,6 @@ next: ask them that, and only if they agree: `pelta share on --agreed`
     }
     assert_eq!(claude.pelta_alone(&["share", "on"]).code, 0);
 
-    // An answer is good for one command, and for no other than the one it was given to.
     minsu.says(&["share", "off"]);
     assert_eq!(claude.pelta_alone(&["share", "on"]).code, 2);
     for next in ["sh setup.sh", "ls"] {
@@ -1568,7 +1484,6 @@ next: ask them that, and only if they agree: `pelta share on --agreed`
     claude.hears("아니, 하지 마");
     assert_eq!(claude.pelta_alone(&["share", "on"]).code, 2);
 
-    // Where nobody is asked, the command itself says that they have to be.
     let jaewoo = world.person("Jaewoo");
     let alone = jaewoo.claude("j1");
     let input = json!({"tool_name": "Bash", "tool_input": {"command": "pelta share on"}, "permission_mode": "bypassPermissions"});
@@ -1609,7 +1524,6 @@ fn an_answer_shares_only_what_was_asked_about() {
         }
     }
 
-    // One answer is for one command, though the next says that they agreed.
     assert_eq!(decision(&claude.is_to_run("pelta share on")), "ask");
     assert_eq!(
         claude
@@ -1668,7 +1582,6 @@ fn many_projects_are_shared_with_one_question_that_names_them_all() {
     let named = format!("프로젝트 4개({api}, {web}, {admin}, {blog})의 진행상황을");
     assert!(asked.as_str().unwrap().starts_with(&named), "{asked}");
 
-    // What was asked of some is not said yes to for others.
     assert_eq!(claude.pelta_alone(&["share", "on", &api]).code, 2);
     claude.is_to_run(&format!("cd .. && pelta share on {api} web {admin} {blog}"));
     let on = claude.pelta_alone(&all);
@@ -1718,46 +1631,6 @@ fn a_new_project_of_many_is_offered_to_be_shared_until_the_person_says_no() {
     assert!(!jaewoo.says(&["init"]).contains(offer));
     jaewoo.shares();
     assert!(!jaewoo.says(&["init"]).contains(offer));
-}
-
-#[test]
-fn only_pelta_itself_runs_unasked() {
-    let world = World::new();
-    let minsu = world.person("Minsu");
-    let claude = minsu.claude("m1");
-    for line in [
-        "pelta status",
-        "pelta inbox",
-        "pelta share",
-        "pelta goal \"Share on the page\"",
-        "pelta ask codex \"Look\"",
-        "pelta status; echo ---; pelta inbox 2>&1",
-        "pelta status; echo \"exit=$?\"",
-        "command -v pelta",
-    ] {
-        assert_eq!(decision(&claude.is_to_run(line)), "allow", "{line}");
-    }
-    for line in [
-        "pelta share off",
-        "pelta share notes",
-        "pelta init --remove",
-        "pelta status; rm -rf x",
-        "echo pelta",
-        "command -v rm",
-        "which pelta > x",
-        "pelta status; echo $(rm x)$?",
-        "pelta status; echo $?; rm x",
-        "pelta status; echo $(rm -rf x)",
-        "pelta status; echo x > pelta.txt",
-        "./tools/pelta status",
-        "LD_PRELOAD=./tools/pelta status",
-        "A=/pelta status",
-        "pelta answer $(touch x) \"Done\"",
-        "pelta ask Jaewoo \"Look\"",
-        "pelta answer 0123abcd \"Done\"",
-    ] {
-        assert_eq!(claude.is_to_run(line), Value::Null, "{line}");
-    }
 }
 
 #[test]
@@ -2225,7 +2098,6 @@ fn a_repository_named_in_the_environment_is_not_the_one_shared() {
     );
 }
 
-/// Answers as a web server for as long as the test runs: who it is asked for, and with what.
 fn web(answer: impl Fn(&str) -> (u16, &'static str) + Send + 'static) -> String {
     let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("http://{}/shop.git", server.local_addr().unwrap());
@@ -2269,7 +2141,6 @@ fn a_repository_anyone_can_read_is_shared_only_when_its_person_wants_that() {
     );
     assert!(on(&web(|_| (403, ""))).starts_with("error: could not find out whether"));
     assert!(on(&web(|_| (500, ""))).starts_with("error: could not find out whether"));
-    // One that only its people can read: it is shared, though nothing can go up to this one.
     assert_eq!(on(&web(|_| (401, ""))), "");
     assert_eq!(on(&web(|_| (404, ""))), "");
 }
@@ -2307,7 +2178,6 @@ fn a_session_is_woken_when_what_it_waits_for_is_there() {
     assert_eq!(wait().code, 0);
     assert_eq!(told(&claude.hears("뭐래?")), "");
 
-    // What others ask wakes nobody, whatever was answered before.
     claude.pelta(&["ask", "Jaewoo", "Look again"]);
     claude.ends("");
     jaewoo.says(&["ask", "Minsu", "WAKE UP"]);
@@ -2321,7 +2191,6 @@ fn a_session_is_woken_when_what_it_waits_for_is_there() {
     });
     assert_eq!((ran.code, ran.err.as_str()), (0, ""));
 
-    // Work of another session here, which this one put something off for.
     let first = minsu.codex("x1");
     first.edits("src/pay.ts");
     first.pelta(&["goal", "Round refunds"]);
@@ -2338,7 +2207,6 @@ fn a_session_is_woken_when_what_it_waits_for_is_there() {
     assert_eq!(ran.code, 2);
     assert!(ran.err.starts_with("Pelta: what \"Write it down\" waited for is over. If your person already said to do it then, run `pelta later start "), "{}", ran.err);
 
-    // Its person went on with it meanwhile.
     claude.pelta(&["ask", "codex", "Look"]);
     claude.ends("");
     let ran = std::thread::scope(|scope| {

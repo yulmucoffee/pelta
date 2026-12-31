@@ -1,6 +1,3 @@
-//! The hooks Claude Code, Codex and Grok all have: the same events, written in a JSON file under a
-//! `hooks` key, each receiving and answering in JSON with the same field names.
-
 use crate::core::agent::{Event, Moment, Reply};
 use serde_json::{json, Map, Value};
 use std::fs::File;
@@ -12,16 +9,12 @@ use std::time::Duration;
 /// and Codex warns its person of more at the end of a session.
 const PATIENCE: u32 = 3;
 
-/// How long one that wakes the agent may wait before it does, in seconds.
 const WAKING: u32 = 8 * 60 * 60;
 
-/// How long a command is taken to have run where the agent does not say.
 const UNTOLD: Duration = Duration::from_secs(2);
 
-/// How much of a transcript is read. A long session's is many megabytes.
 const END_OF_TRANSCRIPT: u64 = 64 * 1024;
 
-/// One thing an agent runs at one of its events.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct Entry {
     event: &'static str,
@@ -32,9 +25,7 @@ pub struct Entry {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 enum How {
     InFront,
-    /// The agent goes on without waiting for it.
     Beside,
-    /// The same, and it wakes the agent when it has something to say.
     Waking,
 }
 
@@ -85,20 +76,17 @@ pub const EVERY_AGENT: &[Entry] = &[
     hook("Stop", None).beside(),
     hook("SessionEnd", None),
 ];
-/// For an agent that has an event of its own for a command that failed.
 pub const TOLD_OF_FAILURES: &[Entry] = &[
     hook("PostToolUseFailure", Some("Bash")),
     hook("PostToolUseFailure", Some("Bash")).beside(),
 ];
 
-/// For an agent that a hook it left running can wake.
 pub const WOKEN: &[Entry] = &[Entry {
     event: "Stop",
     tools: None,
     how: How::Waking,
 }];
 
-/// Where one agent keeps its hooks, and which.
 pub struct Hooks {
     pub id: &'static str,
     pub entries: &'static [&'static [Entry]],
@@ -117,7 +105,6 @@ impl Hooks {
         change(file, self, None)
     }
 
-    /// For a file that is Pelta's alone.
     pub fn remove(&self, file: &Path) -> Result<(), String> {
         self.disconnect(file)?;
         if read_file(file)? == json!({}) && file.exists() {
@@ -131,7 +118,6 @@ impl Hooks {
         read_file(file).is_ok_and(|settings| !self.found(&settings).is_empty())
     }
 
-    /// True when the file holds exactly the entries `connect` would write.
     pub fn is_current(&self, file: &Path) -> bool {
         read_file(file).is_ok_and(|settings| {
             let mut wanted: Vec<_> = self
@@ -145,7 +131,6 @@ impl Hooks {
         })
     }
 
-    /// Pelta's own entries in a settings file.
     fn found<'a>(&self, settings: &'a Value) -> Vec<(&'a str, Option<&'a str>, How)> {
         let events = settings.get("hooks").and_then(Value::as_object);
         events
@@ -164,7 +149,6 @@ impl Hooks {
     }
 }
 
-/// Claude Code's settings say which plugins are on. Whichever marketplace it came from counts.
 pub fn has_the_plugin(file: &Path) -> bool {
     read_file(file).is_ok_and(|settings| {
         let plugins = settings.get("enabledPlugins").and_then(Value::as_object);
@@ -221,7 +205,6 @@ pub fn read<'a>(event: &str, input: &'a Value) -> Option<Event<'a>> {
     })
 }
 
-/// The latest that `find` sees in the lines at the end of the session's transcript.
 pub fn last_in_transcript(input: &Value, find: impl Fn(&Value) -> Option<&str>) -> Option<String> {
     let file = input
         .get("transcript_path")
@@ -238,7 +221,6 @@ pub fn last_in_transcript(input: &Value, find: impl Fn(&Value) -> Option<&str>) 
     })
 }
 
-/// What a command printed: some agents hand it over as it is, others in parts.
 fn output(input: &Value) -> String {
     let printed = [
         "/tool_response",
@@ -258,7 +240,6 @@ fn exit_code(input: &Value) -> Option<i64> {
     input.pointer("/tool_response/exit_code")?.as_i64()
 }
 
-/// The files a tool changes: one it names, or those a patch names line by line.
 fn files(input: &Value) -> Vec<&str> {
     let given = |name: &str| input.pointer(name).and_then(Value::as_str);
     if let Some(file) = given("/tool_input/file_path").or(given("/tool_input/notebook_path")) {
@@ -282,10 +263,8 @@ fn files(input: &Value) -> Vec<&str> {
         .collect()
 }
 
-/// What an agent lets a hook do besides telling it something.
 #[derive(PartialEq)]
 pub enum Can {
-    /// Let a command run without a question to the person, or have them asked.
     DecideOnCommands,
     OnlyTell,
 }
@@ -395,7 +374,6 @@ fn is_ours(group: &Value, id: &str) -> bool {
     })
 }
 
-/// Takes Pelta's hooks out, and with a program puts today's in. Everything else stays as it was.
 fn edit(root: &mut Map<String, Value>, ours: &Hooks, exe: Option<&str>) {
     let hooks = root.entry("hooks").or_insert_with(|| json!({}));
     let Some(hooks) = hooks.as_object_mut() else {
@@ -496,7 +474,6 @@ mod tests {
         std::fs::remove_file(file).unwrap();
     }
 
-    /// The plugin names no program: it runs the one on this computer, wherever that is.
     fn in_the_plugin(hooks: &Hooks) -> Value {
         const NONE_HERE: &str = r#"echo '{"systemMessage":"Pelta: one step is left. Tell your agent: Install Pelta (Pelta 설치해줘)"}'"#;
         let mut root = Map::new();

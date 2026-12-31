@@ -13,7 +13,6 @@ use std::path::PathBuf;
 const EVERY: i64 = 10 * 60;
 /// One that is over seldom opens again.
 const EVERY_WHEN_OVER: i64 = 24 * 60 * 60;
-/// How long before or after it was closed what took its place was merged.
 const REPLACED_WITHIN: i64 = 60 * 60;
 const MOST: usize = 20;
 const MOST_FAILURES: usize = 3;
@@ -22,13 +21,11 @@ const KEPT: i64 = 90 * 24 * 60 * 60;
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
 #[serde(rename_all = "kebab-case")]
 pub enum Fate {
-    /// Open, or there never was one, or the branch went on after it.
     #[default]
     Open,
     Closed {
         at: i64,
     },
-    /// By this pull request, which may be another one that took its place.
     Merged {
         at: i64,
         number: u64,
@@ -38,17 +35,14 @@ pub enum Fate {
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
 #[serde(default)]
 struct Branch {
-    /// Its last commit when this was asked. It has to be asked again for another one.
     tip: String,
     asked: i64,
     fate: Fate,
 }
 
-/// By repository and branch.
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
 pub struct Pulls(BTreeMap<String, BTreeMap<String, Branch>>);
 
-/// A branch that seems to wait, in a repository named `owner/name`.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct Waiting {
     pub place: String,
@@ -81,7 +75,6 @@ impl Pulls {
         (branch.tip == of.tip).then_some(branch)
     }
 
-    /// Those to ask about now.
     pub fn due(&self, mut waiting: Vec<Waiting>) -> Vec<Waiting> {
         waiting.retain(|one| {
             self.of(one).is_none_or(|branch| {
@@ -96,8 +89,6 @@ impl Pulls {
         waiting
     }
 
-    /// Asks GitHub, which takes a while. One it has no answer for does not keep the others from
-    /// theirs, but after a few it is left alone.
     pub fn ask(&mut self, waiting: &[Waiting]) -> Result<(), String> {
         let mut failures = Vec::new();
         for one in waiting {
@@ -192,7 +183,6 @@ fn in_an_address(branch: &str) -> String {
     address
 }
 
-/// Seconds since 1970, of a time as GitHub writes it: `2026-12-30T10:13:08Z`.
 pub fn time(said: &Value) -> Option<i64> {
     let said = said.as_str()?.strip_suffix('Z')?;
     let parts: Vec<i64> = said

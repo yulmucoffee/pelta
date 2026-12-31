@@ -1,21 +1,15 @@
-//! What each task was about, in a word: the topic its agent gave it, or else the folder it changed most.
-//!
-//! A project gets a handful of topics however many tasks it has. The folders are chosen by where the
-//! tasks went, going deeper only where most of them are, so that no topic swallows the others.
+//! The folders are chosen by where the tasks went, going deeper only where most of them are, so
+//! that no topic swallows the others.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 const MOST: usize = 7;
-/// A topic that holds more than this share of the tasks is looked into for smaller ones, if it has
-/// more than a few.
 const TOO_MUCH: f64 = 0.25;
 const FEW: usize = 3;
-/// Folders that say how code is laid out and not what it is about.
 const LAYOUT: &[&str] = &[
     "app", "apps", "crates", "lib", "main", "packages", "pkg", "source", "src",
 ];
 
-/// The folder of every task, given the files each one changed. Empty where only the top of the project was.
 pub fn folders(tasks: &[Vec<&str>]) -> Vec<String> {
     let mut chosen = vec![""];
     // No folder is chosen twice, so this ends whatever the tasks are.
@@ -43,7 +37,6 @@ pub fn folders(tasks: &[Vec<&str>]) -> Vec<String> {
             let mut inside: BTreeMap<&str, usize> = BTreeMap::new();
             for (files, _) in tasks.iter().zip(&homes).filter(|(_, home)| *home == folder) {
                 let child = most(files.iter().filter_map(|file| child(file, folder)));
-                // A task spread over many folders stays where it is.
                 let would_move =
                     |child: &&str| home(files, &[&chosen[..], &[*child]].concat()) == *child;
                 if let Some(child) = child.filter(would_move) {
@@ -68,7 +61,6 @@ pub fn folders(tasks: &[Vec<&str>]) -> Vec<String> {
     }
 }
 
-/// Where most of a task's files are. A file at the top of a project belongs to every kind of work.
 fn home<'a>(files: &[&str], chosen: &[&'a str]) -> &'a str {
     let folder = |file: &&str| {
         chosen
@@ -87,7 +79,6 @@ fn is_in(file: &str, folder: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('/'))
 }
 
-/// The folder one step further down toward a file.
 fn child<'a>(file: &'a str, folder: &str) -> Option<&'a str> {
     if !is_in(file, folder) {
         return None;
@@ -109,7 +100,6 @@ fn most<'a>(names: impl Iterator<Item = &'a str>) -> Option<&'a str> {
         .map(|(name, _)| name)
 }
 
-/// The last folder that says something. Two that would be called the same keep one more before it.
 fn names(folders: &[&str]) -> Vec<String> {
     let telling = |folder: &str| -> Vec<String> {
         let all: Vec<&str> = folder.split('/').collect();

@@ -20,9 +20,7 @@ use std::time::{Duration, Instant};
 const REFS: &str = "refs/pelta/state/";
 const FILE: &str = "state.json";
 const OBJECTS: &str = "objects.";
-/// How long one exchange with the other side may take.
 const LIMIT: Duration = Duration::from_secs(20);
-/// How long one person's state may take, when they could not all be had at once.
 const LIMIT_FOR_ONE: Duration = Duration::from_secs(5);
 const MOST_BYTES: u64 = 256 * 1024;
 
@@ -34,7 +32,6 @@ pub struct Courier {
     theirs: PathBuf,
 }
 
-/// Removes what an exchange that was stopped midway left behind.
 pub fn sweep(desk: &Path) {
     for entry in std::fs::read_dir(desk).into_iter().flatten().flatten() {
         if entry.file_name().to_string_lossy().starts_with(OBJECTS) {
@@ -50,7 +47,6 @@ impl Drop for Courier {
 }
 
 impl Courier {
-    /// `None` when the repository is shared with nobody: it has no remote.
     pub fn new(checkout: &Checkout, desk: &Path) -> Option<Courier> {
         let remote = git::remote(&checkout.folder)?;
         let address = git::address(&checkout.folder, &remote)?;
@@ -124,7 +120,6 @@ impl Courier {
         .map(|_| ())
     }
 
-    /// A commit that holds this state, here only until it is sent.
     pub fn write(&self, state: &[u8]) -> Result<String, String> {
         let blob = self.made(&["hash-object", "-w", "--stdin"], state)?;
         let tree = self.made(
@@ -157,7 +152,6 @@ impl Courier {
         Ok(())
     }
 
-    /// Everyone's id, and the commit their state is at.
     pub fn list(&self) -> Result<BTreeMap<String, String>, String> {
         let out = self.made(
             &["ls-remote", "--refs", &self.remote, &format!("{REFS}*")],
@@ -172,12 +166,10 @@ impl Courier {
             .collect())
     }
 
-    /// Brings the states of these people here, to be read with `open`.
     pub fn fetch<'a>(&self, ids: impl Iterator<Item = &'a String>) -> Result<(), String> {
         self.fetch_within(LIMIT, ids)
     }
 
-    /// One whose state is too large to come in time fails alone.
     pub fn fetch_one(&self, id: &String) -> Result<(), String> {
         self.fetch_within(LIMIT_FOR_ONE, std::iter::once(id))
     }
@@ -219,8 +211,6 @@ pub enum Readers {
     Unknown,
 }
 
-/// Whether someone who is not signed in can read the repository at this address: found by asking
-/// for it without the person's sign-in. `nowhere` is a folder with no settings of theirs in it.
 pub fn readers(address: &str, nowhere: &Path) -> Readers {
     let Some(place) = place(address) else {
         let is_a_folder = address.starts_with("file://") || !address.contains("://");
@@ -263,14 +253,12 @@ pub fn readers(address: &str, nowhere: &Path) -> Readers {
 
 #[derive(Debug, PartialEq)]
 struct Place {
-    /// As the address has it, and empty where it is written `host:path`.
     scheme: String,
     host: String,
     port: Option<String>,
     path: String,
 }
 
-/// `None` for a folder on this computer.
 fn place(address: &str) -> Option<Place> {
     let address = address.split(['?', '#']).next()?;
     let (scheme, host, path) = match address.split_once("://") {
@@ -300,7 +288,6 @@ fn place(address: &str) -> Option<Place> {
 }
 
 impl Place {
-    /// Where to ask for it as anyone would, and whether a refusal there is about this repository.
     fn on_the_web(&self) -> Option<(String, bool)> {
         if ["http", "https"].contains(&self.scheme.as_str()) {
             let port = self
@@ -346,7 +333,6 @@ impl Place {
     }
 }
 
-/// An address as people say it, with no sign-in that may be written in it.
 pub fn shown(address: &str) -> String {
     match place(address) {
         Some(place) => {
@@ -364,7 +350,6 @@ pub fn shown(address: &str) -> String {
     }
 }
 
-/// The `owner/name` of a repository on GitHub, however its address is written.
 pub fn on_github(address: &str) -> Option<String> {
     let (web, _) = place(address)?.on_the_web()?;
     let path = web.strip_prefix("https://github.com/")?;
@@ -429,7 +414,6 @@ fn read_aside(mut from: impl Read + Send + 'static) -> std::thread::JoinHandle<V
     })
 }
 
-/// The line of git's complaint that says the most, without a sign-in an address in it may carry.
 fn said(complaint: &str) -> String {
     let lines = || {
         complaint

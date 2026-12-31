@@ -18,7 +18,6 @@ const MOST_PLACES: usize = 10;
 const UNCOUNTED: usize = 99_999;
 const ID_OF_ASK: usize = 6;
 const ID_OF_STATE: usize = 16;
-/// Stands where the ids of whoever is asked do, when the first to take it on is to have it.
 pub const ANYONE: &str = "anyone";
 
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
@@ -27,13 +26,10 @@ pub struct State {
     pub pelta: u32,
     pub name: String,
     pub work: Vec<Shared>,
-    /// What this person asks of others.
     pub asks: Vec<Ask>,
-    /// What became of what others asked of this person.
     pub answers: Vec<Answer>,
 }
 
-/// A piece of work as teammates see it.
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
 #[serde(default)]
 pub struct Shared {
@@ -45,14 +41,11 @@ pub struct Shared {
     pub stage: Stage,
     pub began: i64,
     pub at: i64,
-    /// The files changed and not in the main branch, each with when it was first touched.
     pub files: BTreeMap<String, i64>,
-    /// How many files are left out of those.
     pub more: usize,
 }
 
 impl Shared {
-    /// What it is for, as far as that is told.
     pub fn what(&self) -> &str {
         match self.goal.as_str() {
             "" => &self.topic,
@@ -65,7 +58,6 @@ impl Shared {
 #[serde(rename_all = "lowercase")]
 pub enum Stage {
     Working,
-    /// The agent's turn is over and the change is not in the main branch.
     #[default]
     Paused,
     Done,
@@ -75,21 +67,17 @@ pub enum Stage {
 #[serde(default)]
 pub struct Ask {
     pub id: String,
-    /// The ids of the states of whoever is asked. Someone with two computers has two.
+    /// Someone with two computers has two.
     pub to: Vec<String>,
     pub what: String,
     pub at: i64,
-    /// The work that is handed over with it.
     pub work: Option<HandedOver>,
     #[serde(skip_serializing_if = "Priority::is_unsaid")]
     pub priority: Priority,
-    /// How much the asker put off until this is over.
     pub waiting: usize,
-    /// The number of its issue on GitHub, or 0.
     pub issue: u64,
 }
 
-/// The facts of a piece of work, for whoever takes it on. The agent's own words are not among them.
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
 #[serde(default)]
 pub struct HandedOver {
@@ -98,7 +86,6 @@ pub struct HandedOver {
     pub files: Vec<String>,
     pub more: usize,
     pub uncommitted: usize,
-    /// The last command that checked it, and whether it passed.
     pub check: String,
     pub passed: bool,
 }
@@ -106,8 +93,6 @@ pub struct HandedOver {
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
 #[serde(default)]
 pub struct Answer {
-    /// The id of the asker's state, that of the request in it, and when it was asked: the same may
-    /// be asked again.
     pub to: String,
     pub id: String,
     pub asked: i64,
@@ -116,7 +101,6 @@ pub struct Answer {
     pub at: i64,
 }
 
-/// How far someone is with what was asked of them.
 #[derive(Serialize, Deserialize, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 #[serde(rename_all = "lowercase")]
 pub enum Progress {
@@ -186,13 +170,11 @@ impl HandedOver {
 }
 
 impl State {
-    /// A state as another computer wrote it, or `None` if this Pelta cannot tell what it says.
     pub fn read(text: &[u8], now: i64) -> Option<State> {
         let state: State = serde_json::from_slice(text).ok()?;
         (state.pelta == VERSION).then(|| state.tidy(now))
     }
 
-    /// Within the lengths anyone may expect, whoever wrote it.
     pub fn tidy(mut self, now: i64) -> State {
         self.name = one_line(&self.name, NAME);
         if self.name.is_empty() {
@@ -226,7 +208,6 @@ impl State {
         self
     }
 
-    /// Whether this says something the other did not, besides that this much time went by.
     pub fn says_more_than(&self, other: &State, seconds: i64) -> bool {
         self.name != other.name
             || self.asks != other.asks

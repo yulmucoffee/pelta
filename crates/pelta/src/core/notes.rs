@@ -1,6 +1,3 @@
-//! What stays in the repository itself: the lines that tell any agent, with Pelta's hooks or
-//! without, how work is shared here, and one file of notes for whoever works here next.
-
 use super::{cannot, checkout::Checkout, done, guide, Outcome};
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -75,7 +72,6 @@ fn write(folder: &Path) -> Result<Vec<&'static str>, String> {
     Ok(wrote)
 }
 
-/// False when the file names them already.
 fn point_to_the_notes(file: &Path) -> Result<bool, String> {
     if contains(file, NOTES)? {
         return Ok(false);

@@ -11,7 +11,6 @@ function argumentsOf(args = {}) {
 }
 
 export const Pelta = async ({ client, directory }) => {
-  // An agent that another one started works for the same session.
   const parents = new Map(), models = new Map(), answers = new Map(), calls = new Map();
   const rootOf = (id) => (parents.has(id) ? rootOf(parents.get(id)) : id);
   const inputOf = (session, more) => JSON.stringify({ session_id: rootOf(session), cwd: directory, model: models.get(rootOf(session)), ...more });

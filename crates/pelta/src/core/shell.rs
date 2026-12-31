@@ -1,8 +1,3 @@
-//! What a shell line would run, as far as that can be read without a shell. Nothing here runs
-//! anything.
-
-/// The commands of a line, cut where one ends and the next begins. `None` for a line that goes on
-/// in another way, such as text for a command to read.
 pub fn commands(line: &str) -> Option<Vec<&str>> {
     if line.contains("<<") {
         return None;
@@ -64,7 +59,6 @@ pub fn plain(line: &str) -> Option<Vec<String>> {
     (!words.is_empty()).then_some(words)
 }
 
-/// A word as it is written in a command.
 pub fn quoted(word: &str) -> String {
     let is_plain = |b: u8| b.is_ascii_alphanumeric() || b"-_./@+".contains(&b);
     match !word.starts_with('-') && word.bytes().all(is_plain) {

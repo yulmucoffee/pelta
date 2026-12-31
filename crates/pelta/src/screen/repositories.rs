@@ -1,5 +1,3 @@
-//! The repositories a person works in on this computer, found from the folders their agents ran in.
-
 use super::told::{self, Told, Written};
 use super::work::{History, Work};
 use crate::core::checkout::Checkout;
@@ -24,9 +22,7 @@ pub struct Repository<'a> {
 struct Read {
     refs: String,
     name: String,
-    /// The same for every clone of one repository.
     origin: Option<String>,
-    /// The same as `owner/name`, where that is on GitHub.
     on_github: Option<String>,
     history: Option<History>,
     desk: Option<Desk>,
@@ -39,14 +35,12 @@ struct Read {
 /// call for each repository, and hearing whether there is more costs none.
 #[derive(Default)]
 pub struct Repositories {
-    /// Each project, and the checkout of it that was found first.
     found: Vec<(PathBuf, PathBuf)>,
     read: HashMap<PathBuf, Read>,
     pulls: Pulls,
 }
 
 impl Repositories {
-    /// Takes in what became of pull requests.
     pub fn learn(&mut self, pulls: Pulls) {
         self.pulls = pulls;
         for read in self.read.values_mut() {
@@ -54,7 +48,6 @@ impl Repositories {
         }
     }
 
-    /// The branches that GitHub is to be asked about now, but for projects whose person said not to.
     pub fn to_ask(&self, now: i64) -> (Pulls, Vec<Waiting>) {
         let of_each = self.read.values().filter_map(|read| {
             let place = read.on_github.as_ref()?;
@@ -112,7 +105,6 @@ impl Repositories {
         }
     }
 
-    /// Takes in what agents told since the last time. Says whether there was anything.
     pub fn hear(&mut self) -> bool {
         self.found.iter().fold(false, |is_more, (project, folder)| {
             let read = self.read.get_mut(project);
@@ -225,7 +217,6 @@ fn read_one(folder: &Path, refs: String, pulls: &Pulls, now: i64) -> Read {
     read
 }
 
-/// `owner/name` of the place a repository was cloned from, however the address is written.
 fn place(origin: &str) -> Option<String> {
     let origin = origin.trim_end_matches('/').trim_end_matches(".git");
     let mut parts = origin.rsplit(['/', ':']).filter(|part| !part.is_empty());

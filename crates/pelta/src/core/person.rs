@@ -1,6 +1,3 @@
-//! Every line the person reads from Pelta itself, beside what their agent says: a sentence each, in
-//! the language they write to their agents in.
-
 use super::desk;
 use super::text::one_line;
 use super::work::Kind;
@@ -11,7 +8,6 @@ const BRIEF: usize = 160;
 const SHORT: usize = 24;
 /// Fewer words than this in English may be a command, whatever language the rest is in.
 const ENOUGH_WORDS: usize = 4;
-/// What follows the name of a teammate whose computer was not seen before.
 pub const NEW_COMPUTER: &str = " (on a new computer)";
 
 #[derive(Serialize, Deserialize, Default, Clone, Copy, PartialEq, Debug)]
@@ -44,7 +40,6 @@ impl Tongue {
         }
     }
 
-    /// `None` for what may be pasted, a command, or written by a program.
     fn spoken_in(words: &str) -> Option<Tongue> {
         let words = words.trim();
         if words.starts_with('<') {
@@ -69,7 +64,6 @@ fn file() -> Option<PathBuf> {
 
 #[derive(Debug, PartialEq, Clone)]
 pub enum Line {
-    /// Another agent of theirs is at this file. `what` is empty where it did not say.
     AtTheSameFile {
         agent: String,
         file: String,
@@ -80,13 +74,11 @@ pub enum Line {
         file: String,
         what: String,
     },
-    /// `by` where it is not the person's own.
     InAPull {
         number: u64,
         by: Option<String>,
         file: String,
     },
-    /// `agent` where another one than this left it.
     LeftOff {
         agent: Option<String>,
         what: String,
@@ -256,7 +248,6 @@ fn quoted(what: &str) -> String {
     }
 }
 
-/// A name, and no room for a sentence in it.
 fn brief(name: &str) -> String {
     let (name, computer) = match name.strip_suffix(NEW_COMPUTER) {
         Some(name) => (name, NEW_COMPUTER),
@@ -275,7 +266,6 @@ fn called(name: &str) -> String {
     }
 }
 
-/// What the person is asked before projects are shared. None are named where it is the one at hand.
 pub fn asked_to_share(projects: &[String], is_for_anyone: bool) -> String {
     let what = match projects {
         [] => "이 프로젝트의".to_string(),

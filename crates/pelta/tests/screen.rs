@@ -1,4 +1,3 @@
-//! The page and its server, as the browser and anyone else on this computer meets them.
 #![cfg(unix)]
 
 use std::io::{BufRead, BufReader, Read, Write};

@@ -1,17 +1,16 @@
-//! Tasks with a priority and an issue on GitHub. A program named `gh` stands in for the real one: it
-//! answers from files and writes down what it was asked.
+//! A program named `gh` stands in for the real one: it answers from files and writes down what it
+//! was asked.
 #![cfg(all(feature = "test-clock", unix))]
 
+mod common;
+
+use common::{clock, git, give, new_folder, pelta, program, ran, PELTA};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
-
-static NEXT: AtomicUsize = AtomicUsize::new(0);
+use std::process::Command;
+use std::sync::atomic::{AtomicI64, Ordering};
 
 const GH: &str = r#"#!/bin/sh
 cd "$(dirname "$0")/../hub" || exit 1
@@ -46,24 +45,16 @@ struct World {
 
 impl World {
     fn new() -> World {
-        let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
-            "pelta-issues-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::SeqCst)
-        ));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = new_folder("issues");
         let shop = root.join("shop");
-        for folder in ["shop", "bin", "hub"] {
+        for folder in ["shop", "hub"] {
             std::fs::create_dir_all(root.join(folder)).unwrap();
         }
-        let gh = root.join("bin/gh");
-        std::fs::write(&gh, GH).unwrap();
-        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        program(&root.join("bin/gh"), GH);
         let world = World {
             root,
             shop,
-            now: AtomicI64::new(now.as_secs() as i64 - 10),
+            now: AtomicI64::new(clock() - 10),
         };
         world.on_github("mine", json!([]));
         world.on_github("free", json!([]));
@@ -84,7 +75,6 @@ impl World {
         std::fs::write(self.root.join("hub").join(name), what.to_string()).unwrap();
     }
 
-    /// What was asked of GitHub since the last time, without what only reads.
     fn told(&self) -> Vec<String> {
         let file = self.root.join("hub/asked");
         let asked = std::fs::read_to_string(&file).unwrap_or_default();
@@ -93,7 +83,6 @@ impl World {
         lines.map(str::to_string).collect()
     }
 
-    /// Whether GitHub was asked for this, or for anything where that is empty.
     fn was_asked_for(&self, what: &str) -> bool {
         let asked = std::fs::read_to_string(self.root.join("hub/asked")).unwrap_or_default();
         asked.lines().any(|line| line.contains(what))
@@ -104,57 +93,40 @@ impl World {
     }
 
     fn git(&self, args: &[&str]) {
-        let ran = Command::new("git")
-            .args(args)
-            .current_dir(&self.shop)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .output()
-            .unwrap();
-        assert!(ran.status.success(), "{args:?} {ran:?}");
+        git(&self.shop, args);
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_pelta"));
+        let mut command = pelta(
+            &self.root,
+            &self.shop,
+            self.now.load(Ordering::SeqCst),
+            args,
+        );
         let path = std::env::var("PATH").unwrap();
         command
-            .args(args)
-            .current_dir(&self.shop)
-            .env_clear()
             .env("PATH", format!("{}/bin:{path}", self.root.display()))
-            .env("HOME", &self.root)
-            .env("CLAUDE_CODE_SESSION_ID", "c1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env(
-                "PELTA_TEST_NOW",
-                self.now.load(Ordering::SeqCst).to_string(),
-            );
+            .env("CLAUDE_CODE_SESSION_ID", "c1");
         command
     }
 
     fn says(&self, args: &[&str]) -> String {
-        let ran = self.command(args).output().unwrap();
-        String::from_utf8([ran.stdout, ran.stderr].concat()).unwrap()
+        let ran = ran(self.command(args).output().unwrap());
+        ran.out + &ran.err
     }
 
     fn hook(&self, event: &str, more: Value) -> String {
         let mut input = json!({"session_id": "c1", "cwd": self.shop});
         let fields = more.as_object().unwrap().clone();
         input.as_object_mut().unwrap().extend(fields);
-        let mut said = String::new();
-        for what in ["hook", "tend"] {
-            let mut child = self
-                .command(&[what, "claude-code", event])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .spawn()
-                .unwrap();
-            let mut stdin = child.stdin.take().unwrap();
-            stdin.write_all(input.to_string().as_bytes()).unwrap();
-            drop(stdin);
-            let out = child.wait_with_output().unwrap();
-            said.push_str(&String::from_utf8(out.stdout).unwrap());
-        }
-        said
+        ["hook", "tend"]
+            .map(|what| {
+                let command = self.command(&[what, "claude-code", event]);
+                let said = give(command, &input.to_string());
+                assert_eq!((said.code, said.err.as_str()), (0, ""));
+                said.out
+            })
+            .concat()
     }
 
     fn runs(&self, line: &str) -> String {
@@ -186,7 +158,6 @@ fn id_in(said: &str) -> String {
     id[..6].to_string()
 }
 
-/// One that is asked for by its number.
 fn an_issue(number: u64, title: &str, of: &[&str]) -> Value {
     let of: Vec<Value> = of.iter().map(|login| json!({ "login": login })).collect();
     json!({"number": number, "title": title, "state": "open", "assignees": of})
@@ -376,7 +347,6 @@ fn without_a_way_to_github_the_task_is_kept_and_it_is_said_why() {
 const CLOSED: &str =
     r#"PATCH repos/laf/shop/issues/40 {"state":"closed","state_reason":"completed"}"#;
 
-/// At work on issue 40, which GitHub was told.
 fn at_an_issue() -> World {
     let world = World::new();
     world.on_github("issue-40", an_issue(40, "Print receipts", &["kim"]));
@@ -518,14 +488,12 @@ fn an_issue_that_is_someone_elses_now_or_in_another_repository_is_left_alone() {
     assert_eq!(lands(&at_an_issue()), [CLOSED], "else it is closed");
 }
 
-/// Someone who shares the project with this person, through a program that stands in for ssh.
 impl World {
     fn shares(&self) {
         let ssh = self.root.join("bin/ssh-here");
         let script =
             "#!/bin/sh\nfor last; do :; done\nexec ${last%% *} \"$(dirname \"$0\")/../hub.git\"\n";
-        std::fs::write(&ssh, script).unwrap();
-        std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        program(&ssh, script);
         self.git(&["init", "-q", "--bare", "../hub.git"]);
         let address = "git@github.com:laf/shop.git";
         self.git(&["remote", "set-url", "origin", address]);
@@ -536,22 +504,14 @@ impl World {
     }
 
     fn in_hub(&self, args: &[&str], input: &str) -> String {
-        let mut child = Command::new("git")
+        let mut command = Command::new("git");
+        command
             .args(["-c", "user.name=x", "-c", "user.email=x@example.com"])
             .args(args)
-            .current_dir(self.root.join("hub.git"))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut stdin = child.stdin.take().unwrap();
-        stdin.write_all(input.as_bytes()).unwrap();
-        drop(stdin);
-        let out = child.wait_with_output().unwrap().stdout;
-        String::from_utf8(out).unwrap().trim().to_string()
+            .current_dir(self.root.join("hub.git"));
+        give(command, input).out.trim().to_string()
     }
 
-    /// Jaewoo asks for this, and Pelta hears of it.
     fn is_asked(&self, ask: Value) {
         let state = json!({"pelta": 1, "name": "Jaewoo", "asks": [ask]}).to_string();
         let blob = self.in_hub(&["hash-object", "-w", "--stdin"], &state);
@@ -563,7 +523,6 @@ impl World {
         self.says(&["status", "all"]);
     }
 
-    /// The number of the one request in the inbox.
     fn number(&self) -> String {
         let inbox = self.says(&["status", "all"]);
         let line = inbox.lines().find(|line| line.contains(" from Jaewoo"));
@@ -612,7 +571,6 @@ fn a_request_brings_only_the_issue_it_had_when_it_was_taken_on() {
     );
 }
 
-/// Looking at a teammate's branch, with one's own change put aside, does not make theirs one's own.
 #[test]
 fn an_issue_is_not_closed_by_a_teammates_branch_that_was_looked_at() {
     let world = at_an_issue();
@@ -734,14 +692,7 @@ fn a_pull_request_that_is_over_does_not_wait_on_the_page() {
             &format!("refs/remotes/origin/{branch}"),
             "HEAD",
         ]);
-        let head = Command::new("git")
-            .args(["rev-parse", "HEAD"])
-            .current_dir(&world.shop)
-            .output();
-        String::from_utf8(head.unwrap().stdout)
-            .unwrap()
-            .trim()
-            .to_string()
+        git(&world.shop, &["rev-parse", "HEAD"]).trim().to_string()
     };
     let over = |number: u64, sha: &str, merged: Value| {
         json!([{"number": number, "state": "closed", "head": {"sha": sha},
@@ -797,7 +748,6 @@ fn a_pull_request_that_is_over_does_not_wait_on_the_page() {
     );
 }
 
-/// An open pull request that changes `pay.ts` as the page of it on GitHub shows.
 fn an_open_pull(number: u64, by: &str, who: &str) -> Value {
     json!({
         "number": number,
@@ -927,7 +877,7 @@ fn turning_it_off_while_github_is_read_leaves_nothing_behind() {
     let off = format!(
         "rm meanwhile; cd '{}' && '{}' issues off >/dev/null",
         world.shop.display(),
-        env!("CARGO_BIN_EXE_pelta")
+        PELTA
     );
     std::fs::write(world.root.join("hub/meanwhile"), off).unwrap();
     world.says(&["status"]);

@@ -31,12 +31,10 @@ const WHOLE: usize = usize::MAX;
 const TOPICS: usize = 6;
 const ISSUE: &str = "--issue";
 const NEW: &str = "new";
-/// How long a command waits for the exchange that carries what it said.
 const UNTIL_SENT: Duration = Duration::from_secs(30);
 const NEW_COMPUTER: &str = "\nthat name also came from a new computer lately. Tell your person, in case it is not who they mean";
 const ASK: &str = "pelta ask <agent> \"<what, and how it can tell that it is done>\"";
 
-/// What a command says, or how it should have been written. `None` for one that says nothing.
 pub fn read(args: &[&str]) -> Option<Result<What, Outcome>> {
     let (command, rest) = args.split_first()?;
     Some(match *command {
@@ -49,7 +47,6 @@ pub fn read(args: &[&str]) -> Option<Result<What, Outcome>> {
     })
 }
 
-/// The words of a command and the values of these flags. `None` for a flag it does not know.
 fn parts<'a, const N: usize>(
     args: &[&'a str],
     flags: [&str; N],
@@ -119,7 +116,6 @@ fn named(names: &[&str]) -> Result<Vec<Beside>, Outcome> {
     Ok(names.iter().map(one).collect())
 }
 
-/// Which issue the person wants for a task.
 #[derive(Clone, Copy)]
 enum Wanted {
     New,
@@ -139,12 +135,10 @@ fn wanted_in(args: &[&str]) -> Option<Wanted> {
     pairs.next_back().and_then(|two| wanted(two[1]))
 }
 
-/// Whether this links a task to an issue, of which GitHub is then told in the person's name.
 pub fn wants_an_issue(args: &[&str]) -> bool {
     matches!(args, ["later" | "ask", ..]) && args.contains(&ISSUE)
 }
 
-/// How soon the person wants a task. `None` where that or the issue is not one there can be.
 fn priority_of(priority: Option<&str>, issue: Option<&str>) -> Option<Priority> {
     if let Some(issue) = issue {
         wanted(issue)?;
@@ -219,7 +213,6 @@ fn ask(args: &[&str]) -> Result<What, Outcome> {
             ASK,
         ));
     }
-    // Any other name is a teammate's, or nobody's: `addressed` finds out.
     let to = agent.map_or_else(|| one_line(who, NAME), str::to_string);
     Ok(What::Kept {
         id: id_of(&["ask", &to, &goal]),
@@ -248,8 +241,6 @@ fn answer(args: &[&str]) -> Result<What, Outcome> {
     }
 }
 
-/// The project that something said is about, and what of it is written down: without secrets, and
-/// with the teammate behind the name in a request.
 pub fn addressed(checkout: &Checkout, said: What) -> Result<(Desk, What), Outcome> {
     let desk = Desk::of(checkout).ok_or_else(no_home)?;
     let said = scrub::clean(said, &checkout.folder);
@@ -351,13 +342,11 @@ pub fn addressed(checkout: &Checkout, said: What) -> Result<(Desk, What), Outcom
     }
 }
 
-/// Who else is at what was put to anyone.
 fn others_at(desk: &Desk, number: &str) -> Option<String> {
     let who = Others::of(desk)?.others_at(number);
     (!who.is_empty()).then(|| who.join("\n> "))
 }
 
-/// Adds what was said to the journal of its project.
 pub fn note(
     desk: &Desk,
     checkout: &Checkout,
@@ -377,7 +366,6 @@ pub fn note(
     })
 }
 
-/// Whether this goes to a teammate, and so off this computer.
 pub fn is_for_teammates(said: &What, ledger: &Ledger) -> bool {
     match said {
         What::Kept { person, .. } => !person.is_empty(),
@@ -389,7 +377,6 @@ pub fn is_for_teammates(said: &What, ledger: &Ledger) -> bool {
     }
 }
 
-/// Whether this begins something that has an issue, or that a teammate says has one.
 pub fn begins_an_issue(said: &What, desk: &Desk) -> bool {
     match said {
         What::Picked { .. } => true,
@@ -432,7 +419,6 @@ pub fn say(cwd: &Path, args: &[&str]) -> Outcome {
     let running = agent::running_this().max_by_key(|(_, session)| last_seen(session));
     let (agent, session) = match running {
         Some((agent, session)) => (agent.name(), session),
-        // Any program can say what it works on. One without a session is known by its folder.
         None => ("", format!("in {}", checkout.folder.display())),
     };
     let wrote = joined::note(&desk, &checkout, agent, &session, said.clone());
@@ -490,7 +476,6 @@ pub fn say(cwd: &Path, args: &[&str]) -> Outcome {
     outcome
 }
 
-/// Said again of a task that has its issue, it makes no other.
 fn make_an_issue(
     desk: &Desk,
     id: &str,
@@ -540,8 +525,6 @@ fn link(id: &str, found: &Found, note: impl FnOnce(What) -> Result<(), String>) 
     }
 }
 
-/// Only what the request names now, as the person sees it. Naming another issue later makes it
-/// another request.
 fn link_as_asked(
     desk: &Desk,
     number: &str,
@@ -562,7 +545,6 @@ fn link_as_asked(
     }
 }
 
-/// Whether the issues of this project are read, which is the person's to say.
 pub fn issues(cwd: &Path, is_on: bool) -> Outcome {
     let Some(checkout) = Checkout::around(cwd) else {
         return not_here();
@@ -610,7 +592,6 @@ fn no_such(id: &str) -> Outcome {
     cannot(&format!("nothing here goes by {id}"), "pelta status")
 }
 
-/// How much of a goal teammates see. No work is given where they see nothing.
 fn whom(ledger: &Ledger, work: Option<&Work>) -> &'static str {
     match work.map(|work| share::keeps_the_goal_back(ledger, work)) {
         None => "",
@@ -714,7 +695,6 @@ pub fn names_of(some: &[Beside]) -> String {
     names.join(", ")
 }
 
-/// What keeps a teammate from taking on this work, if anything does.
 fn cannot_be_reached(work: &Work) -> Option<String> {
     let what = match work.uncommitted {
         0 if git::is_pushed(&work.folder, &work.branch) => return None,
@@ -770,7 +750,6 @@ fn here_on_github() -> Option<Desk> {
     Desk::of(&checkout)
 }
 
-/// The same, with what teammates sent since.
 fn desks_with_teammates() -> Vec<(Desk, Ledger)> {
     let mut all = desks();
     let desks: Vec<Desk> = all.iter().map(|(desk, _)| desk.clone()).collect();
@@ -785,7 +764,6 @@ fn desks_with_teammates() -> Vec<(Desk, Ledger)> {
     all
 }
 
-/// The project as its person would call it: by its folder.
 fn project(desk: &Desk, ledger: &Ledger) -> String {
     ledger
         .work
@@ -854,7 +832,6 @@ fn with_teammates(desk: &Desk, ledger: &Ledger) -> Vec<String> {
     lines
 }
 
-/// Who else changes a file, and how, for an agent that is about to.
 pub fn status_of(cwd: &Path, file: &str) -> Outcome {
     let Some(checkout) = Checkout::around(cwd) else {
         return not_here();
@@ -901,7 +878,6 @@ fn noted(note: &Note, at: i64) -> String {
     format!("{} {} ({})", note.id, note.line, say::origin(note, at))
 }
 
-/// What waits for the person in every project, and below it what else goes on in each.
 pub fn status_everywhere() -> Outcome {
     let all = desks_with_teammates();
     let mut waiting = Waiting::default();
@@ -928,7 +904,6 @@ pub fn status_everywhere() -> Outcome {
     done(lines.join("\n"))
 }
 
-/// What the person's own agents left for them, over all projects.
 #[derive(Default)]
 struct Own {
     blocked: Vec<String>,
@@ -937,7 +912,6 @@ struct Own {
 }
 
 impl Own {
-    /// Takes what waits for the person, and gives back what is told of the rest.
     fn add(&mut self, open: &Open, ledger: &Ledger, place: &str) -> Vec<String> {
         let at = now();
         let later = kept(ledger).map(|(turn, line)| (turn, format!("{line}, in {place}")));
@@ -1016,7 +990,6 @@ fn ended(ledger: &Ledger) -> Vec<String> {
         .collect()
 }
 
-/// A heading and the first of a list, with how many more there are.
 pub fn group(lines: &mut Vec<String>, heading: &str, all: Vec<String>) {
     if all.is_empty() {
         return;
@@ -1034,7 +1007,6 @@ pub fn in_turn(mut all: Vec<(u8, String)>) -> Vec<String> {
     all.into_iter().map(|(_, line)| line).collect()
 }
 
-/// The latest first, each with its turn.
 fn kept(ledger: &Ledger) -> impl Iterator<Item = (u8, String)> + '_ {
     ledger.work.iter().rev().filter_map(|work| {
         let (turn, why) = turn(work.priority, ledger.waiting_for(&work.id));
@@ -1093,7 +1065,6 @@ fn heard(desk: &Desk, ledger: &Ledger) {
     });
 }
 
-/// What came of the last seven days, on one page.
 pub fn week() -> Outcome {
     let at = now();
     let mut lines = Vec::new();
@@ -1134,7 +1105,6 @@ pub fn week() -> Outcome {
     done(lines.join("\n"))
 }
 
-/// What the person brought to the main branch before anything here was on record.
 fn before_pelta(desk: &Desk, ledger: &Ledger, over: &[Work], since: i64) -> Vec<String> {
     let of_work = ledger.work.iter().chain(over).map(|work| work.began);
     let first = of_work.min().unwrap_or(i64::MAX);

@@ -26,7 +26,6 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 const PAGE: &str = include_str!("view.html");
-/// The page is one file: it names each part where it belongs, and gets the part in that place.
 const PARTS: [(&str, &str); 4] = [
     (">view.css<", include_str!("view.css")),
     (">words.js<", include_str!("words.js")),
@@ -49,7 +48,6 @@ const LOGOS: [(&str, &str); 5] = [
 const LOOK: Duration = Duration::from_millis(500);
 /// Commits are not in the records, so the repositories are looked at this often too.
 const REPOSITORIES_FOR: Duration = Duration::from_secs(15);
-/// How long GitHub is left alone where it gave no answer, or there is no `gh`.
 const WITHOUT_AN_ANSWER: Duration = Duration::from_secs(10 * 60);
 /// How long the server outlives its last page. Long enough for a reload, and for the browser to start.
 const AFTER_LAST_PAGE: Duration = Duration::from_secs(6);
@@ -115,12 +113,10 @@ struct Server {
     pages: AtomicUsize,
     /// Set when the person did something here: what it changed may be in neither git nor the records.
     acted: AtomicBool,
-    /// What the page shows, and a count that goes up each time it changes.
     shown: Mutex<(u64, Arc<String>)>,
     changed: Condvar,
 }
 
-/// The detached half of `pelta show`. Prints the page's address, then serves until the page is gone.
 pub fn serve() {
     let Ok(listener) = TcpListener::bind(("127.0.0.1", 0)) else {
         return;
@@ -193,7 +189,6 @@ fn watch(server: &Server) {
     }
 }
 
-/// GitHub answers beside the watch, which the page never waits for.
 #[derive(Default)]
 struct Asking {
     under_way: Option<JoinHandle<(Pulls, bool)>>,
@@ -201,7 +196,6 @@ struct Asking {
 }
 
 impl Asking {
-    /// Says whether something new came of it.
     fn goes_on(&mut self, repositories: &mut Repositories) -> bool {
         if let Some(asked) = self.under_way.take_if(|asked| asked.is_finished()) {
             let Ok((pulls, was_answered)) = asked.join() else {
@@ -339,7 +333,6 @@ fn same(given: &str, secret: &str) -> bool {
             == 0
 }
 
-/// While this runs, the page counts as open.
 fn events(server: &Server, mut stream: &TcpStream) -> std::io::Result<()> {
     struct Open<'a>(&'a AtomicUsize);
     impl Drop for Open<'_> {
@@ -377,7 +370,6 @@ fn events(server: &Server, mut stream: &TcpStream) -> std::io::Result<()> {
     }
 }
 
-/// What a person can do from the page. Each one is also a command, and changes the same values.
 fn act(action: &str, body: &str) -> Result<String, String> {
     let choice = |remove| init::Choice {
         only: Some(body),

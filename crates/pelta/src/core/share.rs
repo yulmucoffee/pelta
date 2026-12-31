@@ -1,6 +1,3 @@
-//! Sharing one project with whoever works in its repository: turned on and off by its person, and
-//! kept up to date beside their agents. No hook an agent waits for comes through here.
-
 use super::agent::{self, Moment};
 use super::checkout::Checkout;
 use super::courier::{readers, shown, sweep, Courier, Readers};
@@ -26,18 +23,14 @@ const DAY: i64 = 24 * 60 * 60;
 const SOON: i64 = 5;
 const FRESH: i64 = 30;
 const EVERY: i64 = 60;
-/// A later time alone goes up only this often.
 const MINUTES: i64 = 5 * 60;
 const COMMITS: usize = 4;
 const MOST_PEOPLE: usize = 50;
-/// How many states that do not come one exchange waits for.
 const MOST_FAILED: usize = 4;
-/// Longer than everything one exchange asks of the other side may take together.
 const ONE_EXCHANGE: Duration = Duration::from_secs(120);
 const PATIENCE: Duration = Duration::from_secs(30);
 const FILE: Duration = Duration::from_secs(5);
 
-/// What came of a request nobody said more about.
 const MERGED: &str = "it is in the main branch";
 const ANYONE: &str = "--even-if-public";
 pub const AGREED: &str = "--agreed";
@@ -45,7 +38,6 @@ const WHAT_THEY_SEE: &str = "They see your name, which agent works on which bran
 
 const NOT_SENT_YET: &str =
     "What a change is for was not sent where it was said before now. The next `pelta goal` is.";
-/// The longest a path is where the system allows it.
 const PATH: usize = 4096;
 
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
@@ -53,18 +45,14 @@ const PATH: usize = 4096;
 struct Sharing {
     id: String,
     address: String,
-    /// The checkout it was turned on in.
     folder: PathBuf,
-    /// What was said before then was not said to teammates.
     since: i64,
     even_if_public: bool,
-    /// When it was last found out who can read the repository.
     looked: i64,
     tried: i64,
     sent: Option<State>,
     /// The commits that may be at this person's ref. The first is the one last seen there.
     commits: Vec<String>,
-    /// Off, but what was shared is not taken down yet.
     ending: bool,
 }
 
@@ -164,7 +152,6 @@ fn now_and_show(cwd: &Path, desk: &Desk) -> Outcome {
     }
 }
 
-/// What a hook has the agent's own prompt ask the person.
 pub fn question(line: &str, projects: &[Checkout], cwd: &Path) -> String {
     let is_for_anyone = line.contains(ANYONE);
     let names = names(projects, cwd);
@@ -174,12 +161,10 @@ pub fn question(line: &str, projects: &[Checkout], cwd: &Path) -> String {
     }
 }
 
-/// In one line, whatever its name holds.
 fn folder_of(checkout: &Checkout) -> String {
     one_line(&checkout.folder.to_string_lossy(), PATH)
 }
 
-/// None where it is only the one at hand.
 fn names(projects: &[Checkout], cwd: &Path) -> Vec<String> {
     let here = Checkout::around(cwd).map(|here| here.shared);
     match projects {
@@ -206,8 +191,6 @@ fn at_stake(what: &str, is_for_anyone: bool) -> String {
     format!("Share what your agents work on {what} with {who}? {WHAT_THEY_SEE} `pelta share off` takes it back.")
 }
 
-/// The projects that sharing is to be turned on for: those whose folders are named, or the one here.
-/// `Err` holds the folder that is in no repository.
 pub fn named<'a>(cwd: &Path, args: &[&'a str]) -> Result<Vec<Checkout>, &'a str> {
     let folders: Vec<&str> = args
         .iter()
@@ -327,7 +310,6 @@ fn turn_on(cwd: &Path, args: &[&str]) -> Outcome {
     }
 }
 
-/// One that the person said no to before is not turned on along with others.
 fn turn_on_of_many(desk: &Desk, checkout: &Checkout) -> Result<String, Outcome> {
     let alone = format!("pelta share on {}", folder_of(checkout));
     if refusal(desk).exists() {
@@ -339,7 +321,6 @@ fn turn_on_of_many(desk: &Desk, checkout: &Checkout) -> Result<String, Outcome> 
     turn_on_one(desk, checkout, false, &alone)
 }
 
-/// Where it is shared then.
 fn turn_on_one(
     desk: &Desk,
     checkout: &Checkout,
@@ -402,15 +383,12 @@ fn refusal(desk: &Desk) -> PathBuf {
     desk.at.join("not-shared")
 }
 
-/// The person said no to sharing this project.
 pub fn note_refusal(desk: &Desk) {
     if !is_on(desk) && desk::make_folder(&desk.at).is_ok() {
         let _ = desk::write(&refusal(desk), &now());
     }
 }
 
-/// What is not shared on this computer though others work in it, for a person who wants to share
-/// all they do with someone.
 fn could_be_shared() -> Option<String> {
     let mut checkouts = nearby::checkouts();
     checkouts.retain(|checkout| {
@@ -437,7 +415,6 @@ fn could_be_shared() -> Option<String> {
     })
 }
 
-/// Whether to ask, in a project that Pelta was just set up in, if it is to be shared too.
 pub fn offer(checkout: &Checkout) -> Option<String> {
     let desk = Desk::of(checkout)?;
     if is_on(&desk) || refusal(&desk).exists() {
@@ -493,7 +470,6 @@ fn still_there(sharing: &Sharing, why: &str) -> Outcome {
     }
 }
 
-/// The checkout it was turned on in.
 pub fn folder(desk: &Desk) -> Option<PathBuf> {
     Sharing::of(desk).map(|sharing| sharing.folder)
 }
@@ -502,8 +478,7 @@ pub fn is_on(desk: &Desk) -> bool {
     Sharing::of(desk).is_some_and(|sharing| sharing.is_on())
 }
 
-/// What runs beside an agent. A turn that begins is when its person wants to know what came, in
-/// any of their projects.
+/// A turn that begins is when its person wants to know what came, in any of their projects.
 pub fn beside(moment: &Moment, at_hand: &[Desk]) {
     let here_or = |here: i64, elsewhere: i64| {
         move |desk: &Desk, _: &Sharing| match at_hand.contains(desk) {
@@ -530,7 +505,6 @@ fn while_it_works(desk: &Desk, sharing: &Sharing) -> i64 {
     }
 }
 
-/// For a command that shows what the others do.
 pub fn refresh(desks: &[Desk]) {
     exchange_where_due(desks, |_, _| FRESH, PATIENCE);
 }
@@ -549,8 +523,7 @@ fn exchange_where_due(desks: &[Desk], every: impl Fn(&Desk, &Sharing) -> i64, pa
     });
 }
 
-/// Sends what is new here and reads what is new there. One does and one waits: a third would only
-/// repeat what the waiting one will do.
+/// One does and one waits: a third would only repeat what the waiting one will do.
 pub fn exchange(desk: &Desk, patience: Duration) -> Result<(), String> {
     if Sharing::of(desk).is_none() {
         return Ok(());
@@ -637,7 +610,6 @@ fn exchange_now(
         there.get(&sharing.id),
         at,
     );
-    // Someone who may only read the repository still sees the others.
     let read = read_the_others(&courier, others, there, at);
     take_in(desk, others)?;
     sent.and(read)
@@ -664,7 +636,6 @@ fn end(desk: &Desk, courier: &Courier, sharing: &Sharing) -> Result<(), String> 
     })
 }
 
-/// Puts this person's state there if it says something new, or if what is there is not theirs.
 fn send(
     desk: &Desk,
     courier: &Courier,
@@ -713,7 +684,6 @@ fn send(
     keep(desk, |sharing| sharing.sent = Some(state))
 }
 
-/// The names of this person's other projects, which are not for the teammates in this one.
 struct Elsewhere(Vec<String>);
 
 impl Elsewhere {
@@ -756,7 +726,6 @@ impl Elsewhere {
         })
     }
 
-    /// The words, or nothing where they name one.
     fn kept_out_of<'a>(&self, words: &'a str) -> &'a str {
         match self.are_in(words) {
             true => "",
@@ -765,7 +734,6 @@ impl Elsewhere {
     }
 }
 
-/// Whether teammates get only the topic of this work, or not even that.
 pub fn keeps_the_goal_back(ledger: &Ledger, work: &Work) -> bool {
     work.is_across || Elsewhere::of(ledger).are_in(&work.goal)
 }
@@ -847,8 +815,7 @@ fn shared(elsewhere: &Elsewhere, work: &Work, since: i64, at: i64) -> Shared {
     }
 }
 
-/// The work as it was when it was given, and its files as they are now. Once it is over here,
-/// whoever took it on still finds what they were given.
+/// Once it is over here, whoever took it on still finds what they were given.
 fn handed_over(
     ledger: &Ledger,
     elsewhere: &Elsewhere,
@@ -867,7 +834,6 @@ fn handed_over(
     };
     let secrets = Secrets::of(&work.folder);
     Some(HandedOver {
-        // Handing it over is saying it to them.
         goal: secrets.hide(elsewhere.kept_out_of(&ask.given.goal)),
         check: secrets.hide(&ask.given.check),
         files: work.seen_files().map(|(file, _)| file.clone()).collect(),
@@ -935,7 +901,6 @@ fn read_the_others(
     Ok(())
 }
 
-/// Ends what was answered, and numbers what is news to the person.
 fn take_in(desk: &Desk, others: &mut Others) -> Result<(), String> {
     let ledger = desk.ledger();
     for work in ledger

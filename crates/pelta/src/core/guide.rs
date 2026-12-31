@@ -14,7 +14,7 @@ const LINES: &str = "\
 - When your person tells you a rule, or how something outside this code behaves, that still holds after this change, run `pelta learned --rule \"<it and why, in one line>\"`.
 ";
 
-/// Where it is, or why it cannot be written. A repository may hold a link that leads out of it.
+/// A repository may hold a link that leads out of it.
 pub fn file(folder: &Path, name: &str) -> Result<PathBuf, String> {
     let file = folder.join(name);
     let Ok(meta) = std::fs::symlink_metadata(&file) else {
@@ -35,7 +35,6 @@ pub fn file(folder: &Path, name: &str) -> Result<PathBuf, String> {
     }
 }
 
-/// Adds these lines at the end, on a line of their own.
 pub fn append(file: &Path, lines: &str) -> Result<(), String> {
     let mut text = read(file)?;
     if !text.is_empty() && !text.ends_with(b"\n") {
@@ -45,7 +44,6 @@ pub fn append(file: &Path, lines: &str) -> Result<(), String> {
     write(file, &text)
 }
 
-/// False when they are there already, word for word.
 pub fn put_in(file: &Path) -> Result<bool, String> {
     let wanted = format!("{BEGIN}{LINES}{END}");
     let text = read(file)?;
@@ -57,7 +55,6 @@ pub fn put_in(file: &Path) -> Result<bool, String> {
     Ok(true)
 }
 
-/// False when there are none.
 pub fn take_out(file: &Path) -> Result<bool, String> {
     let mut text = read(file)?;
     let Some(begin) = find(&text, BEGIN.as_bytes()) else {

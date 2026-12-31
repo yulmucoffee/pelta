@@ -15,18 +15,15 @@ const UNTIL_CHANGED: i64 = 10 * 60;
 /// An agent may open the first file before it says that it takes something on.
 const JUST_BEFORE: i64 = 2 * 60;
 const DAY: i64 = 24 * 60 * 60;
-/// Ended work stays at hand this long, for whoever asks what became of it.
 const AT_HAND: i64 = 3 * DAY;
 const PAST: i64 = 90 * DAY;
 const UNUSED_NOTE: i64 = 90 * DAY;
-/// Longer than a request is shown to whoever was asked.
 const REPLY: i64 = 31 * DAY;
 const SESSION: i64 = 14 * DAY;
 const MOST_FILES: usize = 200;
 
 type Place = (PathBuf, String);
 
-/// Returns the work that ended long enough ago to be put away.
 pub fn settle(ledger: &mut Ledger, now: i64) -> Vec<Work> {
     let mut places: HashMap<Place, Option<Pending>> = HashMap::new();
     let mut latest: HashMap<Place, (i64, String)> = HashMap::new();
@@ -127,7 +124,6 @@ pub fn settle(ledger: &mut Ledger, now: i64) -> Vec<Work> {
     away
 }
 
-/// Adds work to what is past, and lets go of what is too long ago.
 pub fn put_away(past: &mut Vec<Work>, away: Vec<Work>, now: i64) {
     past.retain(|work| now - work.ended < PAST && away.iter().all(|new| new.id != work.id));
     past.extend(away);
@@ -150,14 +146,13 @@ fn come_along(work: &mut Work) {
     }
 }
 
-/// `None` where the folder or the branch is gone, and with it the work.
 fn pending(folder: &Path, branch: &str) -> Option<Pending> {
     let checkout = Checkout::around(folder)?;
     git::pending(folder, branch, checkout.branch() == branch)
 }
 
-/// Which files hold changes of this work outside the main branch. An agent changes many through
-/// its shell, so what nobody named counts for whoever was last at work on the branch.
+/// An agent changes many through its shell, so what nobody named counts for whoever was last at
+/// work on the branch.
 fn look(work: &mut Work, left: Option<&Pending>, takes_the_rest: bool, now: i64) {
     let none = Pending::default();
     let left_here = left.unwrap_or(&none);
@@ -221,8 +216,8 @@ fn newly_made(work: &mut Work, left_here: &Pending) -> Option<String> {
     made(work, &work.folder, &work.branch)
 }
 
-/// The last commit on this branch that this work's changes went into. One made while no agent was at
-/// it may hold something else, so it has to have what was left there.
+/// One made while no agent was at it may hold something else, so it has to have what was left
+/// there.
 fn made(work: &Work, folder: &Path, branch: &str) -> Option<String> {
     let first = work.touched.values().min()?;
     let files: Vec<&str> = work.touched.keys().map(String::as_str).collect();

@@ -19,14 +19,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const DAY: i64 = 24 * 60 * 60;
-/// How old what is known may be, beside an agent and when it is asked for.
 const EVERY: i64 = 10 * 60;
 const FRESH: i64 = 60;
-/// The ones that changed last, as many as one answer of GitHub's holds here.
 const MOST: usize = 50;
-/// How many are looked into at a time. The rest have their turn the next time.
 const MOST_LOOKED_INTO: usize = 10;
-/// How much is kept of how one changes a file.
 pub const PATCH: usize = 4_000;
 const NAME: usize = 200;
 const CHECKS: usize = 3;
@@ -54,17 +50,14 @@ pub struct Pull {
     pub is_of_the_project: bool,
     pub is_put_to_me: bool,
     is_draft: bool,
-    /// Empty where it is a branch of another repository.
     pub branch: String,
     tip: String,
     pub at: i64,
     pub files: Vec<String>,
-    /// The commit that `files` are of.
     looked_into: String,
     pub stands: Stands,
 }
 
-/// What keeps a pull request of the person's own from the main branch.
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
 #[serde(rename_all = "kebab-case")]
 pub enum Stands {
@@ -82,7 +75,6 @@ pub fn name(number: u64) -> String {
 }
 
 impl Open {
-    /// Nothing where the person does not want GitHub read here.
     pub fn of(desk: &Desk) -> Open {
         match is_wanted(desk) {
             true => desk::read(&desk.at.join("open.json")),
@@ -95,7 +87,6 @@ impl Open {
         mine.any(|pull| pull.branch == branch && pull.stands != Stands::Unknown)
     }
 
-    /// Whether this is the email GitHub signs with where it merges for the person.
     pub fn is_me(&self, email: &str) -> bool {
         let login = email.strip_suffix("@users.noreply.github.com");
         let login = login.map(|login| login.split_once('+').map_or(login, |(_, login)| login));
@@ -103,8 +94,6 @@ impl Open {
     }
 }
 
-/// The open pull requests that change one of these files too, each with what a session is told of it.
-/// Work that is told of in another way is left to that.
 pub fn words(desk: &Desk, ledger: &Ledger, checkout: &Checkout, files: &[String]) -> Vec<Word> {
     let open = Open::of(desk);
     let at_them: Vec<(&Pull, &String)> = open
@@ -134,7 +123,6 @@ pub fn words(desk: &Desk, ledger: &Ledger, checkout: &Checkout, files: &[String]
         .collect()
 }
 
-/// How a pull request changes a file. `None` where that is not known here.
 pub fn patch(desk: &Desk, number: u64, file: &str) -> Option<String> {
     let mut patches: BTreeMap<String, String> = desk::read(&patches(desk, number));
     patches.remove(file).filter(|patch| !patch.is_empty())
@@ -148,7 +136,6 @@ fn patches(desk: &Desk, number: u64) -> PathBuf {
     desk.at.join("open").join(format!("{number}.json"))
 }
 
-/// Forgets all of it, once the person does not want GitHub read here.
 pub fn forget(desk: &Desk) {
     let _ = std::fs::remove_file(desk.at.join("open.json"));
     let _ = std::fs::remove_dir_all(desk.at.join("open"));
@@ -170,7 +157,6 @@ pub fn beside(desks: &[Desk]) {
     exchange_where_due(desks, EVERY, false);
 }
 
-/// For a command that shows them, with how the person's own stand.
 pub fn refresh(desks: &[Desk]) {
     exchange_where_due(desks, FRESH, true);
 }

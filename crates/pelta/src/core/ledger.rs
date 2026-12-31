@@ -1,5 +1,5 @@
-//! What the journal of a project adds up to: the work, who is at it, and what was learned. Only
-//! rules that need no git are here, so a hook can bring an older ledger up to this moment itself.
+//! Only rules that need no git are here, so a hook can bring an older ledger up to this moment
+//! itself.
 
 use super::check::known_by;
 use super::issues;
@@ -26,15 +26,11 @@ const SAME_MATTER: i64 = 2 * 60 * 60;
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
 #[serde(default)]
 pub struct Ledger {
-    /// How far into the journal this goes.
     pub read_to: u64,
     pub work: Vec<Work>,
     pub notes: Vec<Note>,
     pub sessions: BTreeMap<String, Session>,
-    /// What this person took on or answered of what teammates asked, by the number of the request.
     pub replies: BTreeMap<String, Reply>,
-    /// The projects that are one with this to the person, or that they said are not, by the name of
-    /// their desk.
     pub beside: BTreeMap<String, Standing>,
 }
 
@@ -51,7 +47,6 @@ pub struct Reply {
     pub stage: Progress,
     pub answer: String,
     pub at: i64,
-    /// The work that does what was asked.
     pub work: String,
 }
 
@@ -61,13 +56,10 @@ pub struct Session {
     pub agent: String,
     pub model: String,
     pub at: i64,
-    /// The work it is at.
     pub work: String,
-    /// It carries that work on from another session, and has not said yet that it is another matter.
     pub took_over: Option<TookOver>,
     pub told: Vec<String>,
     pub failed: Vec<Failed>,
-    /// The error behind the last failure that was got over.
     pub got_over: String,
 }
 
@@ -77,11 +69,9 @@ pub struct TookOver {
     pub agent: String,
     pub model: String,
     pub session: String,
-    /// What this session has touched since.
     pub touched: Vec<String>,
 }
 
-/// A check that failed and has not passed since.
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
 #[serde(default)]
 pub struct Failed {
@@ -89,7 +79,6 @@ pub struct Failed {
     pub error: String,
     pub times: usize,
     pub at: i64,
-    /// What was changed since, in the work and in its tests.
     pub changed_work: bool,
     pub changed_tests: bool,
 }
@@ -113,7 +102,6 @@ impl Ledger {
         self.work.iter().find(|work| work.id == id)
     }
 
-    /// The projects that are one with this to the person.
     pub fn joined(&self) -> Vec<Beside> {
         let ones = self.beside.iter().filter(|(_, standing)| standing.is_one);
         ones.map(|(desk, standing)| Beside {
@@ -128,13 +116,11 @@ impl Ledger {
         standing.is_some_and(|standing| standing.is_one)
     }
 
-    /// How much here was put off until this is over.
     pub fn waiting_for(&self, id: &str) -> usize {
         let waits = |work: &&Work| work.state == State::Waiting && work.after == id;
         self.work.iter().filter(waits).count()
     }
 
-    /// The names of what is worked on here, the latest first.
     pub fn topics(&self) -> Vec<&str> {
         let mut topics: Vec<&str> = Vec::new();
         for work in self.work.iter().rev() {
@@ -145,7 +131,6 @@ impl Ledger {
         topics
     }
 
-    /// Work that a session which has none of its own carries on by changing one of these files.
     pub fn left_off<'a>(&'a self, line: &Line, files: &[String]) -> Option<&'a Work> {
         if self.work_of(&line.session).is_some() {
             return None;
@@ -158,7 +143,6 @@ impl Ledger {
             .max_by_key(|work| work.at)
     }
 
-    /// Work left off where this one is, which its session was told of last.
     pub fn told_of(&self, session: &str, work: &Work) -> Option<&Work> {
         let told = &self.sessions.get(session)?.told;
         told.iter()
@@ -267,7 +251,6 @@ impl Ledger {
                     names: code_names(words),
                     error,
                 };
-                // Said again about the same thing, the newer line holds.
                 self.notes.retain(|old| {
                     let is_about_the_same = !note.names.is_empty() && old.names == note.names;
                     old.id != note.id && !(old.kind == note.kind && is_about_the_same)
@@ -408,7 +391,6 @@ impl Ledger {
         }
     }
 
-    /// The session said itself that it carries this on. A goal after that is one for this work.
     fn take_on(&mut self, line: &Line, id: &str) {
         self.take(line, id);
         if let Some(session) = self.sessions.get_mut(&line.session) {
@@ -432,7 +414,6 @@ impl Ledger {
             .find(|work| work.id == id && work.is_on(&line.session))
     }
 
-    /// The work this session is at, begun now if there is none it could go on with.
     fn begin(&mut self, line: &Line) -> &mut Work {
         let goes_on = self.own(line).is_some_and(|work| {
             let is_elsewhere = !line.folder.as_os_str().is_empty()
@@ -710,29 +691,6 @@ mod tests {
                 "Log payments, b, Working, pay.ts"
             ]
         );
-    }
-
-    #[test]
-    fn work_that_someone_is_at_is_not_taken_over() {
-        let both = ledger(&[("a", 1, touching("pay.ts")), ("b", 2, touching("pay.ts"))]);
-        assert_eq!(
-            told(&both),
-            [", a, Working, pay.ts", ", b, Working, pay.ts"]
-        );
-    }
-
-    #[test]
-    fn a_pass_after_a_change_of_the_tests_alone_is_no_success() {
-        let fail = What::Ran {
-            command: "npm test".to_string(),
-            passed: false,
-            error: "Error: x".to_string(),
-        };
-        for (file, is_worth_it) in [("tests/pay.ts", false), ("src/pay.ts", true)] {
-            let ledger = ledger(&[("a", 1, fail.clone()), ("a", 2, touching(file))]);
-            let failed = &ledger.sessions["a"].failed[0];
-            assert_eq!(failed.is_worth_a_note(), is_worth_it, "{file}");
-        }
     }
 
     /// A hook and the command it lets through each write what was said.

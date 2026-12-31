@@ -1,5 +1,3 @@
-//! `pelta`: one layer of records between the coding agents a person already uses.
-
 mod agents;
 mod core;
 mod screen;
@@ -126,7 +124,6 @@ fn command_init(args: &[&str]) -> Outcome {
     };
     match connected {
         Ok(text) => done(text),
-        // Some errors bring their own `next:` line.
         Err(error) if error.contains("\nnext: ") => Outcome {
             text: format!("error: {error}"),
             code: 2,
