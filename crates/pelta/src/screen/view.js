@@ -352,8 +352,9 @@ function pathsOf(row, y) {
   return paths;
 }
 
+const isAhead = (task) => task.live || task.state === 'open';
 function fitting(rows) {
-  const waits = new Set(rows.filter((row) => headsOf(row).length));
+  const waits = new Set(rows.filter((row) => !row.year && row.tasks.some(isAhead)));
   let room = ROWS - waits.size;
   return rows.filter((row) => waits.has(row) || room-- > 0);
 }
@@ -362,7 +363,7 @@ function headsOf(row) {
   if (row.year) return [];
   const heads = [], rank = (task) => (statusOf(task) === 'issue' ? 0 : task.live ? 1 : 2);
   // A branch without room for its bends is on its line, and only one word fits there.
-  for (const task of row.tasks.filter((one) => one.live || one.state === 'open').sort((a, b) => rank(a) - rank(b))) {
+  for (const task of row.tasks.filter(isAhead).sort((a, b) => rank(a) - rank(b))) {
     const depth = depthOf(task);
     if (!heads.some((head) => Math.abs(head.depth - depth) < 12)) heads.push({ key: `${row.key} ${task.branch ? task.lane : 0}`, row, task, depth, wait: statusOf(task) });
   }
