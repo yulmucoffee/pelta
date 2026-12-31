@@ -12,6 +12,7 @@ mod topics;
 mod work;
 
 use crate::core::desk::{self, now};
+use crate::core::faces::{self, Faces};
 use crate::core::pulls::Pulls;
 use crate::core::{agent, apart, init};
 use repositories::Repositories;
@@ -150,7 +151,7 @@ pub fn serve() {
 
 fn watch(server: &Server) {
     let mut repositories = Repositories::default();
-    repositories.learn(Pulls::known());
+    repositories.learn(Pulls::known(), Faces::known());
     let mut asking = Asking::default();
     let mut looked: Option<Instant> = None;
     let mut alone_since = Instant::now();
@@ -191,30 +192,33 @@ fn watch(server: &Server) {
 
 #[derive(Default)]
 struct Asking {
-    under_way: Option<JoinHandle<(Pulls, bool)>>,
+    under_way: Option<JoinHandle<(Pulls, Faces, bool)>>,
     not_before: Option<Instant>,
 }
 
 impl Asking {
     fn goes_on(&mut self, repositories: &mut Repositories) -> bool {
         if let Some(asked) = self.under_way.take_if(|asked| asked.is_finished()) {
-            let Ok((pulls, was_answered)) = asked.join() else {
+            let Ok((pulls, faces, was_answered)) = asked.join() else {
                 return false;
             };
-            if !was_answered {
-                self.not_before = Some(Instant::now() + WITHOUT_AN_ANSWER);
-            }
-            repositories.learn(pulls);
+            self.not_before = (!was_answered).then(|| Instant::now() + WITHOUT_AN_ANSWER);
+            repositories.learn(pulls, faces);
             return true;
         }
         let is_time = self.not_before.is_none_or(|at| Instant::now() >= at);
         if is_time && self.under_way.is_none() {
             self.not_before = Some(Instant::now() + REPOSITORIES_FOR);
             let (mut pulls, waiting) = repositories.to_ask(now());
-            if !waiting.is_empty() {
+            let (mut faces, unseen) = (repositories.faces.clone(), repositories.unseen());
+            if !waiting.is_empty() || !unseen.is_empty() {
                 self.under_way = Some(std::thread::spawn(move || {
                     let was_answered = pulls.ask(&waiting).is_ok();
-                    (pulls, was_answered)
+                    // How work stands is not kept back for a picture.
+                    if waiting.is_empty() {
+                        faces.ask(&unseen);
+                    }
+                    (pulls, faces, was_answered)
                 }));
             }
         }
@@ -283,12 +287,19 @@ fn as_an_address(picture: &str) -> String {
     address
 }
 
-fn reply(mut stream: &TcpStream, status: &str, kind: &str, body: &str) -> std::io::Result<()> {
+fn reply(
+    mut stream: &TcpStream,
+    status: &str,
+    kind: &str,
+    body: impl AsRef<[u8]>,
+) -> std::io::Result<()> {
+    let body = body.as_ref();
     write!(
         stream,
-        "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\nConnection: close\r\n\r\n",
         body.len()
-    )
+    )?;
+    stream.write_all(body)
 }
 
 fn answer(server: &Server, stream: TcpStream) -> std::io::Result<()> {
@@ -308,8 +319,12 @@ fn answer(server: &Server, stream: TcpStream) -> std::io::Result<()> {
         return reply(&stream, "404 Not Found", "text/plain", "");
     };
     match (request.method.as_str(), what) {
-        ("GET", "") => reply(&stream, "200 OK", "text/html; charset=utf-8", &page()),
+        ("GET", "") => reply(&stream, "200 OK", "text/html; charset=utf-8", page()),
         ("GET", "events") => events(server, &stream),
+        ("GET", what) if what.starts_with("faces/") => match faces::picture(&what[6..]) {
+            Some((kind, picture)) => reply(&stream, "200 OK", kind, picture),
+            None => reply(&stream, "404 Not Found", "text/plain", ""),
+        },
         ("POST", action) if request.origin == format!("http://{}", server.host) => {
             let said = act(action, request.body.trim());
             server.acted.store(true, Ordering::SeqCst);
@@ -388,11 +403,12 @@ fn data(repositories: &Repositories) -> Value {
     let projects = shown.iter().map(|repository| {
         json!({
             "name": repository.name, "folder": repository.folder.to_string_lossy(),
-            "work": drawn(repository.work), "told": repository.told.drawn(),
+            "work": drawn(repository.work), "told": repository.told.drawn(|name| repositories.faces.of(repository.place, name)),
         })
     });
     json!({
         "version": env!("CARGO_PKG_VERSION"), "projects": projects.collect::<Vec<_>>(), "links": links(),
+        "face": repositories.faces.of("", ""),
     })
 }
 
@@ -407,9 +423,17 @@ fn drawn(work: &work::Work) -> Value {
         "tasks": work.tasks.iter().map(|task| json!({
             "agent": task.agent, "model": task.model, "person": task.person, "title": task.title, "topic": task.topic, "state": state(task.state),
             "working": task.is_working, "parts": task.parts, "why": task.why, "of": task.job,
+            "agents": task.agents, "same": task.same, "failures": task.failures,
+            "pull": task.pull.as_ref().map(|pull| json!({
+                "draft": pull.is_draft, "toMe": pull.is_put_to_me,
+                "review": pull.waits_for_review, "title": pull.issue_title,
+                "checked": pull.stands.is_checked, "conflicts": pull.stands.conflicts,
+                "failed": pull.stands.failed, "failedAt": pull.stands.failed_at,
+                "changes": pull.stands.wants_changes && !pull.stands.was_changed,
+            })),
         })).collect::<Vec<_>>(),
         "log": work.log.iter().map(|entry| json!({
-            "at": entry.at, "task": entry.task, "agent": entry.agent,
+            "at": entry.at, "task": entry.task, "agent": entry.agent, "person": entry.person,
             "title": entry.title, "state": state(entry.state),
         })).collect::<Vec<_>>(),
         "releases": work.releases.iter().map(|release| json!({
