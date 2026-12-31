@@ -352,9 +352,11 @@ fn turn_on_one(
     }
     let id = desk::random(8).map_err(|error| cannot(&error, again))?;
     change(desk, |sharing| {
-        let before = sharing.take().filter(Sharing::is_on);
+        // What is still to be taken down keeps its name, so that none of it is left behind.
+        let before = sharing.take();
+        let since = before.as_ref().filter(|before| before.is_on());
         *sharing = Some(Sharing {
-            since: before.as_ref().map_or(now(), |before| before.since),
+            since: since.map_or(now(), |before| before.since),
             id: before.map_or(id, |before| before.id),
             address: courier.address.clone(),
             folder: checkout.folder.clone(),
@@ -628,8 +630,11 @@ fn checkout(desk: &Desk, sharing: &Sharing) -> Option<Checkout> {
 fn end(desk: &Desk, courier: &Courier, sharing: &Sharing) -> Result<(), String> {
     courier.take_down(&sharing.id)?;
     change(desk, |now| {
-        // Turned on again meanwhile, it is under another name.
-        if now.as_ref().is_some_and(|now| now.id == sharing.id) {
+        // Turned on again meanwhile, it stays on and goes up again.
+        if now
+            .as_ref()
+            .is_some_and(|now| now.id == sharing.id && now.ending)
+        {
             *now = None;
         }
     })
