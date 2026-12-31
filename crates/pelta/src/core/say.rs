@@ -102,15 +102,7 @@ pub fn card_lines(work: &Work) -> Vec<String> {
             some_of(&files, FILES, 0)
         ));
     }
-    if !work.check.command.is_empty() {
-        let check = &work.check;
-        let how = match (check.passed, check.error.as_str()) {
-            (true, _) => "passed".to_string(),
-            (false, "") => "failed".to_string(),
-            (false, error) => format!("failed: {}", one_line(error, BRIEF)),
-        };
-        lines.push(format!("last check: `{}` {how}", check.command));
-    }
+    lines.extend(last_check(work));
     if !work.last_words.is_empty() {
         let used: usize = lines.iter().map(|line| line.chars().count() + 1).sum();
         let room = CARD.saturating_sub(used).min(LAST_WORDS);
@@ -120,6 +112,16 @@ pub fn card_lines(work: &Work) -> Vec<String> {
         ));
     }
     lines
+}
+
+pub fn last_check(work: &Work) -> Option<String> {
+    let check = &work.check;
+    let how = match (check.passed, check.error.as_str()) {
+        (true, _) => "passed".to_string(),
+        (false, "") => "failed".to_string(),
+        (false, error) => format!("failed: {}", one_line(error, BRIEF)),
+    };
+    (!check.command.is_empty()).then(|| format!("last check: `{}` {how}", check.command))
 }
 
 pub fn notes(notes: &[&Note], now: i64) -> Vec<Word> {

@@ -894,6 +894,17 @@ fn what_waits_for_the_person_comes_first_in_the_status_of_all() {
         world.person(&["status", "all"]).out,
         format!("the agent is finished for now, and the change is not in the main branch:\n{id} in shop: Round refunds (Claude Code, just now, src/pay.ts)\n")
     );
+    claude.runs(
+        "npm test",
+        "FAIL src/pay.test.ts\nError: expected 100 but got 101",
+    );
+    claude.ends("");
+    assert_eq!(
+        world.person(&["status", "all"]).out,
+        format!("the agent is finished for now, and the change is not in the main branch:\n{id} in shop: Round refunds (Claude Code, just now, src/pay.ts)\n  last check: `npm test` failed: Error: expected 100 but got 101\n")
+    );
+    claude.runs("npm test", "ok");
+    claude.ends("");
     assert_eq!(
         claude.says(&[
             "goal",

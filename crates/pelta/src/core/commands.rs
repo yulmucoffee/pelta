@@ -1003,12 +1003,17 @@ impl Own {
                 }
                 // Its pull request says the same, and how it stands.
                 State::Yours if open.has_mine_from(&work.branch) => {}
-                State::Yours if !files.is_empty() => self.finished.push(format!(
-                    "{line} ({}, {}, {})",
-                    work.who(),
-                    ago(at - work.at),
-                    some_of(&files, FILES, 0)
-                )),
+                State::Yours if !files.is_empty() => {
+                    // What passed needs no word. What did not is not ready to be merged.
+                    let failed = say::last_check(work).filter(|_| !work.check.passed);
+                    self.finished.push(format!(
+                        "{line} ({}, {}, {}){}",
+                        work.who(),
+                        ago(at - work.at),
+                        some_of(&files, FILES, 0),
+                        failed.map_or(String::new(), |check| format!("\n  {check}"))
+                    ));
+                }
                 _ => rest.push(work.clone()),
             }
         }
