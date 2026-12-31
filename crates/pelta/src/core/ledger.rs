@@ -5,6 +5,7 @@ use super::check::known_by;
 use super::issues;
 use super::joined::Beside;
 use super::journal::{Line, What};
+use super::say::NOTE;
 use super::team::is_number;
 use super::wire::{HandedOver, Progress};
 use super::work::{code_names, id_of, is_id, Check, Note, State, Work};
@@ -176,13 +177,18 @@ impl Ledger {
             session.told.drain(..old);
         }
         for told in &line.told {
-            let of_it = |note: &&mut Note| told.strip_prefix("note ") == Some(&note.id);
+            let of_it = |note: &&mut Note| told.strip_prefix(NOTE) == Some(&note.id);
             if let Some(note) = self.notes.iter_mut().find(of_it) {
                 note.used = line.at;
             }
         }
         match &line.what {
             What::Told => {}
+            What::Compacted => {
+                if let Some(session) = self.sessions.get_mut(&line.session) {
+                    session.told.retain(|told| !told.starts_with(NOTE));
+                }
+            }
             What::Prompted => {
                 if let Some(work) = self.own(line) {
                     work.goes_on(line.at);
@@ -237,8 +243,13 @@ impl Ledger {
             } => {
                 let session = self.sessions.get(&line.session);
                 let error = session.map_or(String::new(), |session| session.got_over.clone());
+                let undone = self.undone_by(&line.session);
                 // A rule is often said before anything is changed. What it bears on comes after.
                 let work = self.begin(line);
+                let touched = match work.touched.is_empty() {
+                    true => undone,
+                    false => work.touched.keys().cloned().collect(),
+                };
                 let note = Note {
                     id: id.clone(),
                     kind: *kind,
@@ -247,7 +258,7 @@ impl Ledger {
                     work: work.id.clone(),
                     at: line.at,
                     used: line.at,
-                    files: work.touched.keys().take(FILES_OF_NOTE).cloned().collect(),
+                    files: touched.into_iter().take(FILES_OF_NOTE).collect(),
                     names: code_names(words),
                     error,
                 };
@@ -405,6 +416,13 @@ impl Ledger {
             work.ended = at;
             work.answer = answer.to_string();
         }
+    }
+
+    /// The files of the change this session took back last. Why is mostly said after it is gone.
+    fn undone_by(&self, session: &str) -> Vec<String> {
+        let mut work = self.work.iter().rev();
+        work.find(|work| work.session == session && work.state == State::Dropped)
+            .map_or(Vec::new(), |work| work.touched.keys().cloned().collect())
     }
 
     fn own(&mut self, line: &Line) -> Option<&mut Work> {

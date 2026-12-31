@@ -51,6 +51,8 @@ pub struct Event<'a> {
 #[derive(Debug, PartialEq)]
 pub enum Moment<'a> {
     Started,
+    /// Its conversation was put into fewer words, and what it was told may be gone.
+    Compacted,
     Prompted(&'a str),
     Command {
         line: &'a str,

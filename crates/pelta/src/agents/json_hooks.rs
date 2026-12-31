@@ -165,6 +165,7 @@ pub fn read<'a>(event: &str, input: &'a Value) -> Option<Event<'a>> {
     let tool = text("tool_name").unwrap_or_default();
     let command = given("/tool_input/command").unwrap_or_default();
     let moment = match (event, tool) {
+        ("SessionStart", _) if text("source") == Some("compact") => Moment::Compacted,
         ("SessionStart", _) => Moment::Started,
         ("UserPromptSubmit", _) => Moment::Prompted(text("prompt").unwrap_or_default()),
         ("PreToolUse", "Bash" | "run_terminal_command") => Moment::Command {

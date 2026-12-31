@@ -19,6 +19,8 @@ const MOST_NEWS: usize = 3;
 const BRIEF: usize = 160;
 
 pub const NEWS: &str = "news ";
+/// How the key of what was learned begins.
+pub const NOTE: &str = "note ";
 
 #[derive(Debug, PartialEq, Clone)]
 pub struct Word {
@@ -116,7 +118,7 @@ pub fn card_lines(work: &Work) -> Vec<String> {
 }
 
 pub fn notes(notes: &[&Note], now: i64) -> Vec<Word> {
-    let head = "Pelta: kept from earlier work here. Follow what fits what your person asked, and check it against the code.";
+    let head = "Pelta: kept from earlier work here, on this and on other things. Before you settle how to do what your person asked, see which of it holds there too, also where it was said of another file. Check it against the code.";
     notes
         .iter()
         .enumerate()
@@ -137,8 +139,20 @@ pub fn notes(notes: &[&Note], now: i64) -> Vec<Word> {
         .collect()
 }
 
+pub fn more_notes(more: usize) -> Word {
+    let are = match more {
+        1 => "1 thing was".to_string(),
+        some => format!("{some} things were"),
+    };
+    Word {
+        key: format!("{NOTE}list"),
+        agent: format!("Pelta: {are} learned in earlier work here, such as what went wrong when it was tried. Before you settle how to do what your person asked, run `pelta learned`, in a command of its own, and see whether one of them holds there too."),
+        person: Vec::new(),
+    }
+}
+
 pub fn key_of(note: &Note) -> String {
-    format!("note {}", note.id)
+    format!("{NOTE}{}", note.id)
 }
 
 pub fn rule_from(place: &str, note: &Note, now: i64) -> Word {
@@ -178,7 +192,7 @@ pub fn no_goal(ledger: &Ledger, work: &Work, left_off: Option<&Work>) -> Word {
     let session = ledger.sessions.get(&work.session);
     let was_told_a_note = session.is_some_and(|session| {
         let mut told = session.told.iter();
-        told.any(|told| told.starts_with("note "))
+        told.any(|told| told.starts_with(NOTE))
     });
     // An agent takes a rule it was just told for one to keep, and keeps it again in other words.
     let and_is_new = match was_told_a_note {

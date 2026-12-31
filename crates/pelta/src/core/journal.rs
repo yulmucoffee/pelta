@@ -36,6 +36,7 @@ fn is_empty(path: &Path) -> bool {
 pub enum What {
     #[default]
     Told,
+    Compacted,
     Prompted,
     Touching(Vec<String>),
     Ran {

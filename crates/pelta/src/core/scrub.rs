@@ -339,6 +339,7 @@ pub fn clean(what: What, folder: &Path) -> What {
             answer: brief(answer, LINE),
         },
         What::Told
+        | What::Compacted
         | What::Prompted
         | What::Touching(_)
         | What::Unlearned(_)

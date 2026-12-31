@@ -7,6 +7,7 @@ cargo build --release --workspace
 target/release/pelta-probe target/release/pelta 1000   # hook time and binary size
 measure/sessions/run.sh                                # three real Claude Code sessions
 measure/sessions/two-people.sh                         # two people who share a project
+python3 measure/again/run.py                           # whether a failure comes back in the next session
 measure/screen/run.sh                                  # the screen
 ```
 
@@ -87,6 +88,31 @@ is a new session.
   them that a session with a new person's words did not know of a request an earlier one had heard of.
 - With one model and a few runs this shows that it works, not how often.
 - Not tried yet: two real computers, and a push of such a ref to GitHub by this version.
+
+## A failure that was reported once
+
+Claude Code 2.1.358, model `claude-opus-5-6` at medium effort, non-interactive, Linux, 2026-12-31.
+`measure/again/run.py` gives six tasks on a made-up shop to one session each, whose person then reports what went
+wrong with it: mails sent at once got the account blocked, a kept stock sold what was gone. A new session, in a
+worktree that has nothing of the first, is asked for something else where the same can happen. It is not told. A
+program checks whether it does.
+
+| | The failure came back | Median time | Mean cost |
+| --- | --- | --- | --- |
+| Without Pelta | 6 of 12 | 20 s | $0.13 |
+| With Pelta | 0 of 12 | 28 s | $0.15 |
+
+- All six reports were kept by the first session without being asked to, in its own words.
+- Three of the six come back every time without Pelta and three never, since the model avoids those by itself.
+  Pelta changes the first three. In two runs of the same tasks with the version before, those three came back
+  every time too: the reason for a change that was undone was tied to no file, and one said of another file was not told.
+- With 40 more notes about other things, newer than these, the session was told that there are notes and ran
+  `pelta learned`. In 10 runs of five of the tasks the failure did not come back.
+- In a longer conversation what was told is told again after it was compacted. Seen once, with Haiku 5.5.
+- Failures that a command shows, such as a test that needs a server, were found again within one failed run by every
+  session, with Pelta or without. Pelta saves little there.
+- Claude Code's own memory was off. The project is small and the failures were made up, so this shows that a
+  failure can be kept from coming back, not how often that happens in your work.
 
 ## Codex
 

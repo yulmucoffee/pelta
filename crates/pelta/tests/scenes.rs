@@ -437,6 +437,55 @@ fn a_change_whose_file_no_command_named_is_asked_about_at_the_next_one() {
     );
 }
 
+const KEPT: &str = "Pelta: kept from earlier work here, on this and on other things. Before you settle how to do what your person asked, see which of it holds there too, also where it was said of another file. Check it against the code.";
+
+/// More than an agent is told of in passing.
+fn keeps_much(world: &World) {
+    let other = world.claude("other");
+    other.edits("src/log.ts");
+    for about in 'a'..='h' {
+        let line = format!("{about} {}", "is so ".repeat(40));
+        other.says(&["learned", "--rule", &line]);
+    }
+}
+
+#[test]
+fn why_a_change_was_undone_is_told_where_it_is_tried_again() {
+    let world = World::new();
+    let claude = world.claude("c1");
+    claude.edits("src/pay.ts");
+    claude.says(&["goal", "Try a payment again"]);
+    world.git(&["checkout", "-q", "."]);
+    claude.ends("");
+    world.passes(60);
+    claude.says(&["learned", "--rule", "Never send a payment twice"]);
+    claude.ends("");
+    keeps_much(&world);
+
+    let all = world.person(&["learned"]).out;
+    assert_eq!(all.lines().count(), 9, "{all}");
+
+    let codex = world.codex("x1");
+    assert!(codex.edits("src/cart.ts").contains("Pelta: 9 things were learned in earlier work here, such as what went wrong when it was tried. Before you settle how to do what your person asked, run `pelta learned`, in a command of its own, and see whether one of them holds there too."));
+    let note =
+        format!("{KEPT}\n- Never send a payment twice (your person told Claude Code, just now)");
+    assert_eq!(codex.edits("src/pay.ts"), note);
+}
+
+#[test]
+fn what_was_learned_is_told_again_once_the_conversation_was_compacted() {
+    let world = World::new();
+    world
+        .claude("c1")
+        .says(&["learned", "--rule", "Never send a payment twice"]);
+    let claude = world.claude("c2");
+    let note = claude.reads("src/pay.ts");
+    assert!(note.starts_with(KEPT));
+    assert_eq!(claude.reads("src/pay.ts"), "");
+    claude.hook("SessionStart", json!({"source": "compact"}));
+    assert_eq!(claude.reads("src/pay.ts"), note);
+}
+
 #[test]
 fn a_rule_said_to_one_agent_reaches_the_other_when_it_matters() {
     let world = World::new();
@@ -457,9 +506,8 @@ fn a_rule_said_to_one_agent_reaches_the_other_when_it_matters() {
     world.passes(3600);
 
     let codex = world.codex("x1");
-    assert_eq!(codex.edits("src/cart.ts"), "");
-    let note = "Pelta: kept from earlier work here. Follow what fits what your person asked, and check it against the code.\n- round_refund는 항상 10원 아래를 버린다, 정산이 그렇게 함 (your person told Claude Code, 1h ago)";
-    assert_eq!(codex.writes("src/log.ts", "log(round_refund(9))"), note);
+    let note = format!("{KEPT}\n- round_refund는 항상 10원 아래를 버린다, 정산이 그렇게 함 (your person told Claude Code, 1h ago)");
+    assert_eq!(codex.edits("src/cart.ts"), note);
     assert_eq!(codex.edits("src/pay.ts"), "");
     assert_eq!(world.claude("c2").reads("src/pay.ts"), note);
 
@@ -490,10 +538,11 @@ fn a_failure_that_was_got_over_is_asked_about_and_known_by_its_error() {
     world.git(&["commit", "-qam", "Round refunds"]);
 
     let codex = world.codex("x1");
+    keeps_much(&world);
     codex.edits("src/cart.ts");
     assert_eq!(
         codex.runs("npm test", &format!("FAIL cart\n{}", failure.replace("5432", "5433"))),
-        "Pelta: kept from earlier work here. Follow what fits what your person asked, and check it against the code.\n- Start the database with make db before the tests (Claude Code found out, just now)"
+        format!("{KEPT}\n- Start the database with make db before the tests (Claude Code found out, just now)")
     );
 }
 
@@ -970,7 +1019,7 @@ fn every_error_says_what_to_run_next() {
     for (args, error) in [
         (&["what"][..], "error: no command `what`\nnext: pelta --help\n"),
         (&["goal"], "error: goal takes what the change is for\nnext: pelta goal \"<what it is for>\" --topic \"<a word>\"\n"),
-        (&["learned"], "error: learned takes one line\nnext: pelta learned [--rule | --dead-end] \"<what, and why>\"\n"),
+        (&["learned", "--rule"], "error: learned takes one line\nnext: pelta learned [--rule | --dead-end] \"<what, and why>\"\n"),
         (&["later", "drop", "e757142a"], "error: nothing here goes by e757142a\nnext: pelta status\n"),
         (&["later", "start", "refunds"], "error: nothing here goes by refunds\nnext: pelta status\n"),
         (&["later"], "error: later takes what your person wants kept for later\nnext: pelta later \"<what>\" [--after <id>] [--priority urgent|low] [--issue new|<number>], or `pelta later start <id>`, or `pelta later drop <id>`\n"),
