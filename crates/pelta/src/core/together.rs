@@ -88,18 +88,32 @@ pub fn status(desk: &Desk, ledger: &Ledger) -> Vec<String> {
         0 => "not read yet".to_string(),
         read => format!("read {}", ago(at - read)),
     };
-    let work = others.under_way();
-    let mut lines = vec![format!("teammates, through {}, {read}:", others.place)];
+    // Whoever shares under the same name from another computer is the same person.
+    let (mine, work): (Vec<Theirs>, Vec<Theirs>) = others
+        .under_way()
+        .into_iter()
+        .partition(|theirs| theirs.name == others.my_name);
+    let mut lines = Vec::new();
+    if !mine.is_empty() {
+        lines.push("yours on another computer:".to_string());
+        lines.extend(
+            mine.iter()
+                .take(MOST)
+                .flat_map(|theirs| work_of(theirs, at)),
+        );
+    }
+    lines.push(format!("teammates, through {}, {read}:", others.place));
     for theirs in work.iter().take(MOST) {
         lines.extend(work_of(theirs, at));
     }
     if work.len() > MOST {
         lines.push(format!("and {} more", work.len() - MOST));
     }
-    if others.people.is_empty() {
+    let is_another = |person: &&Person| person.state.name != others.my_name;
+    if !others.people.values().any(|person| is_another(&person)) {
         lines.push("nobody else shares anything here yet".to_string());
     } else if work.is_empty() {
-        let named = |person: &&Person| !person.state.name.is_empty();
+        let named = |person: &&Person| !person.state.name.is_empty() && is_another(person);
         let names = others.people.values().filter(named).take(MOST);
         lines.extend(names.map(|person| format!("> {}: nothing under way", person.state.name)));
     }
