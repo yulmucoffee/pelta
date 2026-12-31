@@ -9,6 +9,7 @@ use crate::core::faces::{Faces, Person};
 use crate::core::issues::Issues;
 use crate::core::ledger::TURN;
 use crate::core::nearby::below;
+use crate::core::person::Tongue;
 use crate::core::pulls::{Pulls, Waiting};
 use crate::core::{git, tend};
 use std::collections::{HashMap, HashSet};
@@ -55,6 +56,8 @@ pub struct Unsorted {
     project: PathBuf,
     desk: Desk,
     untold: Vec<Untold>,
+    unnamed: Vec<String>,
+    tongue: Tongue,
 }
 
 pub struct Sorted {
@@ -65,7 +68,7 @@ pub struct Sorted {
 impl Unsorted {
     pub fn sort(self) -> Sorted {
         Sorted {
-            topics: Topics::sort(&self.desk, &self.untold),
+            topics: Topics::sort(&self.desk, &self.untold, &self.unnamed, self.tongue),
             project: self.project,
         }
     }
@@ -111,19 +114,22 @@ impl Repositories {
         (self.pulls.clone(), self.pulls.due(waiting))
     }
 
-    /// The next project with work that is about no part of it yet.
-    pub fn next_to_sort(&mut self, hidden: &Hidden) -> Option<Unsorted> {
+    /// The next project with work that is about no part of it yet, or has no name in the page's language.
+    pub fn next_to_sort(&mut self, hidden: &Hidden, tongue: Tongue) -> Option<Unsorted> {
         let shown = self.shown();
         let mut shown: Vec<_> = shown.iter().filter(|one| !hidden.has(&one.key)).collect();
         shown.sort_by_key(|one| std::cmp::Reverse(one.work.last));
         let unsorted = shown.into_iter().find_map(|one| {
             let read = &self.read[one.project];
-            let is_due = read.topics.is_due(&one.work.untold);
+            let unnamed = read.topics.unnamed(&one.work.unnamed, tongue);
+            let is_due = read.topics.is_due(&one.work.untold, &unnamed);
             let desk = Desk::around(one.folder).filter(|_| is_due)?;
             Some(Unsorted {
                 project: one.project.to_path_buf(),
                 desk,
                 untold: one.work.untold.clone(),
+                unnamed,
+                tongue,
             })
         })?;
         self.sorting = Some(unsorted.project.clone());

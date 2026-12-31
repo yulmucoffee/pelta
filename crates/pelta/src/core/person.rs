@@ -46,12 +46,19 @@ impl Tongue {
         }
     }
 
+    pub fn written_in(words: &str) -> Tongue {
+        match words.chars().any(|c| ('가'..='힣').contains(&c)) {
+            true => Tongue::Korean,
+            false => Tongue::English,
+        }
+    }
+
     fn spoken_in(words: &str) -> Option<Tongue> {
         let words = words.trim();
         if words.starts_with('<') {
             return None;
         }
-        if words.chars().any(|c| ('가'..='힣').contains(&c)) {
+        if Tongue::written_in(words) == Tongue::Korean {
             return Some(Tongue::Korean);
         }
         let is_a_word = |word: &&str| {

@@ -1,8 +1,9 @@
-use super::told::{self, Job, Mate, Records, Stage, Told};
+use super::told::{self, Did, Job, Mate, Records, Stage, Step, Told};
 use super::topics::Topics;
 use crate::core::agent;
 use crate::core::git;
 use crate::core::open;
+use crate::core::person::Tongue;
 use crate::core::pulls::{Fate, Pull, Pulls, Waiting};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
@@ -16,6 +17,8 @@ const WAITS: i64 = 7 * DAY;
 const REST: i64 = 2 * HOUR;
 const SAME: f64 = 0.6;
 const LOG: usize = 200;
+/// How long it is told step by step what was done. Nobody looks closer than at a day after that.
+const STEPS: i64 = 14 * DAY;
 /// How many commits back it is looked for what work was begun from.
 const FAR: usize = 100;
 
@@ -36,6 +39,8 @@ pub struct Shown {
     pub model: String,
     pub person: Option<String>,
     pub title: String,
+    /// The same in the other language, where an agent said it.
+    pub name: String,
     pub topic: String,
     /// The task on whose end this one was begun.
     pub from: Option<usize>,
@@ -48,6 +53,7 @@ pub struct Shown {
     pub same: usize,
     pub pull: Option<Pull>,
     pub failures: Vec<(i64, Vec<String>)>,
+    pub steps: Vec<Step>,
 }
 
 #[derive(Debug, Clone)]
@@ -81,6 +87,8 @@ pub struct Work {
     pub tasks: Vec<Shown>,
     /// The newest first.
     pub untold: Vec<Untold>,
+    /// The titles that nobody said in the other language, the newest first.
+    pub unnamed: Vec<String>,
     pub log: Vec<Entry>,
     pub releases: Vec<Release>,
     pub hours: Vec<(i64, Option<String>, usize)>,
@@ -125,6 +133,7 @@ impl Me {
 #[derive(Default, Clone)]
 struct Task {
     title: String,
+    name: String,
     topic: String,
     state: State,
     agent: Option<String>,
@@ -149,6 +158,7 @@ struct Task {
     same: usize,
     pull: Option<Pull>,
     failures: Vec<(i64, Vec<String>)>,
+    steps: Vec<Step>,
 }
 
 impl Task {
@@ -343,15 +353,18 @@ impl History {
                 task.branch.clear();
             }
         }
-        for failure in pulls.failures(place) {
+        for checked in pulls.checked(place) {
             let is_its_own = |task: &&mut Task| {
                 let landed = task.landed.as_ref();
                 let landed = landed.and_then(|id| self.commits[id].number());
                 let number = landed.or(task.pull.as_ref().map(|pull| pull.number));
-                number == Some(failure.number) || task.commits.contains(&failure.commit)
+                number == Some(checked.number) || task.commits.contains(&checked.commit)
             };
             if let Some(task) = tasks.iter_mut().find(is_its_own) {
-                task.failures.push((failure.at, failure.names.clone()));
+                match checked.names.is_empty() {
+                    true => task.steps.push(passed(checked.at)),
+                    false => task.failures.push((checked.at, checked.names.clone())),
+                }
             }
         }
         let is_here = |pull: &&open::Pull| {
@@ -361,6 +374,12 @@ impl History {
             let is_its = matches!(fate, Some(Fate::Merged { number, .. }) if number == pull.number);
             has(&pull.landed) || has(&pull.tip) || is_its
         };
+        for pull in told.ended.iter().filter(|pull| !pull.landed.is_empty()) {
+            let is_its = |task: &&mut Task| task.landed.as_ref() == Some(&pull.landed);
+            if let Some(task) = tasks.iter_mut().find(is_its) {
+                task.was_worked_on(pull);
+            }
+        }
         let ended = told.ended.iter().filter(|pull| !is_here(pull));
         tasks.extend(ended.map(|pull| Task {
             state: match pull.landed.is_empty() {
@@ -375,6 +394,11 @@ impl History {
             let known_by = task.landed.iter().chain(&task.commits).chain([&task.title]);
             if let Some(topic) = topics.about(known_by) {
                 task.topic.clone_from(topic);
+            }
+        }
+        for task in tasks.iter_mut().filter(|task| task.name.is_empty()) {
+            if let Some(name) = topics.name(&task.title) {
+                task.name.clone_from(name);
             }
         }
         let mut hours = self.year.hours.clone();
@@ -431,7 +455,7 @@ impl Task {
 
     /// One of which only its pull request is known here.
     fn of(pull: &open::Pull) -> Task {
-        let mut at = pull.worked.clone();
+        let mut at: Vec<i64> = pull.worked.iter().map(|made| made.at).collect();
         if at.is_empty() {
             at.push(pull.began);
         }
@@ -443,8 +467,20 @@ impl Task {
             agents: pull.agent.iter().cloned().collect(),
             at,
             branch: pull.branch.clone(),
+            steps: steps_of(pull).collect(),
             ..Task::default()
         }
+    }
+
+    /// One that came to the main branch as a single commit says nothing of how long it took.
+    fn was_worked_on(&mut self, pull: &open::Pull) {
+        let is_told = self.commits.len() > 1;
+        let steps = steps_of(pull).filter(|step| step.did != Did::Commit || !is_told);
+        let before = self.steps.len();
+        self.steps.extend(steps);
+        self.at
+            .extend(self.steps[before..].iter().map(|step| step.at));
+        self.at.sort_unstable();
     }
 }
 
@@ -826,6 +862,8 @@ fn done(
     tasks.sort_by_key(|task| task.at[0]);
 
     let mut work = Work::default();
+    let last_at = tasks.iter().filter_map(|task| task.at.last()).max();
+    let last_at = last_at.copied().unwrap_or_default();
     let begun_from = begun_from(&tasks, commits);
     for task in tasks.iter().rev() {
         let last = task.landed.as_ref().or(task.commits.last());
@@ -836,6 +874,9 @@ fn done(
                 known_by: known_by.clone(),
                 title: task.title.clone(),
             });
+        }
+        if last.is_some() && task.name.is_empty() {
+            work.unnamed.push(task.title.clone());
         }
     }
     for (index, task) in tasks.iter().enumerate() {
@@ -862,12 +903,21 @@ fn done(
                 state: task.state,
             });
         }
+        let made = task
+            .commits
+            .iter()
+            .filter(|id| commits[*id].parents.len() < 2);
+        let made = made.map(|id| committed(commits[id].committed, &commits[id].subject));
+        let mut steps: Vec<Step> = task.steps.iter().cloned().chain(made).collect();
+        steps.retain(|step| step.at >= last_at - STEPS);
+        steps.sort_by_key(|step| step.at);
         work.tasks.push(Shown {
             agent: task.agent.clone(),
             agents: task.agents.clone(),
             model: task.model.clone(),
             person: task.person.clone(),
             title: task.title.clone(),
+            name: task.name.clone(),
             topic: task.topic.clone(),
             from: begun_from[index],
             state: task.state,
@@ -878,6 +928,7 @@ fn done(
             same: task.same,
             pull: task.pull.clone(),
             failures: task.failures.clone(),
+            steps,
         });
     }
     work.log.sort_by_key(|entry| std::cmp::Reverse(entry.at));
@@ -1005,6 +1056,8 @@ fn tell(tasks: &mut Vec<Task>, told: &Records, person: Option<&str>, since: i64)
                 let is_own = task.state == State::Open || task.landed.is_none();
                 if is_own && !job.goal.is_empty() {
                     task.title.clone_from(&job.goal);
+                } else if Tongue::written_in(&job.goal) != Tongue::written_in(&task.title) {
+                    task.name.clone_from(&job.goal);
                 }
                 if task.state == State::Open {
                     match job.state {
@@ -1038,6 +1091,28 @@ fn tell(tasks: &mut Vec<Task>, told: &Records, person: Option<&str>, since: i64)
             None => {}
         }
     }
+}
+
+fn passed(at: i64) -> Step {
+    Step {
+        at,
+        did: Did::Pass,
+        what: Vec::new(),
+    }
+}
+
+fn committed(at: i64, subject: &str) -> Step {
+    Step {
+        at,
+        did: Did::Commit,
+        what: vec![clean(subject)],
+    }
+}
+
+fn steps_of(pull: &open::Pull) -> impl Iterator<Item = Step> + '_ {
+    let made = pull.worked.iter();
+    let made = made.map(|made| committed(made.at, &made.title));
+    made.chain((pull.passed_at > 0).then(|| passed(pull.passed_at)))
 }
 
 /// Open work is one task when it is for the same issue or request, when one of the two said that it
@@ -1078,6 +1153,8 @@ fn join(tasks: &mut [Task]) {
 }
 
 fn say(task: &mut Task, job: &Job, told: &Records) {
+    task.steps
+        .extend(told.steps.get(&job.id).into_iter().flatten().cloned());
     if task.agent.is_none() && !job.agent.is_empty() {
         task.agent = Some(job.agent.clone());
     }

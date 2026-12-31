@@ -69,12 +69,20 @@ pub struct Pull {
     pub landed: String,
     pub began: i64,
     /// When its commits were made. It is opened only once there is something to show.
-    pub worked: Vec<i64>,
+    pub worked: Vec<Made>,
+    /// When the checks of what it ended with had all passed.
+    pub passed_at: i64,
     pub at: i64,
     pub files: Vec<String>,
     pub altered: Vec<Altered>,
     looked_into: String,
     pub stands: Stands,
+}
+
+#[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
+pub struct Made {
+    pub at: i64,
+    pub title: String,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
@@ -147,7 +155,10 @@ impl Ended {
                 read.at = time(&pull["closed_at"])?;
                 read.landed = landed.chars().filter(|_| is_landed).collect();
                 let known = before.iter().find(|known| known.number == read.number);
-                read.worked = known.map(|known| known.worked.clone()).unwrap_or_default();
+                if let Some(known) = known {
+                    read.worked.clone_from(&known.worked);
+                    read.passed_at = known.passed_at;
+                }
                 Some(read)
             });
             ended.pulls = found.filter(|pull| pull.is_mine).collect();
@@ -156,7 +167,11 @@ impl Ended {
             for some in unread.chunks_mut(MOST_LOOKED_INTO) {
                 std::thread::scope(|scope| {
                     for pull in some {
-                        scope.spawn(|| pull.worked = hub.worked(pull.number));
+                        scope.spawn(|| {
+                            pull.worked = hub.worked(pull.number);
+                            let checks = hub.checks(&pull.tip).unwrap_or_default();
+                            pull.passed_at = checks.passed_at;
+                        });
                     }
                 });
             }
@@ -434,12 +449,18 @@ impl Hub {
         }
     }
 
-    fn worked(&self, number: u64) -> Vec<i64> {
+    fn worked(&self, number: u64) -> Vec<Made> {
         let path = format!("/pulls/{number}/commits?per_page=100");
         let found = self.asks("GET", &self.path(&path), None);
         let found = found.unwrap_or_default();
         let made = found.as_array().into_iter().flatten();
-        let made = made.filter_map(|one| time(&one["commit"]["committer"]["date"]));
+        let made = made.filter_map(|one| {
+            let subject = one["commit"]["message"].as_str().unwrap_or_default();
+            Some(Made {
+                at: time(&one["commit"]["committer"]["date"])?,
+                title: one_line(subject.lines().next().unwrap_or_default(), GOAL),
+            })
+        });
         made.collect()
     }
 

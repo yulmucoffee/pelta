@@ -16,6 +16,7 @@ mod work;
 use crate::core::desk::{self, now};
 use crate::core::faces::{self, Faces};
 use crate::core::open;
+use crate::core::person::Tongue;
 use crate::core::pulls::Pulls;
 use crate::core::{agent, apart, init};
 use hidden::Hidden;
@@ -30,6 +31,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use told::Did;
 
 pub use settings::command as settings;
 
@@ -174,6 +176,7 @@ struct Server {
     pages: AtomicUsize,
     /// Set when the person did something here: what it changed may be in neither git nor the records.
     acted: AtomicBool,
+    is_in_korean: AtomicBool,
     shown: Mutex<(u64, Arc<String>)>,
     changed: Condvar,
 }
@@ -193,6 +196,7 @@ pub fn serve() {
         secret: address.secret,
         pages: AtomicUsize::new(0),
         acted: AtomicBool::new(false),
+        is_in_korean: AtomicBool::new(false),
         shown: Mutex::new((0, Arc::new(String::from("{}")))),
         changed: Condvar::new(),
     });
@@ -241,9 +245,15 @@ fn watch(server: &Server) {
         // Until the person chose what to look at, there is nothing on the page to ask for.
         let is_chosen = || hidden.was_asked() || repositories.shown().len() < 2;
         let is_wanted = had_a_page && is_chosen();
+        let tongue = match server.is_in_korean.load(Ordering::SeqCst) {
+            true => Tongue::Korean,
+            false => Tongue::English,
+        };
         let is_more = repositories.hear()
             | (is_wanted && asking.goes_on(&mut repositories, &hidden))
-            | (is_wanted && asking.is_settled && sort(&mut sorting, &mut repositories, &hidden));
+            | (is_wanted
+                && asking.is_settled
+                && sort(&mut sorting, &mut repositories, &hidden, tongue));
         let acted = server.acted.swap(false, Ordering::SeqCst);
         // It is changed in the terminal too.
         let before = std::mem::replace(&mut hidden, Hidden::kept());
@@ -307,6 +317,7 @@ fn sort(
     under_way: &mut Option<JoinHandle<Sorted>>,
     repositories: &mut Repositories,
     hidden: &Hidden,
+    tongue: Tongue,
 ) -> bool {
     if under_way.as_ref().is_some_and(|one| !one.is_finished()) {
         return false;
@@ -316,7 +327,7 @@ fn sort(
     if let Some(one) = sorted {
         repositories.sorted(one);
     }
-    let next = repositories.next_to_sort(hidden);
+    let next = repositories.next_to_sort(hidden, tongue);
     *under_way = next.map(|one| std::thread::spawn(move || one.sort()));
     is_new || under_way.is_some()
 }
@@ -326,6 +337,7 @@ struct Request {
     path: String,
     host: String,
     origin: String,
+    language: String,
     body: String,
 }
 
@@ -335,7 +347,7 @@ fn read_request(stream: &TcpStream) -> Option<Request> {
     reader.read_line(&mut first).ok()?;
     let mut parts = first.split_whitespace();
     let (method, path) = (parts.next()?.to_string(), parts.next()?.to_string());
-    let (mut host, mut origin, mut length) = (String::new(), String::new(), 0usize);
+    let (mut host, mut origin, mut language, mut length) = Default::default();
     loop {
         let mut line = String::new();
         if reader.read_line(&mut line).ok()? == 0 || line.trim().is_empty() {
@@ -346,7 +358,8 @@ fn read_request(stream: &TcpStream) -> Option<Request> {
         match name.to_ascii_lowercase().as_str() {
             "host" => host = value.to_string(),
             "origin" => origin = value.to_string(),
-            "content-length" => length = value.parse().ok()?,
+            "accept-language" => language = value.to_string(),
+            "content-length" => length = value.parse::<usize>().ok()?,
             _ => {}
         }
     }
@@ -357,6 +370,7 @@ fn read_request(stream: &TcpStream) -> Option<Request> {
         path,
         host,
         origin,
+        language,
         body: String::from_utf8(body).ok()?,
     })
 }
@@ -415,7 +429,11 @@ fn answer(server: &Server, stream: TcpStream) -> std::io::Result<()> {
     };
     match (request.method.as_str(), what) {
         ("GET", "") => reply(&stream, "200 OK", "text/html; charset=utf-8", page()),
-        ("GET", "events") => events(server, &stream),
+        ("GET", "events") => {
+            let is_in_korean = request.language.starts_with("ko");
+            server.is_in_korean.store(is_in_korean, Ordering::SeqCst);
+            events(server, &stream)
+        }
         ("GET", what) if what.starts_with("faces/") => match faces::picture(&what[6..]) {
             Some((kind, picture)) => reply(&stream, "200 OK", kind, picture),
             None => reply(&stream, "404 Not Found", "text/plain", ""),
@@ -535,9 +553,12 @@ fn drawn(work: &work::Work) -> Value {
     };
     json!({
         "tasks": work.tasks.iter().map(|task| json!({
-            "agent": task.agent, "model": task.model, "person": task.person, "title": task.title, "topic": task.topic, "from": task.from, "state": state(task.state),
+            "agent": task.agent, "model": task.model, "person": task.person, "title": task.title, "name": task.name, "topic": task.topic, "from": task.from, "state": state(task.state),
             "working": task.is_working, "parts": task.parts, "why": task.why, "of": task.job,
             "agents": task.agents, "same": task.same, "failures": task.failures,
+            "steps": task.steps.iter().map(|step| json!([step.at, match step.did {
+                Did::Edit => "edit", Did::Commit => "commit", Did::Pass => "pass", Did::Fail => "fail",
+            }, step.what])).collect::<Vec<_>>(),
             "pull": task.pull.as_ref().map(|pull| json!({
                 "number": pull.number, "draft": pull.is_draft, "toMe": pull.is_put_to_me,
                 "review": pull.waits_for_review, "title": pull.issue_title,

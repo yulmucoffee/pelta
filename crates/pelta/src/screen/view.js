@@ -60,7 +60,7 @@ const colorOf = (tone) => {
   const [hue, light] = scene.colours.get(tone.slice(7));
   return `light-dark(oklch(from hsl(${hue} 80% 50%) ${light} .15 h),oklch(from hsl(${hue} 80% 50%) ${light + 0.19} .13 h))`;
 };
-const TONES = { fail: 'var(--red)', ask: 'var(--amber)', done: 'var(--green)', drop: 'var(--dim)', ship: 'var(--dim)' };
+const TONES = { edit: 'var(--rest)', pass: 'var(--green)', over: 'var(--green)', fail: 'var(--red)', ask: 'var(--amber)', drop: 'var(--dim)', ship: 'var(--dim)' };
 const ICONS = {
   ask: 'M12 4L21.2 19.6H2.8ZM12 10.2v4M12 16.8v.01',
   fail: 'M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0M12 7.6v5.2M12 16.2v.01',
@@ -76,11 +76,11 @@ const ICONS = {
 };
 const SVG = 'http://www.w3.org/2000/svg';
 /** Where now stands, and how far after it stands what comes next. */
-const NOW_AT = 0.76, NEXT = 62, NEXT_ROOM = 190;
+const NOW_AT = 0.76, NEXT = 44, NEXT_ROOM = 190;
 const SHORTEST = 3, BESIDE = 13;
-const BEND = [24, 96], LEAST_BEND = 24;
+const BEND = [24, 96], LEAST_BEND = 24, FAR = 100;
 const YEARS = 12, ENTRIES = 8, CHIPS = 3;
-const TITLE = 20, GAP = 32, APART = 64;
+const TITLE = 20, GAP = 32, CLOSE_GAP = 46, APART = 64;
 const STILL = 160;
 const EDGE = 16;
 /** `open` is the folder of a project. */
@@ -88,7 +88,7 @@ const HOME = { open: null, row: null, settings: false };
 
 const $ = (id) => document.getElementById(id);
 /** `row` is the task that was pressed. `end` is the time that stands where now does while the timeline has not been moved. `head` is the time the upright line was put on. `near` is the span before the year, which has no other time to show. */
-const state = { ...HOME, span: HOURS, near: HOURS, end: null, head: null, together: true, who: null, unfolded: new Set(), hover: null };
+const state = { ...HOME, span: FIRST, near: FIRST, end: null, head: null, together: true, who: null, unfolded: new Set(), hover: null };
 let D = null, scene = null;
 
 function h(tag, props, ...kids) {
@@ -105,7 +105,7 @@ function s(tag, props) {
   return el;
 }
 function icon(name, color) {
-  const el = s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true', ...(color && { style: `color:${color}` }) });
+  const el = s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true', class: name, ...(color && { style: `color:${color}` }) });
   el.append(s('path', { d: ICONS[name] }));
   return el;
 }
@@ -173,15 +173,16 @@ function statusOf(task) {
 const isOnMe = (task, status) => (task.works || [task]).some((work) => (status === 'review' ? work.pull?.toMe : !work.person && (status === 'issue' ? troubleOf(work) : status === 'changes' ? work.pull?.changes : status === 'merge')));
 const ASKED = ['issue', 'changes', 'review', 'merge'];
 const needsMe = (task) => task.state === 'open' && ASKED.includes(statusOf(task)) && isOnMe(task, statusOf(task));
+const isForeign = (title) => /[가-힣]/.test(title) !== KO;
 const isSentence = (title) => !/[가-힣]$/.test(title) || /[다요죠까]$/.test(title);
 /** What there is to decide: the gravest first, and of those alike the one that waits the longest. */
 const asked = () => scene.tasks.filter(({ place }) => place === 'asks').sort((a, b) => ASKED.indexOf(statusOf(a)) - ASKED.indexOf(statusOf(b)) || a.last - b.last);
 function headline(asks) {
   if (!asks.length) return { title: T.clear };
   const [task] = asks, status = statusOf(task), { job, pull } = (task.works || [task]).find((work) => !work.person && troubleOf(work)) || task;
-  const isForeign = pull && /[가-힣]/.test(task.title) !== KO;
+  const isUnnamed = pull && isForeign(task.title);
   const what = status !== 'issue' ? status : isBlocked(job) ? 'blocked' : pull.failed.length ? 'failed' : 'conflict';
-  return { of: task.project.name, title: isForeign ? `#${pull.number}` : task.title, ask: T.asks[what](asks.filter((other) => statusOf(other) === status).length > 1, !isForeign && isSentence(task.title)) };
+  return { of: task.project.name, title: isUnnamed ? `#${pull.number}` : task.title, ask: T.asks[what](asks.filter((other) => statusOf(other) === status).length > 1, !isUnnamed && isSentence(task.title)) };
 }
 
 const endNow = (now) => (state.span === YEAR ? now : state.end ?? now);
@@ -190,16 +191,18 @@ const endNow = (now) => (state.span === YEAR ? now : state.end ?? now);
 const isChosen = (task) => (!state.open || task.project.folder === state.open) && (!state.who || !isTogether() || state.span === YEAR || task.people.includes(state.who));
 /** What the data says, whatever part of it is looked at. */
 function gather() {
-  const now = Date.now() / 1000, tasks = allTasks(D.projects, now), gaps = gapsOf(tasks.filter(isChosen), now), year = yearsOf(D.projects, now), first = monthOf(Math.min(now, ...year.filter(isChosen).slice(0, state.unfolded.has('years') ? year.length : YEARS).map(({ start }) => start)));
-  return { now, tasks, year, first, colours: coloursOf(mates()), gaps, scales: scalesOf(now, gaps, first), night: nightOf(gaps, now) };
+  const now = Date.now() / 1000, tasks = allTasks(D.projects, now), gaps = [...new Set(SPANS.map((_, span) => idleIn(span)))].map((idle) => gapsOf(tasks.filter(isChosen), now, idle)), ofSpan = SPANS.map((_, span) => gaps[Math.min(span, HOURS)]), year = yearsOf(D.projects, now), first = monthOf(Math.min(now, ...year.filter(isChosen).slice(0, state.unfolded.has('years') ? year.length : YEARS).map(({ start }) => start)));
+  return { now, tasks, year, first, colours: coloursOf(mates()), gaps: ofSpan, scales: scalesOf(now, ofSpan, first), night: nightOf(ofSpan[TODAY], now) };
 }
+/** Near enough to see each thing that was done. */
+const isClose = (span) => span < FIRST - 0.5;
+const marksIn = (one) => (isClose(seen.span) && one.steps ? [...one.marks, ...one.steps] : one.marks);
 const isByTopic = (span) => span >= WEEKS - 0.5;
 /** Puts what is in view on lines. `span` is between two spans while it is being changed by hand. */
 function arrange(span = state.span) {
   const { now, tasks, year } = scene, isYear = state.span === YEAR, opened = D.projects.find(({ folder }) => folder === state.open);
   if (!opened) state.open = null;
   const end = endNow(now), along = scaled(end, span), left = along - nowX() / reach(), right = along + (widthOf() - nowX()) / reach();
-  const isInView = (one) => scaled(one.end, span) > left && scaled(one.start, span) < right;
   const at = new Map(), rows = [], items = [];
   let y = 0;
   const put = (row, gap) => { y += gap; rows.push(row); at.set(row.key, { y, o: 1 }); for (const one of row.items || []) { items.push(one); at.set(one.id, { y, o: 1 }); } };
@@ -208,13 +211,20 @@ function arrange(span = state.span) {
     for (const task of isFolded ? own.slice(0, YEARS) : own) put({ key: `row ${task.id}`, items: [task], year: task }, GAP);
     if (over > 1) put({ key: 'more years', unfolds: 'years', title: isFolded ? T.fold(over) : T.less }, GAP);
   } else {
-    const inView = Map.groupBy(tasks.filter((task) => isChosen(task) && isInView(task)), (task) => task.project);
-    const lastOf = (project) => project.work.last;
-    [...inView].sort(([a], [b]) => lastOf(b) - lastOf(a)).forEach(([project, some], i) => {
-      const lines = isByTopic(span) ? topicsOf(project, some) : lanesOf(project, some);
-      if (!opened) put({ key: `head ${project.folder}`, head: project }, i ? APART : TITLE);
-      lines.forEach((line, n) => put(line, !n && opened ? TITLE : GAP));
-    });
+    const isHere = ([from, to]) => scaled(to, span) > left && scaled(from, span) < right, isWorked = ({ parts }) => parts.some(isHere), day = todayFrom(end);
+    const byProject = [...Map.groupBy(tasks.filter(isChosen), (task) => task.project)].sort(([a], [b]) => b.work.last - a.work.last);
+    let lines = byProject.flatMap(([project, all]) => (isByTopic(span) ? topicLines(project, all.filter(isWorked)) : taskLines(project, all).filter(({ items }) => items.some(isWorked))));
+    if (span > HOURS + 0.5 && !isByTopic(span)) lines = foldedOf(lines, (key) => state.unfolded.has(key));
+    const linesIn = Map.groupBy(lines, ({ of }) => of.project);
+    let before = null;
+    for (const [project, all] of byProject) {
+      const own = linesIn.get(project) || [];
+      // One that was worked in on the same day keeps its name, so that less moves while the timeline does.
+      if (!own.length && (span > TODAY || !all.some(({ parts }) => parts.some(([from, to]) => to > day && from < end)))) continue;
+      if (!opened) put({ key: `head ${project.folder}`, head: project, isQuiet: !own.length }, !before ? TITLE : before.length || own.length ? APART : GAP);
+      own.forEach((line, n) => put(line, !n ? (opened ? TITLE : GAP) : isClose(span) ? CLOSE_GAP : GAP));
+      before = own;
+    }
   }
   at.set('end', { y: y + GAP, o: 1 });
   const stopped = isYear ? [] : tasks.filter((task) => task.place === 'stopped' && task.state === 'open' && isChosen(task)).sort((a, b) => b.last - a.last);
@@ -223,7 +233,7 @@ function arrange(span = state.span) {
 /** Lines that changed their place or what is on them. */
 const layout = () => JSON.stringify([...scene.at].map(([key, { y }]) => [key, y]));
 
-const seen = { at: new Map(), rows: new Map(), items: new Map(), joins: new Map(), span: HOURS, end: null, covered: 0 };
+const seen = { at: new Map(), rows: new Map(), items: new Map(), joins: new Map(), span: FIRST, end: null, covered: 0 };
 let course = null, frame = 0;
 
 function move(ms) {
@@ -274,14 +284,7 @@ function X(t) {
   if (origin.scene !== scene || origin.end !== seen.end || origin.span !== seen.span || origin.wide !== widthOf()) origin = { scene, end: seen.end, span: seen.span, wide: widthOf(), x: nowX(), reach: reach(), along: scaled(seen.end) };
   return origin.x + origin.reach * (scaled(t) - origin.along);
 }
-function timeOf(value, span) {
-  let low = farFrom(scene.now), high = scene.now;
-  for (let i = 0; i < 32; i++) {
-    const middle = (low + high) / 2;
-    if (scaled(middle, span) < value) low = middle; else high = middle;
-  }
-  return high;
-}
+const timeOf = (value, span) => timeWhere((t) => scaled(t, span), value, scene.now);
 const timeAt = (x) => timeOf(scaled(seen.end) + (x - nowX()) / reach());
 /** The end of the page that has `t` at `x`, or nothing when that is now. */
 function endFor(t, x, span = seen.span) {
@@ -304,19 +307,14 @@ const canMove = () => state.span !== YEAR;
 
 const isFrom = (one, before) => { for (let at = one.from; at; at = at.from) if (at === before) return true; return false; };
 const firstMark = (one) => X(Math.min(one.end, ...one.marks.map(({ at }) => at)));
-/** What was over on the same line leads on to what comes next there. */
-function followOf(one, others) {
-  const { y } = seen.at.get(one.id), before = others.filter((other) => other.start < one.start && other.end <= one.start && Math.abs(seen.at.get(other.id).y - y) < 1), end = Math.max(...before.map((other) => other.end)), gap = one.start - end;
-  return gap > DAY || one.year ? null : { from: X(end), straight: [X(end), X(one.start)], isRest: gap > REST };
-}
 /** How a line comes from the one it was begun from: straight on, or in one bend that crosses nothing. */
 function bendOf(one, others) {
   const { from } = one, { y } = seen.at.get(one.id), x = X(one.start), right = X(one.end), gap = one.start - one.left;
-  if (!from || gap > DAY || one.year) return null;
+  if (!from || gap > DAY || from.topic !== one.topic) return null;
   const began = X(one.left), a = seen.at.get(from.id), isRest = gap > REST, onLine = (other, low, high) => other !== one && other !== from && X(other.start) < high && X(other.end) > low;
   if (!a || Math.abs(a.y - y) < 1) return null;
   const start = Math.max(began + BESIDE, x - clamp(Math.abs(a.y - y) * 1.3, ...BEND)), wide = Math.min(clamp(Math.abs(a.y - y) * 1.3, ...BEND), right - start - 2);
-  if (wide < LEAST_BEND || (one.tasks && start + wide > firstMark(one))) return null;
+  if (Math.abs(a.y - y) > FAR || wide < LEAST_BEND || (one.tasks && start + wide > firstMark(one))) return null;
   const between = others.filter((other) => { const at = seen.at.get(other.id).y; return at > Math.min(a.y, y) + 1 && at < Math.max(a.y, y) - 1; });
   if (between.some((other) => onLine(other, start, start + wide / 2))) return null;
   const taken = others.filter((other) => Math.abs(seen.at.get(other.id).y - a.y) < 1 && onLine(other, began + 1, start));
@@ -324,53 +322,58 @@ function bendOf(one, others) {
   return { from: start, straight: !taken.length && from.end <= one.left && [began, start], bend: [start, start + wide], y: a.y, isRest };
 }
 
-/** Nothing shorter is drawn by itself: a rest of that length would be a few dots, and work of that length would be under its mark. */
-const CRUMB = 52, STUB = 28;
+/** A rest shorter than this would only make a line look torn, and work shorter than `STUB` could not be seen. */
+const CRUMB = 40, STUB = 28, DOTS = 6;
+/** A line goes on from where it comes from to where it ends. Where nothing was done it is dotted. */
 function pathsOf(one) {
-  const paths = [], wide = widthOf(), { y } = seen.at.get(one.id), join = seen.joins.get(one.id), inner = join?.bend?.[1] ?? -Infinity;
-  const isCrumb = (from, to) => Math.min(to, wide) - Math.max(from, 0) < CRUMB;
-  const across = (from, to, at, isRest, tone = one.tone) => {
-    const left = Math.max(from + (isRest ? 5 : 0), -60), right = Math.min(to - (isRest ? 4 : 0), wide + 60);
-    if (right >= left) paths.push({ key: `${one.id} ${paths.length}`, d: `M${left} ${at}H${Math.max(right, left + 0.1)}`, one, tone, isRest });
+  const paths = [], wide = widthOf(), { y } = seen.at.get(one.id), join = seen.joins.get(one.id), inner = join?.bend?.[1] ?? -Infinity, end = X(one.end);
+  const add = (key, d, isRest, tone = one.tone) => paths.push({ key: `${one.id} ${key}`, d, one, tone, isRest });
+  // What is left of the page is not drawn, and yet the dots of a rest move along with it.
+  const across = (key, from, to, at, isRest, tone) => {
+    const left = Math.max(from, isRest ? from % DOTS - DOTS * 10 : -60), right = Math.min(to, wide + 60);
+    if (right >= left) add(key, `M${left} ${at}H${Math.max(right, left + 0.1)}`, isRest, tone);
   };
   const solid = (parts) => {
     const made = [];
     for (const part of parts) {
       const from = Math.max(X(part[0]), inner), to = Math.max(X(part[1]), from + SHORTEST);
-      if (made.length && isCrumb(made.at(-1)[1], from)) made.at(-1)[1] = Math.max(made.at(-1)[1], to); else made.push([from, to]);
+      if (made.length && from - made.at(-1)[1] < CRUMB) made.at(-1)[1] = Math.max(made.at(-1)[1], to); else made.push([from, to]);
     }
     return made;
   };
-  if (join?.straight) across(...join.straight, join.y ?? y, join.isRest && !isCrumb(...join.straight));
+  const parts = solid(one.parts), start = Math.max(X(one.start), inner), last = parts.at(-1);
+  if (last && end - last[1] < CRUMB) last[1] = Math.max(last[1], end);
+  if (parts.length && !join && !one.year) parts[0][0] = Math.min(parts[0][0], firstMark(one) - STUB);
+  if (join?.straight) across('before', ...join.straight, join.y ?? y, join.isRest);
+  if (start < end) across('rest', start, end, y, true);
   if (join?.bend && inner > -60 && join.bend[0] < wide + 60) {
     const [from, to] = join.bend, middle = (from + to) / 2;
-    paths.push({ key: `${one.id} bend`, d: `M${from} ${join.y}C${middle} ${join.y} ${middle} ${y} ${to} ${y}`, one, tone: one.tone });
+    add('bend', `M${from} ${join.y}C${middle} ${join.y} ${middle} ${y} ${to} ${y}`, false);
   }
-  const parts = solid(one.parts), end = X(one.end), last = parts.at(-1);
-  if (!join && !one.year) parts[0][0] = Math.min(parts[0][0], firstMark(one) - STUB);
-  if (isCrumb(last[1], end)) last[1] = Math.max(last[1], end);
-  parts.forEach(([from, to], i) => {
-    if (i) across(parts[i - 1][1], from, y, true);
-    across(from, to, y);
-  });
-  if (last[1] < end) across(last[1], end, y, true);
+  parts.forEach(([from, to], i) => across(i, from, to, y));
   // What teammates did is on top, so that their pictures beside the name have lines of their colours.
   const theirs = Map.groupBy((one.tasks || one.works || []).filter(({ tone }) => tone !== one.tone && tone?.startsWith('person ')), ({ tone }) => tone);
-  for (const [tone, tasks] of theirs) for (const [from, to] of solid(united(tasks.flatMap((task) => task.parts), REST))) across(Math.min(from, to - STUB), to, y, false, tone);
+  for (const [tone, tasks] of theirs) solid(united(tasks.flatMap((task) => task.parts), REST)).forEach(([from, to], i) => across(`${tone} ${i}`, Math.min(from, to - STUB), to, y, false, tone));
   return paths;
 }
 
-const RANK = { ship: 3, done: 2, drop: 1, fail: 0 };
+const RANK = { ship: 6, done: 5, drop: 4, fail: 3, pass: 2, commit: 1, edit: 0 };
 /** A topic goes on for days, and between marks side by side its line would not be seen. */
 const CLEAR = 22, CLEAR_BY_TOPIC = 64;
+/** With less room than this, only what is shorter is written under a mark. */
+const SAID = 120;
+const lengthOf = (label) => [...label].reduce((sum, letter) => sum + (letter > '\u1100' ? 11 : 7), 0);
 /** Where a line reaches now, how it stands says more than any mark. Of marks in one place, one stands for them: that of what is named, or else the one that says the most. */
 function marksOf(items, named, heads) {
   const kept = [];
-  const all = items.flatMap((one) => one.marks.map((mark) => ({ ...mark, one, x: X(mark.at), y: seen.at.get(one.id).y })));
+  const all = items.flatMap((one) => marksIn(one).map((mark) => ({ ...mark, one, x: X(mark.at), y: seen.at.get(one.id).y })));
   for (const mark of all.sort((a, b) => named.has(b.one) - named.has(a.one) || (b.kind === 'ship') - (a.kind === 'ship') || (b.at === b.one.end) - (a.at === a.one.end) || RANK[b.kind] - RANK[a.kind] || b.at - a.at)) {
-    if (isSeen(mark.x) && ![...heads, ...kept].some((other) => Math.abs(other.x - mark.x) < (mark.one.tasks && other.kind ? CLEAR_BY_TOPIC : CLEAR) && Math.abs(other.y - mark.y) < 12)) kept.push(mark);
+    if (isSeen(mark.x) && ![...heads, ...kept].some((other) => Math.abs(other.x - mark.x) < (isByTopic(seen.span) && other.kind ? CLEAR_BY_TOPIC : CLEAR) && Math.abs(other.y - mark.y) < 12)) kept.push(mark);
   }
-  return kept;
+  return Map.groupBy(kept, ({ y }) => y).values().flatMap((some) => {
+    const line = some.sort((a, b) => a.x - b.x);
+    return line.map((mark, i) => ({ ...mark, room: (line[i + 1]?.x ?? Math.min(X(scene.now), widthOf())) - mark.x - 12 }));
+  }).toArray();
 }
 
 /** What is to be done next with a task, for the column after now. */
@@ -385,25 +388,32 @@ function draw() {
   const nowLine = Math.min(X(scene.now), widthOf()), { at } = seen, items = [...seen.items.values()].filter(({ id }) => at.has(id));
   const lit = !isPointing() && items.some(({ id }) => id === state.hover?.id) && state.hover.id, dim = (one) => (lit && one.id !== lit ? 0.5 : 1);
   const ofProject = Map.groupBy(items, ({ project }) => project);
-  seen.joins = new Map(items.map((one) => [one.id, bendOf(one, ofProject.get(one.project)) || followOf(one, ofProject.get(one.project))]));
+  seen.joins = new Map(items.map((one) => [one.id, bendOf(one, ofProject.get(one.project))]));
   const named = new Set(isPointing() ? [...seen.rows.values()].map(under) : []), toneOf = (one, tone) => (!isPointing() || named.has(one) ? tone : 'var(--rest)');
 
-  keep($('svg'), items.flatMap(pathsOf), () => s('path', {}), (el, { d, one, tone, isRest }) => {
+  keep($('svg'), items.flatMap(pathsOf).sort((a, b) => Boolean(b.isRest) - Boolean(a.isRest)), () => s('path', {}), (el, { d, one, tone, isRest }) => {
     el.setAttribute('d', d);
     el.setAttribute('class', isRest ? 'rest' : '');
-    el.style.stroke = toneOf(one, colorOf(tone));
+    el.style.stroke = isRest ? pale(toneOf(one, colorOf(tone))) : toneOf(one, colorOf(tone));
     el.style.opacity = at.get(one.id).o * dim(one);
   });
   const isNow = !isPointing(), open = items.filter((one) => !one.year && one.end === scene.now), heads = roomFor(0) ? open.map(({ id }) => ({ x: nowLine, y: at.get(id).y })) : [];
-  keep($('marks'), marksOf(items, named, heads).map((mark) => ({ ...mark, key: `${mark.one.id} ${mark.kind} ${mark.at}` })), (mark) => h('div', { class: 'mark' }, icon(mark.kind)), (el, { one, kind, x, y }) => {
-    el.style.cssText = `left:${x}px;top:${y}px;opacity:${at.get(one.id).o};color:${toneOf(one, TONES[kind])}`;
-    el.firstChild.style.opacity = dim(one);
+  const ends = new Map();
+  for (const one of items) { const { y } = at.get(one.id); ends.set(y, Math.max(ends.get(y) ?? 0, one.end)); }
+  keep($('marks'), marksOf(items, named, heads).map((mark) => ({ ...mark, key: `${mark.one.id} ${mark.kind} ${mark.at}` })), (mark) => h('div', {}, mark.kind === 'ship' && icon('ship'), h('i'), icon('done'), h('small')), (el, { one, at: then, kind, label, room, x, y }) => {
+    const isOver = kind === 'done' && then === ends.get(y);
+    el.className = `mark ${kind}${isOver ? ' over' : ''}`;
+    el.lastChild.textContent = isClose(seen.span) && room >= Math.min(lengthOf(label), SAID) ? label : '';
+    el.lastChild.style.maxWidth = `${room}px`;
+    el.style.cssText = `left:${x}px;top:${y}px;opacity:${at.get(one.id).o};color:${toneOf(one, isOver ? TONES.over : TONES[kind] || colorOf(one.tone))}`;
+    el.style.setProperty('--dim-by', dim(one));
   });
-  keep($('heads'), open.map((one) => ({ one, key: one.id, next: isNow ? nextOf(one) : '' })), () => h('div', {}, h('i'), h('b'), h('span', { class: 'cut' })), (el, { one, next }) => {
-    const { y, o } = at.get(one.id), kind = one.live ? 'live' : one.asks ? 'asks' : 'idle';
+  const firsts = firstsOf(scene.rows), again = new Set(scene.rows.flatMap(({ key, items }) => (firsts.get(key).next ? [] : items)));
+  keep($('heads'), open.map((one) => ({ one, key: one.id, next: isNow && !again.has(one) ? nextOf(one) : '' })), () => h('div', {}, h('i'), h('span', { class: 'cut' })), (el, { one, next }) => {
+    const { y, o } = at.get(one.id), kind = one.live ? 'live' : !one.asks ? 'idle' : again.has(one) ? 'again' : 'asks';
     if (el.kind !== kind) { el.className = el.kind = kind; el.firstChild.replaceChildren(...(kind === 'asks' ? [icon('ask')] : [])); }
-    el.style.cssText = `left:${nowLine}px;top:${y}px;opacity:${o * dim(one) * roomFor(0)};--own:${toneOf(one, kind === 'asks' ? TONES.ask : colorOf(one.tone))}`;
-    el.children[1].hidden = el.lastChild.hidden = !next || !roomFor(NEXT + 40);
+    el.style.cssText = `left:${nowLine}px;top:${y}px;opacity:${o * dim(one) * roomFor(0)};--own:${toneOf(one, one.asks && !one.live ? TONES.ask : colorOf(one.tone))}`;
+    el.lastChild.hidden = !next || !roomFor(NEXT + 40);
     el.lastChild.style.cssText = `opacity:${roomFor(NEXT + 40)};max-width:${widthOf() - nowLine - NEXT - 8}px`;
     el.lastChild.textContent = next;
   });
@@ -411,22 +421,23 @@ function draw() {
   $('names').style.setProperty('--faces', `${[0, 26, 38][most] ?? 66}px`);
   $('names').classList.toggle('alone', !most);
   keep($('names'), [...seen.rows.values()].filter(({ key }) => at.has(key)), ({ key }) => h('div', { class: 'row', 'data-key': key }), (el, row) => {
-    const { y, o } = at.get(row.key), one = row.year || row.topic || under(row);
-    const isOn = Boolean(one) && state.row === one.id, isLit = Boolean(row.topic ? under(row) : one?.live || one?.asks || (one && isPointing()));
+    const { y, o } = at.get(row.key), one = row.year || (row.title ? null : row.of);
+    const isOn = Boolean(one) && state.row === one.id, isLit = Boolean(one && !one.year && (isPointing() ? under(row) : one.live || one.asks));
     el.style.cssText = `top:${y}px;opacity:${o * (lit && one && !row.items.some(({ id }) => id === lit) ? 0.5 : 1)}`;
     el.inert = !scene.at.has(row.key);
-    const sign = signOf(row.head?.name, row.title, one?.id, one?.title, one?.topic, one?.people, one?.agent, one?.since, isLit, isOn, Boolean(scene.opened));
+    const sign = signOf(row.head?.name, row.isQuiet, row.title, row.unfolds, one?.id, one?.title, one?.topic, one?.people, one?.agent, one?.since, isLit, isOn, firsts.get(row.key), Boolean(scene.opened));
     if (el.sign === sign) return;
     el.sign = sign;
     el.className = `row${one ? ' task' : ''}${isOn ? ' on' : ''}${isLit ? ' lit' : ''}`;
-    el.title = one && !row.year ? [one.title, isTogether() && namesOf(one.people)].filter(Boolean).join('\n') : '';
-    if (row.head) return el.replaceChildren(h('button', { class: 'project cut', 'data-open': row.head.folder }, row.head.name));
-    if (row.title) return el.replaceChildren(h('button', { class: 'what', 'data-unfold': row.unfolds }, row.title));
+    el.title = one && !row.year ? [one.original ?? one.title, isTogether() && namesOf(one.people)].filter(Boolean).join('\n') : '';
+    if (row.head) return el.replaceChildren(h('button', { class: `project cut${row.isQuiet ? ' quiet' : ''}`, 'data-open': row.head.folder }, row.head.name));
+    if (row.title) return el.replaceChildren(h('button', { class: 'what', 'data-unfold': row.unfolds, ...(row.isWithin && { 'aria-expanded': 'true' }) }, ...(row.isWithin ? [h('i', { class: 'logo' }), h('span', { class: 'cut' }), faces([])] : []), h('span', { class: 'cut' }, row.title)));
     if (!one) return el.replaceChildren();
-    const words = row.year ? [one.project.name, one.since ? T.since(monthDay(one.since)) : T.until(monthDay(one.last))] : row.topic ? [one.title] : [one.topic, one.title];
-    el.replaceChildren(h('button', { class: 'what', 'aria-pressed': String(isOn) }, logo(one.agent), ...words.slice(0, -1).map((text) => h('span', { class: 'cut' }, text)), faces(others(one.people)), h('span', { class: 'cut' }, words.at(-1))));
+    const words = row.year ? [one.project.name, one.since ? T.since(monthDay(one.since)) : T.until(monthDay(one.last))] : one.topic === undefined ? [one.title] : [one.topic, one.title];
+    const { agent, topic } = firsts.get(row.key) || { agent: true, topic: true };
+    el.replaceChildren(h('button', { class: 'what', 'data-unfold': row.unfolds, ...(row.unfolds ? { 'aria-expanded': 'false' } : { 'aria-pressed': String(isOn) }) }, agent ? logo(one.agent) : h('i', { class: 'logo' }), ...words.slice(0, -1).map((text) => h('span', { class: 'cut' }, topic ? text : '')), faces(others(one.people)), h('span', { class: 'cut' }, words.at(-1))));
   });
-  keep($('gaps'), scene.gaps.map((gap) => ({ key: gap.from, x: X(gap.from), wide: X(gap.to) - X(gap.from), days: (gap.to - gap.from) / DAY })).filter(({ x, wide, days }) => x < widthOf() && x + wide > 0 && (days >= 1 || seen.span < MONTH - 0.5)), () => h('i', {}), (el, { x, wide }) => {
+  keep($('gaps'), gapsNow().map((gap) => ({ key: gap.from, x: X(gap.from), wide: X(gap.to) - X(gap.from), days: (gap.to - gap.from) / DAY })).filter(({ x, wide, days }) => x < widthOf() && x + wide > 0 && (days >= 1 || seen.span < MONTH - 0.5)), () => h('i', {}), (el, { x, wide }) => {
     el.className = wide < 8 ? 'thin' : '';
     el.style.cssText = `left:${x}px;width:${Math.min(wide, widthOf() - x)}px;opacity:${clamp((YEAR - seen.span) * 2 - 1, 0, 1)}`;
   });
@@ -437,9 +448,23 @@ function draw() {
   if (!isNow) $('head').style.cssText = `left:${headX()}px;opacity:${isSeen(headX()) ? 1 : 0}`;
   $('svg').style.clipPath = `inset(-400px ${seen.covered}px -400px 0)`;
   $('time').classList.toggle('year', state.span === YEAR);
+  $('time').classList.toggle('close', isClose(seen.span));
   $('area').style.height = `${at.get('end').y}px`;
   axis(open.some((one) => isNow && scene.at.has(one.id) && nextOf(one)));
 }
+const gapsNow = () => scene.gaps[Math.min(Math.round(seen.span), MONTH)];
+/** What is written of a line alike to the one above it is written once. */
+function firstsOf(rows) {
+  const firsts = new Map();
+  let before = null;
+  for (const { key, of } of rows) {
+    const isLike = of?.topic !== undefined && of.topic === before?.topic, next = of?.asks && !of.live ? nextOf(of) : '';
+    firsts.set(key, { topic: !isLike, agent: !isLike || of.agent !== before.agent, next: !next || next !== before?.next });
+    before = of && { topic: of.topic, agent: of.agent, next };
+  }
+  return firsts;
+}
+const pale = (colour) => `color-mix(in oklab, ${colour} 75%, var(--paper))`;
 const headX = () => (state.head ? X(state.head) : nowX());
 
 const isCurrent = (task) => task.live || task.state === 'open';
@@ -452,10 +477,10 @@ function axis(hasNext) {
     const o = clamp(1 - Math.abs(seen.span - span) * 2, 0, 1) * (more?.o ?? 1);
     if (o > 0) labels.push({ key: `${span} ${text} ${Math.round(t)}`, x: X(t), text, span, ...more, o });
   };
-  const midnight = dayOf(scene.now), from = timeAt(0), edge = Math.round(from / (10 * MINUTE)) * 10 * MINUTE, days = [];
+  const midnight = dayOf(scene.now), from = timeAt(0), step = seen.span < 0.5 ? MINUTE : 10 * MINUTE, edge = Math.round(from / step) * step, days = [];
   for (let day = dayOf(from); day < timeAt(wide); day = dayOf(day, 1)) days.push(day);
-  const gaps = scene.gaps.filter(({ from, to }) => X(from) < end && X(to) > 0).map(({ from, to }) => ({ text: T.gap(to - from), at: Math.min((X(from) + X(to)) / 2, end - 52 - T.gap(to - from).length * 4), from, to })), isOut = (t) => gaps.some((gap) => t > gap.from && t < gap.to);
-  for (const span of [HOURS, TODAY]) {
+  const gaps = gapsNow().filter(({ from, to }) => X(from) < end && X(to) > 0).map(({ from, to }) => ({ text: T.gap(to - from), at: Math.min((X(from) + X(to)) / 2, end - 52 - T.gap(to - from).length * 4), from, to })), isOut = (t) => gaps.some((gap) => t > gap.from && t < gap.to);
+  for (const span of [CLOSE, FIRST, HOURS, TODAY]) {
     add(span, from, moment(edge), { key: `edge ${span}`, x: 0, start: true });
     for (const gap of gaps) add(span, gap.from, gap.text, { x: gap.at });
     for (const day of days) if (day < midnight && !isOut(day)) add(span, day, weekday(day));
@@ -466,6 +491,13 @@ function axis(hasNext) {
       if (t > scene.now || isOut(t)) continue;
       add(HOURS, t, clock(t));
       if (hour % 3 === 0) add(TODAY, t, clock(t));
+    }
+  }
+  if (seen.span < FIRST + 0.5) {
+    for (let t = Math.ceil(from / (10 * MINUTE)) * 10 * MINUTE; t < scene.now; t += 10 * MINUTE) {
+      if (isOut(t)) continue;
+      add(CLOSE, t, clock(t));
+      if (t % (30 * MINUTE) === 0) add(FIRST, t, clock(t));
     }
   }
   for (const day of days) {
@@ -569,12 +601,13 @@ const toldOf = (job, title) => [job.goal !== title && h('p', { class: 'goal' }, 
   job.files.length > 0 && h('p', { class: 'fine', title: job.files.join('\n') }, job.files.slice(0, FILES).map(pathOf).join(', ') + (job.files.length > FILES ? T.others(job.files.length - FILES) : '')), job.check && h('p', { class: 'fine' }, h('code', {}, job.check.command), ` ${job.check.passed ? T.passed : T.failed}`)].filter(Boolean);
 /** What is known of the task that was pressed, beside the timeline. It stays while the timeline is moved. */
 function side() {
-  const task = !isPanel() && state.span !== YEAR && state.row && (scene.tasks.find(({ id }) => id === state.row) || scene.rows.find(({ key }) => key === state.row)?.topic);
+  const task = !isPanel() && state.span !== YEAR && state.row && (scene.tasks.find(({ id }) => id === state.row) || scene.rows.find(({ of }) => of?.id === state.row)?.of);
   $('side').hidden = !task;
   $('page').classList.toggle('split', Boolean(task));
   if (!task) return;
   const { id: key, works, people, title } = task, status = !task.tasks && isCurrent(task) && statusOf(task), parts = [];
   $('title').textContent = title;
+  $('title').title = task.original ?? title;
   $('status').textContent = own(T.waits, status) || own(T.work, task.state) || '';
   $('status').className = status === 'issue' ? 'issue' : '';
   $('trouble').textContent = works ? troublesOf(works.map(({ pull }) => ({ pull }))) : '';
@@ -615,7 +648,7 @@ function header() {
   const chips = isHome ? asks.filter(({ pull }) => pull) : [];
   keep($('chips'), chips.slice(0, CHIPS).map((task) => ({ key: task.id, task })), () => h('a', { target: '_blank', rel: 'noreferrer' }, h('b'), h('span', { class: 'cut' })), (el, { task }) => {
     el.href = `https://github.com/${task.project.place}/pull/${task.pull.number}`;
-    el.title = task.title;
+    el.title = task.original;
     el.firstChild.textContent = `#${task.pull.number}`;
     el.lastChild.textContent = task.title;
   });
@@ -704,12 +737,12 @@ function panel() {
 function hoverAt(event) {
   const box = $('lines').getBoundingClientRect(), x = event.clientX - box.left, y = event.clientY - box.top;
   const label = event.target.closest?.('.row')?.dataset.key;
-  if (label) { const one = under(scene.rows.find(({ key }) => key === label)); return one && { id: one.id }; }
+  if (label) { const one = scene.rows.find(({ key }) => key === label)?.items?.at(-1); return one && { id: one.id }; }
   const near = scene.items.filter((one) => Math.abs(scene.at.get(one.id).y - y) <= 14 && x >= X(one.start) - 8 && x <= X(one.end) + 13);
   const one = near.find((some) => x >= X(some.start) && x <= X(some.end)) || near[0];
   if (!one) return null;
   if (one.year) return { id: one.id, x, y, one, text: `${monthDay(one.start)}–${monthDay(one.last)}`, time: '' };
-  const some = one.tasks ? one.tasks.filter((task) => x >= X(task.start) - 8 && x <= X(task.end) + 8) : near.filter((other) => other === one || isWith(other, one)), marks = one.marks.filter((mark) => Math.abs(X(mark.at) - x) <= 13);
+  const some = one.tasks ? one.tasks.filter((task) => x >= X(task.start) - 8 && x <= X(task.end) + 8) : [one], marks = marksIn(one).filter((mark) => Math.abs(X(mark.at) - x) <= 13);
   const titles = some.slice(0, MANY).map((task) => task.title), more = some.length > MANY ? T.fold(some.length - MANY) : '';
   return { id: one.id, x, y, one, text: [...titles, more, ...(one.tasks ? [] : [troublesOf(one.works || [one]), ...marks.map(({ text }) => text)])].filter(Boolean).join('\n'), time: some.length ? (some.some((task) => task.end === scene.now) ? T.since(when(Math.min(...some.map((task) => task.start)))) : range(Math.min(...some.map((task) => task.start)), Math.max(...some.map((task) => task.end)))) : '' };
 }
@@ -773,7 +806,7 @@ const lastBefore = (t) => Math.max(...scene.tasks.flatMap((task) => task.parts).
 /** The last thing done in the days of a page is what there is to see of it, so the line is put there. */
 function page(way) {
   const { span } = state;
-  if (span === HOURS) {
+  if (span <= HOURS) {
     const along = scaled(state.end ?? scene.now, span) + way, end = along < 0.95 ? timeOf(along, span) : null;
     return choose({ end, head: end && lastBefore(end) });
   }
@@ -788,7 +821,7 @@ function zoom(by, x) {
     if (by < 0) choose({ span: MONTH, near: MONTH });
     return;
   }
-  const t = timeAt(x), span = clamp(seen.span + by, HOURS, YEAR - 0.6), next = span > YEAR - 0.8 ? YEAR : Math.min(Math.round(span), MONTH);
+  const t = timeAt(x), span = clamp(seen.span + by, CLOSE, YEAR - 0.6), next = span > YEAR - 0.8 ? YEAR : Math.min(Math.round(span), MONTH);
   hold(span, endFor(t, x, span));
   const near = Math.min(next, MONTH);
   settle({ span: next, near, end: endFor(t, x, near) });
@@ -855,8 +888,8 @@ $('shut').append(icon('shut'));
 $('shut').onclick = shut;
 $('shut').setAttribute('aria-label', T.shut);
 $('names').onclick = ({ target }) => {
-  const { unfold: key } = target.dataset, row = scene.rows.find((one) => one.key === target.closest('.row')?.dataset.key), open = target.dataset.open || (row?.year && !scene.opened && row.year.project.folder);
-  const one = !row?.year && (row?.topic || under(row));
+  const row = scene.rows.find((one) => one.key === target.closest('.row')?.dataset.key), open = target.dataset.open || (row?.year && !scene.opened && row.year.project.folder);
+  const one = !row?.year && row?.of, key = row?.unfolds;
   if (key) unfold(key); else if (open) visit({ open }); else if (one) press(one.id);
 };
 const unfold = (key) => { if (!state.unfolded.delete(key)) state.unfolded.add(key); render(320); };
@@ -956,6 +989,10 @@ function known(data) {
       const id = `${folder}|${task.parts[0][0]}`, n = seen.get(id) || 0;
       seen.set(id, n + 1);
       task.id = n ? `${id} ${n}` : id;
+      task.original = task.title;
+      if (!isForeign(task.title) || !task.name) continue;
+      task.title = task.name;
+      if (task.pull && isForeign(task.pull.title)) task.pull.title = '';
     }
   }
   return data;

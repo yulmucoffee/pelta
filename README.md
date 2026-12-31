@@ -113,16 +113,18 @@ only when you agree. Codex runs a hook only after you allowed it: type
 | "Show me Pelta" | `pelta show`, a page in your browser |
 | "Keep the blog off that page" | `pelta settings hide blog`, and `pelta settings show blog` to have it back. `pelta settings` in your terminal lets you choose from a list. What is written down stays the same |
 
-![The page: a line for each piece of work under its project, bending from what it was begun on, what was going on at the upright line named at the left, and what is next after now](docs/screen.png)
+![The page: under each project the parts of it that were worked on, with a line for each task, solid where it was worked on and dotted where it waited, and what is next after now](docs/screen.png)
 
-The page begins with the last six hours. Six hours or more in which nobody worked take the room of one, in a band
-that says how many they were.
+The page begins with the last three hours, and goes from one hour to a year. A task has its line while the time you
+look at has work on it, so lines come and go as you move along. Time in which nobody worked is folded into a band
+that says how long it was. With more tasks in a day than fit, those that are over are one line for each part of the
+project, which opens when pressed. From a week on there are only the parts.
 
-The names at the left are of what was going on where the upright line stands, which is now until you move it. From
-a week on they are the parts of the project. Agents name the part they work on. What was done before that is
-sorted once, when you first open the page, by your Claude Code with its smallest model: it is given the titles and
-nothing else. Later it is asked again only when five or more pieces of work have come that no agent named, and at
-most once a day.
+Agents name the part they work on. What was done before that is sorted once, when you first open the page, by your
+Claude Code with its smallest model: it is given the titles and nothing else. Later it is asked again only when five
+or more pieces of work have come that no agent named, and at most once a day. In the same question it is asked for a
+short name for each title that is not in the language of your browser, of the newest hundred. For titles that come
+later it is asked at most once an hour, while the page is open.
 
 ## What it writes down, and where
 

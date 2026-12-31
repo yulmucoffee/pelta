@@ -22,7 +22,7 @@ const MOST: usize = 20;
 const MOST_FAILURES: usize = 3;
 const AT_ONCE: usize = 5;
 const MOST_NAMES: usize = 3;
-const KEPT_FAILURES: usize = 20;
+const KEPT_CHECKED: usize = 20;
 const DAY: i64 = 24 * 60 * 60;
 const FAILED: &[&str] = &["failure", "timed_out", "cancelled", "action_required"];
 const CLOSES: &[&str] = &[
@@ -51,7 +51,8 @@ struct Branch {
     asked: i64,
     fate: Fate,
     pull: Option<Pull>,
-    failures: Vec<Failure>,
+    #[serde(rename = "failures")]
+    checked: Vec<Checked>,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
@@ -75,15 +76,25 @@ pub struct Standing {
     pub is_checked: bool,
     pub failed: Vec<String>,
     pub failed_at: i64,
+    pub passed_at: i64,
     pub wants_changes: bool,
     /// More was pushed since the changes were wanted.
     pub was_changed: bool,
     is_held: bool,
 }
 
-/// A check that failed. It stays where it happened after a later commit passed.
+#[derive(Default)]
+pub(super) struct Checks {
+    is_checked: bool,
+    failed: Vec<String>,
+    failed_at: i64,
+    pub passed_at: i64,
+}
+
+/// How the checks of a commit went, with the names of those that failed. It stays where it happened
+/// after those of a later commit went another way.
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
-pub struct Failure {
+pub struct Checked {
     pub number: u64,
     pub commit: String,
     pub at: i64,
@@ -130,9 +141,9 @@ impl Pulls {
         self.of(of)?.pull.as_ref()
     }
 
-    pub fn failures(&self, place: &str) -> impl Iterator<Item = &Failure> {
+    pub fn checked(&self, place: &str) -> impl Iterator<Item = &Checked> {
         let branches = self.branches.get(place).into_iter().flatten();
-        branches.flat_map(|(_, branch)| &branch.failures)
+        branches.flat_map(|(_, branch)| &branch.checked)
     }
 
     fn of(&self, of: &Waiting) -> Option<&Branch> {
@@ -161,17 +172,18 @@ impl Pulls {
     fn learn(&mut self, of: &Waiting, fate: Fate, pull: Option<Pull>) {
         let branches = self.branches.entry(of.place.clone()).or_default();
         let branch = branches.entry(of.branch.clone()).or_default();
-        if let Some((pull, at)) = pull.as_ref().map(|pull| (pull, pull.stands.failed_at)) {
-            let is_new = branch.failures.iter().all(|failure| failure.at != at);
-            if is_new && !pull.stands.failed.is_empty() {
-                branch.failures.push(Failure {
+        let at = |pull: &Pull| pull.stands.failed_at.max(pull.stands.passed_at);
+        if let Some((pull, at)) = pull.as_ref().map(|pull| (pull, at(pull))) {
+            let is_new = branch.checked.iter().all(|checked| checked.at != at);
+            if is_new && at > 0 {
+                branch.checked.push(Checked {
                     number: pull.number,
                     commit: of.tip.clone(),
                     at,
                     names: pull.stands.failed.clone(),
                 });
-                let old = branch.failures.len().saturating_sub(KEPT_FAILURES);
-                branch.failures.drain(..old);
+                let old = branch.checked.len().saturating_sub(KEPT_CHECKED);
+                branch.checked.drain(..old);
             }
         }
         branch.tip.clone_from(&of.tip);
@@ -335,15 +347,37 @@ impl Hub {
             .values()
             .filter(|one| one["state"] == "CHANGES_REQUESTED");
         let wants_changes = wanting.clone().next().is_some();
+        let checks = self.checks(tip);
         // Where no review is required, it can be merged over one that wants changes.
         if how == "clean" && !is_draft && !wants_changes {
             return Ok(Standing {
                 is_ready: true,
+                passed_at: checks.unwrap_or_default().passed_at,
                 ..Standing::default()
             });
         }
-        let checks = format!("/commits/{tip}/check-runs?per_page=100");
-        let checks = self.asks("GET", &self.path(&checks), None)?;
+        let Checks {
+            is_checked,
+            failed,
+            failed_at,
+            passed_at,
+        } = checks?;
+        Ok(Standing {
+            is_ready: false,
+            conflicts: how == "dirty",
+            is_held: how == "blocked" && failed.is_empty() && !is_checked && !wants_changes,
+            is_checked,
+            failed,
+            failed_at,
+            passed_at,
+            wants_changes,
+            was_changed: wants_changes && wanting.clone().all(|one| one["commit_id"] != tip),
+        })
+    }
+
+    pub(super) fn checks(&self, tip: &str) -> Result<Checks, String> {
+        let path = format!("/commits/{tip}/check-runs?per_page=100");
+        let checks = self.asks("GET", &self.path(&path), None)?;
         let checks = checks["check_runs"]
             .as_array()
             .map_or(&[][..], Vec::as_slice);
@@ -351,10 +385,8 @@ impl Hub {
             let how = check["conclusion"].as_str();
             how.is_some_and(|how| FAILED.contains(&how))
         });
-        let failed_at = failed
-            .clone()
-            .filter_map(|check| time(&check["completed_at"]));
-        let failed_at = failed_at.min().unwrap_or_default();
+        let ended = |check: &Value| time(&check["completed_at"]);
+        let failed_at = failed.clone().filter_map(ended).min();
         let mut failed: Vec<String> = failed
             .filter_map(|check| check["name"].as_str())
             .map(|name| one_line(name, 60))
@@ -363,16 +395,13 @@ impl Hub {
         failed.dedup();
         failed.truncate(MOST_NAMES);
         let is_checked = checks.iter().any(|check| check["status"] != "completed");
-
-        Ok(Standing {
-            is_ready: false,
-            conflicts: how == "dirty",
-            is_held: how == "blocked" && failed.is_empty() && !is_checked && !wants_changes,
+        let has_passed = failed.is_empty() && !is_checked;
+        let passed_at = checks.iter().filter_map(ended).max();
+        Ok(Checks {
             is_checked,
             failed,
-            failed_at,
-            wants_changes,
-            was_changed: wants_changes && wanting.clone().all(|one| one["commit_id"] != tip),
+            failed_at: failed_at.unwrap_or_default(),
+            passed_at: passed_at.filter(|_| has_passed).unwrap_or_default(),
         })
     }
 }
