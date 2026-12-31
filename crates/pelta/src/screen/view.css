@@ -83,8 +83,10 @@ header { display: flex; align-items: flex-start; gap: 24px; padding-bottom: 40px
 .year #lines, #heads { pointer-events: none; }
 #svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; clip-path: inset(-400px 0); fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 #svg .rest { stroke-dasharray: .1 6; }
+#gaps i { position: absolute; top: 0; bottom: 0; border: 1px dashed var(--line); border-width: 0 1px; background: var(--ground); }
+#gaps .thin { border-right: 0; background: none; }
 /* The evening is what leads up to today, so it is paler. */
-#past { position: absolute; left: 0; top: 0; bottom: 0; border-right: 1px dashed var(--line); background: color-mix(in srgb, var(--paper) 55%, #0000); }
+#past { position: absolute; left: 0; top: 0; bottom: 0; background: color-mix(in srgb, var(--paper) 55%, #0000); }
 #axis .now, #axis .at { transform: translateX(-50%); color: var(--ink); font-weight: 600; }
 #axis .now { padding: 0 8px; cursor: pointer; }
 #axis .at { padding: 0 6px; border-radius: 4px; background: var(--ink); color: var(--paper); }

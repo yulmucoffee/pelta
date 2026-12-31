@@ -115,6 +115,9 @@ only when you agree. Codex runs a hook only after you allowed it: type
 
 ![The page: a line for each piece of work under its project, bending from what it was begun on, what was going on at the upright line named at the left, and what is next after now](docs/screen.png)
 
+The page begins with the last six hours. Six hours or more in which nobody worked take the room of one, in a band
+that says how many they were.
+
 The names at the left are of what was going on where the upright line stands, which is now until you move it. From
 a week on they are the parts of the project. Agents name the part they work on. What was done before that is
 sorted once, when you first open the page, by your Claude Code with its smallest model: it is given the titles and

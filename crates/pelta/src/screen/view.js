@@ -73,7 +73,7 @@ const HOME = { open: null, row: null, settings: false };
 
 const $ = (id) => document.getElementById(id);
 /** `row` is the task that was pressed. `end` is the time that stands where now does while the timeline has not been moved. `head` is the time the upright line was put on. `near` is the span before the year, which has no other time to show. */
-const state = { ...HOME, span: TODAY, near: TODAY, end: null, head: null, together: true, who: null, unfolded: new Set(), hover: null };
+const state = { ...HOME, span: HOURS, near: HOURS, end: null, head: null, together: true, who: null, unfolded: new Set(), hover: null };
 let D = null, scene = null;
 
 function h(tag, props, ...kids) {
@@ -169,10 +169,12 @@ function headline(asks) {
 
 const endNow = (now) => (state.span === YEAR ? now : state.end ?? now);
 
+/** On the page of one project, or with one person picked out, only that is looked at. */
+const isChosen = (task) => (!state.open || task.project.folder === state.open) && (!state.who || !isTogether() || state.span === YEAR || task.people.includes(state.who));
 /** What the data says, whatever part of it is looked at. */
 function gather() {
-  const now = Date.now() / 1000;
-  return { now, tasks: allTasks(D.projects, now), year: yearsOf(D.projects, now), scales: scalesOf(now, D.projects), night: nightOf(now, D.projects) };
+  const now = Date.now() / 1000, tasks = allTasks(D.projects, now), gaps = gapsOf(tasks.filter(isChosen), now);
+  return { now, tasks, year: yearsOf(D.projects, now), gaps, scales: scalesOf(now, gaps), night: nightOf(gaps, now) };
 }
 const isByTopic = (span) => span >= WEEKS - 0.5;
 /** Puts what is in view on lines. `span` is between two spans while it is being changed by hand. */
@@ -181,16 +183,15 @@ function arrange(span = state.span) {
   if (!opened) state.open = null;
   const end = endNow(now), along = scaled(end, span), left = along - nowX() / reach(), right = along + (widthOf() - nowX()) / reach();
   const isInView = (one) => scaled(one.end, span) > left && scaled(one.start, span) < right;
-  const isShown = (task) => (!opened || task.project === opened) && (!state.who || !isTogether() || isYear || task.people.includes(state.who));
   const at = new Map(), rows = [], items = [];
   let y = 0;
   const put = (row, gap) => { y += gap; rows.push(row); at.set(row.key, { y, o: 1 }); for (const one of row.items || []) { items.push(one); at.set(one.id, { y, o: 1 }); } };
   if (isYear) {
-    const own = year.filter(isShown), over = own.length - YEARS, isFolded = over > 1 && !state.unfolded.has('years');
+    const own = year.filter(isChosen), over = own.length - YEARS, isFolded = over > 1 && !state.unfolded.has('years');
     for (const task of isFolded ? own.slice(0, YEARS) : own) put({ key: `row ${task.id}`, items: [task], year: task }, GAP);
     if (over > 1) put({ key: 'more years', unfolds: 'years', title: isFolded ? T.fold(over) : T.less }, GAP);
   } else {
-    const inView = Map.groupBy(tasks.filter((task) => isShown(task) && isInView(task)), (task) => task.project);
+    const inView = Map.groupBy(tasks.filter((task) => isChosen(task) && isInView(task)), (task) => task.project);
     const lastOf = (project) => project.work.last;
     [...inView].sort(([a], [b]) => lastOf(b) - lastOf(a)).forEach(([project, some], i) => {
       const lines = isByTopic(span) ? topicsOf(project, some) : lanesOf(project, some);
@@ -199,13 +200,13 @@ function arrange(span = state.span) {
     });
   }
   at.set('end', { y: y + GAP, o: 1 });
-  const stopped = isYear ? [] : tasks.filter((task) => task.place === 'stopped' && task.state === 'open' && isShown(task)).sort((a, b) => b.last - a.last);
+  const stopped = isYear ? [] : tasks.filter((task) => task.place === 'stopped' && task.state === 'open' && isChosen(task)).sort((a, b) => b.last - a.last);
   Object.assign(scene, { opened, at, rows, items, stopped, empty: !rows.length });
 }
 /** Lines that changed their place or what is on them. */
 const layout = () => JSON.stringify([...scene.at].map(([key, { y }]) => [key, y]));
 
-const seen = { at: new Map(), rows: new Map(), items: new Map(), joins: new Map(), span: TODAY, end: null, covered: 0 };
+const seen = { at: new Map(), rows: new Map(), items: new Map(), joins: new Map(), span: HOURS, end: null, covered: 0 };
 let course = null, frame = 0;
 
 function move(ms) {
@@ -381,7 +382,11 @@ function draw() {
     const words = row.year ? [one.project.name, one.since ? T.since(monthDay(one.since)) : T.until(monthDay(one.last))] : row.topic ? [one.title] : [one.topic, one.title];
     el.replaceChildren(h('button', { class: 'what', 'aria-pressed': String(isOn) }, logo(one.agent), ...words.map((text) => h('span', { class: 'cut' }, text))), ...(isTogether() && !row.year ? [faces(one.people)] : []));
   });
-  const past = clamp(1 - seen.span * 2, 0, 1), dawn = scene.night && X(scene.night.until);
+  keep($('gaps'), scene.gaps.map((gap) => ({ key: gap.from, x: X(gap.from), wide: X(gap.to) - X(gap.from) })).filter(({ x, wide }) => x < widthOf() && x + wide > 0), () => h('i', {}), (el, { x, wide }) => {
+    el.className = wide < 8 ? 'thin' : '';
+    el.style.cssText = `left:${x}px;width:${Math.min(wide, widthOf() - x)}px;opacity:${clamp((YEAR - seen.span) * 2 - 1, 0, 1)}`;
+  });
+  const past = clamp(1 - Math.abs(seen.span - TODAY) * 2, 0, 1), dawn = scene.night && X(scene.night.from);
   $('past').style.cssText = `width:${clamp(dawn || 0, 0, widthOf())}px;opacity:${dawn > 0 ? past * clamp(1 - (1 - scaled(seen.end)) * 4, 0, 1) : 0}`;
   $('now').style.cssText = `left:${nowLine}px;opacity:${roomFor(0)}`;
   $('head').hidden = isNow;
@@ -406,21 +411,26 @@ function axis(hasNext) {
   };
   const midnight = dayOf(scene.now), from = timeAt(0), edge = Math.round(from / (10 * MINUTE)) * 10 * MINUTE, days = [];
   for (let day = dayOf(from); day < timeAt(wide); day = dayOf(day, 1)) days.push(day);
-  // The evening shows its hours only once the timeline is moved: before that, it is what leads up to today.
-  const moved = clamp((1 - scaled(seen.end)) * 4, 0, 1);
-  add(TODAY, from, moment(edge), { key: 'edge', x: 0, start: true });
-  if (scene.night) add(TODAY, scene.night.at, T.night);
-  for (const day of days) if (day < midnight) add(TODAY, day, weekday(day));
+  const gaps = scene.gaps.filter(({ from, to }) => X(from) < end && X(to) > 0).map(({ from, to }) => ({ text: T.gap(to - from), at: Math.min((X(from) + X(to)) / 2, end - 52 - T.gap(to - from).length * 4), from, to })), isOut = (t) => gaps.some((gap) => t > gap.from && t < gap.to);
+  for (const span of [HOURS, TODAY]) {
+    add(span, from, moment(edge), { key: `edge ${span}`, x: 0, start: true });
+    for (const gap of gaps) add(span, gap.from, gap.text, { x: gap.at });
+    for (const day of days) if (day < midnight && !isOut(day)) add(span, day, weekday(day));
+  }
   for (const day of days) {
-    for (let hour = 3; hour < 24; hour += 3) {
+    for (let hour = 1; hour < 24; hour++) {
       const t = dayOf(day, 0, hour);
-      if (t < scene.now) add(TODAY, t, clock(t), { o: t < midnight && t > todayFrom(scene.now) ? moved : 1 });
+      if (t > scene.now || isOut(t)) continue;
+      add(HOURS, t, clock(t));
+      if (hour % 3 === 0) add(TODAY, t, clock(t));
     }
   }
   for (const day of days) {
-    for (const span of [1, WEEKS]) add(span, dayOf(day, 0, 12), weekday(day));
+    const start = X(day), until = X(Math.min(dayOf(day, 1), scene.now));
+    for (const span of [DAYS, WEEKS]) if (until - start > GAP) add(span, day, weekday(day), { x: (start + until) / 2 });
     if (new Date(day * 1000).getDay() === 1) add(MONTH, day, monthDay(day));
   }
+  for (const span of [DAYS, WEEKS]) for (const gap of gaps) add(span, gap.from, gap.text, { x: gap.at });
   const first = new Date(yearFrom(scene.now) * 1000);
   for (let i = 0; i < 12; i++) {
     const start = new Date(first.getFullYear(), first.getMonth() + i, 1) / 1000, until = new Date(first.getFullYear(), first.getMonth() + i + 1, 1) / 1000;
@@ -715,12 +725,17 @@ function look(span) {
   const { head } = state, x = state.span === YEAR ? nowX() / 2 : headX();
   choose({ span, near: span, end: head || state.end ? endFor(lineAt(), x, span) : null }, 560 + 80 * Math.abs(span - state.span));
 }
+const lastBefore = (t) => Math.max(...scene.tasks.flatMap((task) => task.parts).map(([, to]) => to).filter((to) => to < t), farFrom(scene.now));
 /** The last thing done in the days of a page is what there is to see of it, so the line is put there. */
 function page(way) {
-  const { span } = state, last = state.end ? timeOf(scaled(state.end, span) + (widthOf() - nowX()) / reach(), span) - MINUTE : scene.now, day = dayOf(last, way * SPANS[span]);
+  const { span } = state;
+  if (span === HOURS) {
+    const along = scaled(state.end ?? scene.now, span) + way, end = along < 0.95 ? timeOf(along, span) : null;
+    return choose({ end, head: end && lastBefore(end) });
+  }
+  const last = state.end ? timeOf(scaled(state.end, span) + (widthOf() - nowX()) / reach(), span) - MINUTE : scene.now, day = dayOf(last, way * SPANS[span]);
   if (day >= dayOf(scene.now)) return choose({ end: null, head: null });
-  const end = endFor(dayOf(day, 1), widthOf(), span), done = scene.tasks.flatMap((task) => task.parts).map(([, to]) => to).filter((to) => to < dayOf(day, 1));
-  const head = Math.max(...done, farFrom(scene.now));
+  const end = endFor(dayOf(day, 1), widthOf(), span), head = lastBefore(dayOf(day, 1));
   choose({ end, head: isSeen(placeAt(head, end, span)) ? head : null });
 }
 
@@ -729,7 +744,7 @@ function zoom(by, x) {
     if (by < 0) choose({ span: MONTH, near: MONTH });
     return;
   }
-  const t = timeAt(x), span = clamp(seen.span + by, TODAY, YEAR - 0.6), next = span > YEAR - 0.8 ? YEAR : Math.min(Math.round(span), MONTH);
+  const t = timeAt(x), span = clamp(seen.span + by, HOURS, YEAR - 0.6), next = span > YEAR - 0.8 ? YEAR : Math.min(Math.round(span), MONTH);
   hold(span, endFor(t, x, span));
   const near = Math.min(next, MONTH);
   settle({ span: next, near, end: endFor(t, x, near) });

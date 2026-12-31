@@ -1,7 +1,7 @@
 const MINUTE = 60, HOUR = 60 * MINUTE, DAY = 24 * HOUR, WEEK = 7 * DAY;
-const LIVE = 20 * MINUTE, REST = 2 * HOUR, LONG_REST = 2 * WEEK;
-const TODAY = 0, WEEKS = 2, MONTH = 3, YEAR = 4;
-const SPANS = [1, 3, 7, 30];
+const LIVE = 20 * MINUTE, REST = 2 * HOUR, LONG_REST = 2 * WEEK, IDLE = 6 * HOUR;
+const HOURS = 0, TODAY = 1, DAYS = 2, WEEKS = 3, MONTH = 4, YEAR = 5;
+const SPANS = [1 / 4, 1, 3, 7, 30];
 
 const clamp = (value, low, high) => Math.min(Math.max(value, low), high);
 const mix = (a, b, k) => a + (b - a) * k;
@@ -145,40 +145,44 @@ function yearFrom(now) {
 const weekFrom = (now) => dayOf(now, -6);
 const farFrom = (now) => dayOf(now, -90);
 
-function workedHours(projects) {
-  const worked = new Set();
-  for (const project of projects) for (const [hour] of project.work?.hours || []) worked.add(hour);
-  return worked;
-}
-function isNight(at, worked) {
-  const hour = new Date(at * 1000).getHours();
-  return (hour < 8 || hour >= 22) && !worked.has(Math.floor(at / HOUR));
-}
-function nightOf(now, projects) {
-  const worked = workedHours(projects), nights = [];
-  for (let at = todayFrom(now); at < now; at += HOUR) if (isNight(at, worked)) nights.push(at);
-  return nights.length > 2 ? { at: nights[Math.floor(nights.length / 2)] + HOUR / 2, until: Math.min(nights.at(-1) + HOUR, now) } : null;
-}
-
-function todayScale(now, projects) {
-  const first = farFrom(now), evening = todayFrom(now), midnight = dayOf(now), worked = workedHours(projects);
-  const edges = [first], sums = [0];
-  for (let at = first; at < now; at += HOUR) {
-    const until = Math.min(at + HOUR, now);
-    edges.push(until);
-    sums.push(sums.at(-1) + ((until - at) / HOUR) * (isNight(at, worked) ? 0.15 : at >= evening && at < midnight ? 0.45 : 1));
+/** The stretches in which nobody did anything, long enough to be left out. What only waits is no work. */
+function gapsOf(tasks, now) {
+  const done = tasks.flatMap(({ parts, marks }) => [...parts, ...marks.map(({ at }) => [at, at])]), gaps = [];
+  let from = farFrom(now);
+  for (const [start, end] of [...united(done), [now, now]]) {
+    if (start - from >= IDLE) gaps.push({ from, to: start });
+    from = Math.max(from, end);
   }
-  const sum = (t) => {
-    if (t < first) return (t - first) / HOUR;
-    const i = Math.min(Math.floor((t - first) / HOUR), edges.length - 2);
-    return mix(sums[i], sums[i + 1], clamp((t - edges[i]) / (edges[i + 1] - edges[i]), 0, 1));
+  return gaps;
+}
+/** The night before today, where it was slept through and something was done since. */
+const nightOf = (gaps, now) => gaps.find(({ from, to }) => from < dayOf(now, 0, 8) && to > dayOf(now) && to < now);
+
+/** Time as it passes, with each gap as long as an hour. */
+function passing(gaps, now) {
+  const ends = [], sums = [];
+  let left = 0;
+  for (const { from, to } of gaps) {
+    left += to - from - HOUR;
+    ends.push(to);
+    sums.push(left);
+  }
+  return (t) => {
+    let low = 0, high = ends.length;
+    while (low < high) { const middle = (low + high) >> 1; if (ends[middle] <= t) low = middle + 1; else high = middle; }
+    const at = Math.min(t, now), out = sums[low - 1] || 0, gap = gaps[low];
+    return gap && at > gap.from ? gap.from - out + ((at - gap.from) / (gap.to - gap.from)) * HOUR : at - out;
   };
-  const from = sum(todayFrom(now)), all = sums.at(-1) - from;
-  return (t) => (sum(t) - from) / all;
 }
 
-const evenScale = (from, now) => (t) => Math.min((t - from) / (now - from), 1);
-
-const scalesOf = (now, projects) => [
-  todayScale(now, projects), evenScale(dayOf(now, -2), now), evenScale(weekFrom(now), now), evenScale(dayOf(now, 1 - SPANS[MONTH]), now), evenScale(yearFrom(now), now),
-];
+/** For each span, how far along its page a time is. A longer one never shows less than a shorter one. */
+function scalesOf(now, gaps) {
+  const pass = passing(gaps, now), end = pass(now), year = yearFrom(now);
+  let long = SPANS[HOURS] * DAY;
+  const scales = [null, todayFrom(now), dayOf(now, -2), weekFrom(now), dayOf(now, 1 - SPANS[MONTH])].map((from) => {
+    if (from) long = Math.max(long, end - pass(from));
+    const all = long;
+    return (t) => 1 - (end - pass(t)) / all;
+  });
+  return [...scales, (t) => Math.min((t - year) / (now - year), 1)];
+}
