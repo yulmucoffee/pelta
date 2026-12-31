@@ -1,3 +1,4 @@
+use super::shell;
 use super::text::one_line;
 
 const KEY: usize = 120;
@@ -53,11 +54,12 @@ const CHECKERS: &[&str] = &[
 ];
 
 pub fn check_in(line: &str) -> Option<String> {
-    line.split(['\n', ';'])
-        .flat_map(|part| part.split("&&"))
-        .flat_map(|part| part.split("||"))
-        .filter_map(|part| part.split('|').next())
-        .find_map(|part| {
+    // What follows `<<` is handed to a program, as what stands in quotes is, and none of it runs.
+    let run = line.split("<<").next().unwrap_or_default();
+    shell::piped(run)?
+        .into_iter()
+        .filter(|(_, is_fed)| !is_fed)
+        .find_map(|(part, _)| {
             let words: Vec<&str> = part
                 .split_whitespace()
                 .skip_while(|word| {
@@ -146,6 +148,17 @@ mod tests {
             "cat package.json | grep npm",
             "python3 -I -c 'print(1)'",
             "",
+        ] {
+            assert_eq!(check_in(line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn what_is_only_said_to_a_program_is_no_check() {
+        for line in [
+            "git commit -m \"Fix the total; npm test passes\"",
+            "git commit -m \"$(cat <<'EOF'\nRound refunds\n\nmake them go down to 10\nEOF\n)\"",
+            "cat > check.sh <<'EOF'\n#!/bin/sh\ncargo test\nEOF",
         ] {
             assert_eq!(check_in(line), None, "{line}");
         }

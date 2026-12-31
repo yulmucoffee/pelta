@@ -1,9 +1,16 @@
 pub fn commands(line: &str) -> Option<Vec<&str>> {
+    let commands = piped(line)?.into_iter().map(|(command, _)| command);
+    Some(commands.collect())
+}
+
+/// Each command of a line, and whether it reads what the one before it printed.
+pub fn piped(line: &str) -> Option<Vec<(&str, bool)>> {
     if line.contains("<<") {
         return None;
     }
     let mut commands = Vec::new();
     let mut begin = 0;
+    let mut is_fed = false;
     let mut quote = None;
     let mut chars = line.char_indices();
     while let Some((at, c)) = chars.next() {
@@ -13,20 +20,20 @@ pub fn commands(line: &str) -> Option<Vec<&str>> {
                 chars.next();
             }
             (None, '\'' | '"') => quote = Some(c),
-            (None, ';' | '\n' | '|') => {
-                commands.push(&line[begin..at]);
-                begin = at + 1;
-            }
-            (None, '&') if line[at..].starts_with("&&") => {
-                commands.push(&line[begin..at]);
+            (None, '&' | '|') if ["&&", "||"].iter().any(|two| line[at..].starts_with(two)) => {
+                commands.push((&line[begin..at], is_fed));
                 chars.next();
-                begin = at + 2;
+                (begin, is_fed) = (at + 2, false);
+            }
+            (None, ';' | '\n' | '|') => {
+                commands.push((&line[begin..at], is_fed));
+                (begin, is_fed) = (at + 1, c == '|');
             }
             _ => {}
         }
     }
-    commands.push(&line[begin..]);
-    commands.retain(|command| !command.trim().is_empty());
+    commands.push((&line[begin..], is_fed));
+    commands.retain(|(command, _)| !command.trim().is_empty());
     quote.is_none().then_some(commands)
 }
 
