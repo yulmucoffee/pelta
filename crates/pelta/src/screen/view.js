@@ -205,7 +205,7 @@ function arrange(span = state.span) {
 /** Lines that changed their place or what is on them. */
 const layout = () => JSON.stringify([...scene.at].map(([key, { y }]) => [key, y]));
 
-const seen = { at: new Map(), rows: new Map(), items: new Map(), span: TODAY, end: null, covered: 0 };
+const seen = { at: new Map(), rows: new Map(), items: new Map(), joins: new Map(), span: TODAY, end: null, covered: 0 };
 let course = null, frame = 0;
 
 function move(ms) {
@@ -275,9 +275,9 @@ const roomFor = (px) => clamp((widthOf() - X(scene.now) - px) / 24, 0, 1);
 /** The time under the upright line. While the timeline is moved, the line stays where it is on the page. */
 const lineAt = () => (state.span === YEAR ? scene.now : state.head ?? state.end ?? scene.now);
 const isPointing = () => lineAt() < scene.now;
-/** What is under the upright line, or so near to it that its mark is. Much of what is done takes a moment, which no line hits. */
+/** What has its line, with the bend that leads to it, under the upright line, or so near to it that its mark is. Much of what is done takes a moment, which no line hits. */
 function under(row) {
-  const x = headX(), far = (one) => Math.max(X(one.start) - x, x - X(one.end), 0);
+  const x = headX(), far = (one) => Math.max((seen.joins.get(one.id)?.from ?? X(one.start)) - x, x - X(one.end), 0);
   const nearest = row?.items?.reduce((best, one) => (best && far(best) < far(one) ? best : one), null);
   return nearest && far(nearest) <= BESIDE ? nearest : null;
 }
@@ -290,18 +290,18 @@ function joinOf(one, others) {
   const { from } = one, { y } = seen.at.get(one.id), x = X(one.start), right = X(one.end), gap = one.start - one.left;
   if (!from || gap > DAY || one.year) return null;
   const began = X(one.left), a = seen.at.get(from.id), isRest = gap > REST, onLine = (other, low, high) => other !== one && other !== from && X(other.start) < high && X(other.end) > low;
-  if (!a || Math.abs(a.y - y) < 1) return others.some((other) => Math.abs(seen.at.get(other.id).y - y) < 1 && onLine(other, began + 1, x - 1)) ? null : { straight: [began, x], isRest };
+  if (!a || Math.abs(a.y - y) < 1) return others.some((other) => Math.abs(seen.at.get(other.id).y - y) < 1 && onLine(other, began + 1, x - 1)) ? null : { from: began, straight: [began, x], isRest };
   const start = Math.max(began + BESIDE, x - clamp(Math.abs(a.y - y) * 1.3, ...BEND)), wide = Math.min(clamp(Math.abs(a.y - y) * 1.3, ...BEND), right - start - 2);
   if (wide < LEAST_BEND) return null;
   const between = others.filter((other) => { const at = seen.at.get(other.id).y; return at > Math.min(a.y, y) + 1 && at < Math.max(a.y, y) - 1; });
   if (between.some((other) => onLine(other, start, start + wide / 2))) return null;
   const taken = others.filter((other) => Math.abs(seen.at.get(other.id).y - a.y) < 1 && onLine(other, began + 1, start));
   if (!taken.every((other) => isFrom(other, from))) return null;
-  return { straight: !taken.length && from.end <= one.left && [began, start], bend: [start, start + wide], y: a.y, isRest };
+  return { from: start, straight: !taken.length && from.end <= one.left && [began, start], bend: [start, start + wide], y: a.y, isRest };
 }
 
-function pathsOf(one, others) {
-  const paths = [], wide = widthOf(), { y } = seen.at.get(one.id), join = joinOf(one, others), inner = join?.bend?.[1] ?? -Infinity;
+function pathsOf(one) {
+  const paths = [], wide = widthOf(), { y } = seen.at.get(one.id), join = seen.joins.get(one.id), inner = join?.bend?.[1] ?? -Infinity;
   const across = (from, to, at, isRest) => {
     const left = Math.max(from + (isRest ? 5 : 0), -60), right = Math.min(to - (isRest ? 4 : 0), wide + 60);
     if (right >= left) paths.push({ key: `${one.id} ${paths.length}`, d: `M${left} ${at}H${Math.max(right, left + 0.1)}`, one, isRest });
@@ -342,10 +342,11 @@ function nextOf(one) {
 function draw() {
   const nowLine = Math.min(X(scene.now), widthOf()), { at } = seen, items = [...seen.items.values()].filter(({ id }) => at.has(id));
   const lit = !isPointing() && items.some(({ id }) => id === state.hover?.id) && state.hover.id, dim = (one) => (lit && one.id !== lit ? 0.5 : 1);
-  const named = new Set(isPointing() ? [...seen.rows.values()].map(under) : []), toneOf = (one, tone) => (!isPointing() || named.has(one) ? tone : 'var(--rest)');
   const ofProject = Map.groupBy(items, ({ project }) => project);
+  seen.joins = new Map(items.map((one) => [one.id, joinOf(one, ofProject.get(one.project))]));
+  const named = new Set(isPointing() ? [...seen.rows.values()].map(under) : []), toneOf = (one, tone) => (!isPointing() || named.has(one) ? tone : 'var(--rest)');
 
-  keep($('svg'), items.flatMap((one) => pathsOf(one, ofProject.get(one.project))), () => s('path', {}), (el, { d, one, isRest }) => {
+  keep($('svg'), items.flatMap(pathsOf), () => s('path', {}), (el, { d, one, isRest }) => {
     el.setAttribute('d', d);
     el.setAttribute('class', isRest ? 'rest' : '');
     el.style.stroke = toneOf(one, colorOf(one.tone));
