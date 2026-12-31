@@ -939,10 +939,15 @@ pub fn all_learned(cwd: &Path) -> Outcome {
     let Some(desk) = Desk::around(cwd) else {
         return not_here();
     };
-    match learned_here(&desk.ledger()).join("\n") {
-        none if none.is_empty() => done("nothing was learned here yet"),
-        all => done(all),
+    let all = learned_here(&desk.ledger()).join("\n");
+    if all.is_empty() {
+        return done("nothing was learned here yet");
     }
+    let _ = desk.add(&Line {
+        told: vec![say::ALL_NOTES.to_string()],
+        ..joined::line(What::Told)
+    });
+    done(all)
 }
 
 fn noted(note: &Note, at: i64) -> String {

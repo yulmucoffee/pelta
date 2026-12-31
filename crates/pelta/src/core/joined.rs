@@ -277,7 +277,7 @@ pub fn changed_together(session: &str) {
     let _ = join(&all.collect::<Vec<_>>(), true);
 }
 
-fn line(what: What) -> Line {
+pub fn line(what: What) -> Line {
     Line {
         at: now(),
         what,
@@ -370,14 +370,4 @@ pub fn still_told(ledger: &Ledger, id: &str) -> Option<String> {
     let mut all = ledgers(&beside);
     let (one, _) = all.find(|(_, there)| there.notes.iter().any(|note| note.id == id))?;
     Some(one.name.clone())
-}
-
-/// A rule that is of use elsewhere is not forgotten where it was given.
-pub fn was_used(one: &Beside, told: String) {
-    if let Some(desk) = Desk::named(&one.desk) {
-        let _ = desk.add(&Line {
-            told: vec![told],
-            ..line(What::Told)
-        });
-    }
 }

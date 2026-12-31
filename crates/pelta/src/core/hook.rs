@@ -344,11 +344,10 @@ impl<'a> Hook<'a> {
         }
         found.sort_by_key(|(_, note)| (!has_a_name_in(note, text), std::cmp::Reverse(note.at)));
         found.truncate(MOST_NOTES.min(MOST_FROM_BESIDE.saturating_sub(known)));
-        let told = found.into_iter().map(|(one, note)| {
-            joined::was_used(one, say::key_of(&note));
-            say::rule_from(&one.name, &note, now())
-        });
-        told.collect()
+        found
+            .iter()
+            .map(|(one, note)| say::rule_from(&one.name, note, now()))
+            .collect()
     }
 
     fn reading(&self, file: &str) -> Option<Vec<Word>> {
@@ -433,7 +432,13 @@ impl<'a> Hook<'a> {
         } = &line.what
         {
             if !error.is_empty() {
-                words.extend(self.notes(&ledger, |note| note.error == *error));
+                let is_of_it = |note: &Note| note.error == *error;
+                let known = ledger
+                    .notes
+                    .iter()
+                    .filter(|note| is_of_it(note) && self.is_told(&ledger, &say::key_of(note)));
+                words.extend(known.map(say::came_back));
+                words.extend(self.notes(&ledger, is_of_it));
             }
             let failed = session.map(|session| session.failed.iter());
             let before = failed

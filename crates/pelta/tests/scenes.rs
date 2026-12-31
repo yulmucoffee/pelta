@@ -519,6 +519,43 @@ fn a_rule_said_to_one_agent_reaches_the_other_when_it_matters() {
 }
 
 #[test]
+fn a_rule_stays_and_what_an_agent_found_out_goes_once_nobody_reads_it() {
+    let world = World::new();
+    let claude = world.claude("c1");
+    claude.says(&["learned", "--rule", "Never log a card number"]);
+    claude.says(&["learned", "The bank answers slowly on Mondays"]);
+    let after = |days: i64| {
+        world.passes(days * 24 * 60 * 60);
+        world.claude("c2").hears("hello");
+        world.person(&["learned"]).out.lines().count()
+    };
+    assert_eq!(after(80), 2);
+    assert_eq!(after(80), 2);
+    assert_eq!(after(100), 1);
+}
+
+#[test]
+fn a_line_that_did_not_keep_the_failure_away_is_to_be_corrected() {
+    let world = World::new();
+    let output = "Error: connect ECONNREFUSED 127.0.0.1:5432\nmake: *** [test] Error 1";
+    let claude = world.claude("c1");
+    claude.edits("src/pay.ts");
+    claude.runs("make test", output);
+    claude.runs("make test", "ok");
+    let id = id_in(&claude.says(&["learned", "Start the database with make db"]));
+    claude.says(&["learned", "--rule", "Write to customers politely"]);
+    claude.ends("");
+
+    let codex = world.codex("x1");
+    codex.reads("src/cart.ts");
+    assert_eq!(
+        codex.runs("make test", output),
+        format!("Pelta: it fails the way it did when \"Start the database with make db\" was kept, though you were told of that. If the line is wrong or leaves something out, then once this passes run `pelta learned \"<what makes it work and why, in one line>\"`, and `pelta learned drop {id}` for the old one.")
+    );
+    assert_eq!(codex.runs("make test", output), "");
+}
+
+#[test]
 fn a_rule_is_one_wherever_the_agent_puts_the_word_for_it() {
     let world = World::new();
     let said = world

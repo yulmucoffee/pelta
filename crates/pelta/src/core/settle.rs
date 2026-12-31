@@ -5,7 +5,7 @@ use super::checkout::Checkout;
 use super::git::{self, Made, Pending};
 use super::ledger::{Ledger, TURN};
 use super::wire::Progress;
-use super::work::{State, Work};
+use super::work::{Kind, State, Work};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
@@ -123,7 +123,10 @@ pub fn settle(ledger: &mut Ledger, now: i64) -> Vec<Work> {
         });
     ledger.work = here;
     ledger.replies.retain(|_, reply| now - reply.at < REPLY);
-    ledger.notes.retain(|note| now - note.used < UNUSED_NOTE);
+    // What a person said holds until a person says otherwise.
+    ledger
+        .notes
+        .retain(|note| note.kind == Kind::Rule || now - note.used < UNUSED_NOTE);
     ledger
         .sessions
         .retain(|_, session| now - session.at < SESSION);

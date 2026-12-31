@@ -258,6 +258,56 @@ pub fn code_names(text: &str) -> Vec<String> {
     names
 }
 
+/// The last line of most checks is the same whatever went wrong.
+fn only_says_that_it_failed(lower: &str) -> bool {
+    const SAID_OF_ANY: &[&str] = &[
+        "make: ***",
+        "make[",
+        "npm err",
+        "error: test failed, to rerun",
+        "error: could not compile",
+        "error: aborting due to",
+    ];
+    const COUNTED: &[&str] = &[
+        "assertionerror",
+        "test",
+        "tests",
+        "suite",
+        "suites",
+        "files",
+        "result",
+        "results",
+        "ran",
+        "total",
+        "passed",
+        "failed",
+        "failure",
+        "failures",
+        "error",
+        "errors",
+        "skipped",
+        "ignored",
+        "measured",
+        "filtered",
+        "finished",
+        "warnings",
+        "found",
+        "out",
+        "in",
+        "and",
+        "of",
+        "with",
+        "ok",
+        "s",
+        "ms",
+    ];
+    let mut words = lower
+        .split(|c: char| !c.is_alphabetic())
+        .filter(|word| !word.is_empty());
+    SAID_OF_ANY.iter().any(|said| lower.starts_with(said))
+        || words.all(|word| COUNTED.contains(&word))
+}
+
 pub fn error_in(output: &str) -> String {
     let line = output.lines().map(str::trim).rfind(|line| {
         let lower = line.to_ascii_lowercase();
@@ -265,6 +315,7 @@ pub fn error_in(output: &str) -> String {
             .iter()
             .any(|word| lower.contains(word))
             && line.contains(' ')
+            && !only_says_that_it_failed(&lower)
     });
     let mut plain = String::new();
     for c in one_line(line.unwrap_or_default(), LINE).chars() {
@@ -302,5 +353,15 @@ mod tests {
         assert_eq!(first, "ValueError: line # at #.#s");
         assert_eq!(first, error_in("ValueError: line 7 at 12.4s\n"));
         assert_eq!(error_in("all good"), "");
+        for end in [
+            "Ran 3 tests in 0.1s\n\nFAILED (failures=1, errors=1)\nmake: *** [test] Error 1",
+            "test result: FAILED. 1 passed; 1 failed; 0 ignored; finished in 0.00s\nerror: test failed, to rerun pass `--lib`",
+            "=== 1 failed, 2 passed in 0.12s ===",
+            "Tests: 1 failed, 2 total\nnpm error Test failed.",
+            "AssertionError: 18000 != 21000",
+        ] {
+            let output = format!("ValueError: line 12 at 0.31s\n{end}");
+            assert_eq!(error_in(&output), first, "{end}");
+        }
     }
 }
