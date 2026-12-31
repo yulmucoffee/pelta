@@ -1404,6 +1404,19 @@ fn off_says_what_is_still_there_and_takes_it_down_later() {
 }
 
 #[test]
+fn turned_on_again_before_it_was_taken_down_it_leaves_nothing_behind() {
+    let world = World::new();
+    let minsu = world.person("Minsu");
+    minsu.shares();
+    let hook = world.hook_in_hub("#!/bin/sh\nexit 1\n");
+    assert_eq!(minsu.runs(&["share", "off"]).code, 1);
+    std::fs::remove_file(hook).unwrap();
+    minsu.shares();
+    minsu.says(&["share", "off"]);
+    assert_eq!(world.all_that_left(), "");
+}
+
+#[test]
 fn the_persons_own_clone_gets_nothing() {
     let world = World::new();
     let (minsu, jaewoo) = (world.person("Minsu"), world.person("Jaewoo"));
