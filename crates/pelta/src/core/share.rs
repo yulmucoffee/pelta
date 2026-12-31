@@ -24,9 +24,6 @@ const SOON: i64 = 5;
 const FRESH: i64 = 30;
 const EVERY: i64 = 60;
 const MINUTES: i64 = 5 * 60;
-const COMMITS: usize = 4;
-const MOST_PEOPLE: usize = 50;
-const MOST_FAILED: usize = 4;
 const ONE_EXCHANGE: Duration = Duration::from_secs(120);
 const PATIENCE: Duration = Duration::from_secs(30);
 const FILE: Duration = Duration::from_secs(5);
@@ -50,8 +47,8 @@ struct Sharing {
     looked: i64,
     tried: i64,
     sent: Option<State>,
-    /// The commits that may be at this person's ref. The first is the one last seen there.
-    commits: Vec<String>,
+    /// What this person's ref points at since the last time.
+    commit: String,
     ending: bool,
 }
 
@@ -113,7 +110,7 @@ pub fn command(cwd: &Path, args: &[&str]) -> Outcome {
         );
     };
     let Some(desk) = Desk::of(&checkout) else {
-        return no_home();
+        return commands::no_home();
     };
     match args {
         [] => now_and_show(cwd, &desk),
@@ -124,13 +121,6 @@ pub fn command(cwd: &Path, args: &[&str]) -> Outcome {
             "pelta share, to see whether this project is shared",
         ),
     }
-}
-
-fn no_home() -> Outcome {
-    cannot(
-        "this computer names no home folder to keep records in",
-        "set PELTA_HOME to a folder that can be written",
-    )
 }
 
 fn now_and_show(cwd: &Path, desk: &Desk) -> Outcome {
@@ -233,7 +223,7 @@ fn turn_on(cwd: &Path, args: &[&str]) -> Outcome {
     }
     let desks: Vec<Desk> = checkouts.iter().filter_map(Desk::of).collect();
     if desks.len() != checkouts.len() {
-        return no_home();
+        return commands::no_home();
     }
     let sessions: Vec<String> = agent::running_this().map(|(_, session)| session).collect();
     let is_an_agent = !sessions.is_empty();
@@ -651,7 +641,7 @@ fn send(
     let ledger = desk.ledger();
     let elsewhere = Elsewhere::of(&ledger);
     let state = mine(&ledger, &elsewhere, &sharing, others, name, at).tidy(at);
-    let is_in_place = there.is_some() && there == sharing.commits.last();
+    let is_in_place = there == Some(&sharing.commit);
     let is_known_there = sharing
         .sent
         .as_ref()
@@ -659,28 +649,13 @@ fn send(
     if is_in_place && is_known_there {
         return Ok(());
     }
-    let is_changed_by_another = match there {
-        Some(there) => !sharing.commits.is_empty() && !sharing.commits.contains(there),
-        None => sharing.sent.is_some(),
-    };
     let text = serde_json::to_vec(&state).map_err(|e| e.to_string())?;
     let commit = courier.write(&text)?;
-    // Noted before it goes: a push that ran out of time may have arrived all the same.
-    keep(desk, |sharing| {
-        let last_seen = sharing.commits.iter().position(|one| Some(one) == there);
-        if let Some(older) = last_seen {
-            sharing.commits.drain(..older);
-        }
-        sharing.commits.push(commit.clone());
-        if sharing.commits.len() > COMMITS {
-            sharing.commits.remove(1);
-        }
-    })?;
     courier.send(&sharing.id, &commit)?;
-    if is_changed_by_another {
-        others.restored = at;
-    }
-    keep(desk, |sharing| sharing.sent = Some(state))
+    keep(desk, |sharing| {
+        sharing.commit = commit;
+        sharing.sent = Some(state);
+    })
 }
 
 struct Elsewhere(Vec<String>);
@@ -854,51 +829,20 @@ fn read_the_others(
 ) -> Result<(), String> {
     there.remove(&others.me);
     others.people.retain(|id, _| there.contains_key(id));
-    // Whoever is known stays, however many come after.
-    let room = MOST_PEOPLE.saturating_sub(others.people.len());
-    let strangers = there.keys().filter(|id| !others.people.contains_key(*id));
-    let too_many: Vec<String> = strangers.skip(room).cloned().collect();
-    others.left_out = too_many.len();
-    for id in too_many {
-        there.remove(&id);
-    }
     there.retain(|id, commit| {
         let known = others.people.get(id);
         known.is_none_or(|person| person.commit != *commit)
     });
 
-    if !there.is_empty() && courier.fetch(there.keys()).is_err() {
-        let mut failed = 0;
-        there.retain(|id, _| {
-            let is_worth_a_try = failed < MOST_FAILED;
-            let is_here = is_worth_a_try && courier.fetch_one(id).is_ok();
-            failed += usize::from(is_worth_a_try && !is_here);
-            // One that was tried is remembered below as it is, and not tried again until it changes.
-            is_worth_a_try
-        });
-        // Unless it was the way there that failed.
-        courier.list()?;
+    if !there.is_empty() {
+        courier.fetch(there.keys())?;
     }
-    let is_first_look = others.read == 0;
     for (id, commit) in there {
         let text = courier.open(&commit);
         let state = text
             .and_then(|text| State::read(&text, at))
             .unwrap_or_default();
-        let before = others.people.remove(&id);
-        let mut known = others.people.values();
-        let is_a_known_name =
-            !state.name.is_empty() && known.any(|one| one.state.name == state.name);
-        let is_new_since = match before {
-            Some(before) if before.state.name == state.name => before.is_new_since,
-            _ => (is_a_known_name && !is_first_look).then_some(at),
-        };
-        let person = Person {
-            commit,
-            state,
-            is_new_since,
-        };
-        others.people.insert(id, person);
+        others.people.insert(id, Person { commit, state });
     }
     others.trim();
     others.read = at;
@@ -925,7 +869,7 @@ fn take_in(desk: &Desk, others: &mut Others) -> Result<(), String> {
                 what: What::Answered {
                     id: work.id.clone(),
                     answer: came_of_it.to_string(),
-                    by: person.called(),
+                    by: person.state.name.clone(),
                 },
                 ..Line::default()
             })?;

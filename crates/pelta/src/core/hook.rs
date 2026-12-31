@@ -18,11 +18,11 @@ use super::say::{self, Word};
 use super::scrub;
 use super::share;
 use super::shell;
-use super::team::{is_number, Others, Theirs};
+use super::team::{is_number, Others};
 use super::text::one_line;
 use super::wire::ANYONE;
 use super::work::{self, code_names, error_in, Kind, Note, State, Work, LAST_WORDS};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -36,8 +36,7 @@ const MOST_NAMED: usize = 400;
 const UNTIL_TOLD: Duration = Duration::from_millis(500);
 const MOST_HELD: usize = 1;
 const MOST_ALTERED: usize = 2;
-const MOST_BEGUN: usize = 20;
-const MOST_BEGUN_BY_ONE: usize = 5;
+const MOST_BEGUN: usize = 10;
 /// What a person asks about where things stand is short in any language. A task takes more words.
 const A_QUESTION: usize = 40;
 const DROPPED: i64 = 24 * 60 * 60;
@@ -257,27 +256,11 @@ impl<'a> Hook<'a> {
         };
         let session = ledger.sessions.get(self.session);
         let told = session.iter().flat_map(|session| &session.told);
-        let told: Vec<&str> = told
-            .filter_map(|told| told.strip_prefix(say::BEGUN))
-            .collect();
-        let mut of_each: BTreeMap<&str, usize> = BTreeMap::new();
-        for (person, _) in told.iter().filter_map(|told| told.split_once(' ')) {
-            *of_each.entry(person).or_default() += 1;
-        }
+        let told = told.filter(|told| told.starts_with(say::BEGUN)).count();
         let mut all = others.could_be_begun_twice(ledger);
         all.retain(|theirs| !self.is_told(ledger, &say::key_of_begun(theirs)));
-        // One with much under way leaves room for the others.
-        let ranked = all.into_iter().map(|theirs| {
-            let before = of_each.entry(theirs.person).or_default();
-            *before += 1;
-            (*before, theirs)
-        });
-        let mut ranked: Vec<(usize, Theirs)> = ranked.collect();
-        ranked.sort_by_key(|(at, _)| *at);
-        let found = ranked.len();
-        ranked.retain(|(at, _)| *at <= MOST_BEGUN_BY_ONE);
-        ranked.truncate(MOST_BEGUN.saturating_sub(told.len()));
-        let all: Vec<Theirs> = ranked.into_iter().map(|(_, theirs)| theirs).collect();
+        let found = all.len();
+        all.truncate(MOST_BEGUN.saturating_sub(told));
         let mut words = say::begun_by_teammates(&all, now());
         if !all.is_empty() && all.len() < found {
             words.push(say::more_begun(found - all.len()));

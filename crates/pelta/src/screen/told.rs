@@ -21,7 +21,6 @@ pub struct Told {
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Mate {
     pub name: String,
-    pub signs_as: String,
     pub records: Records,
 }
 
@@ -74,7 +73,6 @@ impl Told {
         let mates = self.mates.iter().map(|mate| {
             let mut drawn = mate.records.drawn();
             drawn["name"] = json!(mate.name);
-            drawn["known"] = json!(mate.signs_as);
             drawn["face"] = json!(face(&mate.name));
             drawn
         });
@@ -86,17 +84,17 @@ impl Told {
     }
 }
 
-/// Several computers of one person are one, but for a name that came from a new one: that may be
-/// someone else.
+/// Several computers of one person are one.
 fn mates(desk: &Desk) -> Vec<Mate> {
     let others = Others::of(desk).unwrap_or_default();
     let mut mates: BTreeMap<String, Mate> = BTreeMap::new();
     for (id, person) in &others.people {
-        let mate = mates.entry(person.called()).or_insert_with(|| Mate {
-            name: person.called(),
-            signs_as: person.state.name.clone(),
-            ..Mate::default()
-        });
+        let mate = mates
+            .entry(person.state.name.clone())
+            .or_insert_with(|| Mate {
+                name: person.state.name.clone(),
+                ..Mate::default()
+            });
         for shared in &person.state.work {
             let job = job(id, shared);
             let is_for = (job.id.clone(), [shared.known_as(id), shared.is_for.clone()]);

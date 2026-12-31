@@ -3,7 +3,7 @@
 //! other byte as it was.
 
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const BEGIN: &str = "<!-- pelta -->";
 const END: &str = "<!-- /pelta -->";
@@ -14,27 +14,6 @@ const LINES: &str = "\
 - Once you know what your change is for, run `pelta goal \"<what it is for>\" --topic \"<the part of the project, in a word>\"`.
 - When your person tells you a rule, or how something outside this code behaves, that still holds after this change, run `pelta learned --rule \"<it and why, in one line>\"`.
 ";
-
-/// A repository may hold a link that leads out of it.
-pub fn file(folder: &Path, name: &str) -> Result<PathBuf, String> {
-    let file = folder.join(name);
-    let Ok(meta) = std::fs::symlink_metadata(&file) else {
-        return Ok(file);
-    };
-    let real = std::fs::canonicalize(&file).ok();
-    let folder = std::fs::canonicalize(folder).map_err(|e| e.to_string())?;
-    match real {
-        Some(real) if real.is_file() && real.starts_with(&folder) => Ok(real),
-        _ => Err(format!(
-            "{} is {}\nnext: make it a file of this project, then run this again",
-            file.display(),
-            match meta.is_symlink() {
-                true => "a link that leads out of the project",
-                false => "not a file",
-            }
-        )),
-    }
-}
 
 pub fn append(file: &Path, lines: &str) -> Result<(), String> {
     let mut text = read(file)?;
@@ -146,26 +125,5 @@ mod tests {
         assert!(take_out(&file).unwrap());
         assert_eq!(std::fs::read(&file).unwrap(), b"# Rules\r\n");
         std::fs::remove_file(file).unwrap();
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_link_that_leads_out_of_the_project_is_not_followed() {
-        let root = std::env::temp_dir().join(format!("guide-link-{}", std::process::id()));
-        let project = root.join("project");
-        std::fs::create_dir_all(&project).unwrap();
-        std::fs::write(root.join("outside.md"), "").unwrap();
-        let link = project.join("AGENTS.md");
-        for (target, is_fine) in [
-            ("../outside.md", false),
-            ("nowhere.md", false),
-            ("CLAUDE.md", true),
-        ] {
-            std::fs::write(project.join("CLAUDE.md"), "").unwrap();
-            let _ = std::fs::remove_file(&link);
-            std::os::unix::fs::symlink(target, &link).unwrap();
-            assert_eq!(file(&project, "AGENTS.md").is_ok(), is_fine, "{target}");
-        }
-        std::fs::remove_dir_all(root).unwrap();
     }
 }

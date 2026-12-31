@@ -32,7 +32,6 @@ const TOPICS: usize = 6;
 const ISSUE: &str = "--issue";
 const NEW: &str = "new";
 const UNTIL_SENT: Duration = Duration::from_secs(30);
-const NEW_COMPUTER: &str = "\nthat name also came from a new computer lately. Tell your person, in case it is not who they mean";
 const NAMES_A_TEAMMATE: &str = "\nnext: this names a teammate. If it waits for them, they do not know yet: run `pelta goal \"<the same>\" --blocked \"<their name>: <what it needs of them>\"`. If it does not wait, carry on";
 const APART: &str =
     "\nno longer one task with a teammate's. If it still is, say it again with `--with <id>`";
@@ -513,11 +512,6 @@ pub fn say(cwd: &Path, args: &[&str]) -> Outcome {
     }
     let mut outcome = report(&said, &now_known, "");
     outcome.text.push_str(&more);
-    if let What::Kept { person, .. } = &said {
-        if Others::of(&desk).is_some_and(|others| others.is_any_new(person)) {
-            outcome.text.push_str(NEW_COMPUTER);
-        }
-    }
     if let Err(why) = went {
         outcome.text.push_str(&format!(
             "\nit has not gone up yet, and is tried again by itself: {why}"

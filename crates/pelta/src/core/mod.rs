@@ -58,3 +58,11 @@ pub fn cannot(what: &str, next: &str) -> Outcome {
         code: 2,
     }
 }
+
+/// Like `cannot`, for an error that may say itself what to run next.
+pub fn failed(error: &str, next: &str) -> Outcome {
+    match error.split_once("\nnext: ") {
+        Some((what, next)) => cannot(what, next),
+        None => cannot(error, next),
+    }
+}

@@ -8,7 +8,6 @@ const BRIEF: usize = 160;
 const SHORT: usize = 24;
 /// Fewer words than this in English may be a command, whatever language the rest is in.
 const ENOUGH_WORDS: usize = 4;
-pub const NEW_COMPUTER: &str = " (on a new computer)";
 
 #[derive(Serialize, Deserialize, Default, Clone, Copy, PartialEq, Debug)]
 pub enum Tongue {
@@ -255,21 +254,13 @@ fn quoted(what: &str) -> String {
 }
 
 fn brief(name: &str) -> String {
-    let (name, computer) = match name.strip_suffix(NEW_COMPUTER) {
-        Some(name) => (name, NEW_COMPUTER),
-        None => (name, ""),
-    };
     let is_of_a_name = |c: &char| c.is_alphanumeric() || " .-_'".contains(*c);
     let name: String = name.chars().filter(is_of_a_name).collect();
-    format!("{}{computer}", one_line(&name, SHORT))
+    one_line(&name, SHORT)
 }
 
 fn called(name: &str) -> String {
-    let name = brief(name);
-    match name.strip_suffix(NEW_COMPUTER) {
-        Some(name) => format!("{name} 님(새 컴퓨터)"),
-        None => format!("{name} 님"),
-    }
+    format!("{} 님", brief(name))
 }
 
 pub fn asked_to_share(projects: &[String], is_for_anyone: bool) -> String {
@@ -346,9 +337,9 @@ mod tests {
                 "Pelta: 재우 님의 부탁이에요 (shop): \"Round\"",
             ),
             (
-                of_a_teammate("재우 (on a new computer)", Did::Answer),
-                "Pelta: 재우 (on a new computer) answered (shop): \"Round\"",
-                "Pelta: 재우 님(새 컴퓨터)의 답이 왔어요 (shop): \"Round\"",
+                of_a_teammate("재우", Did::Answer),
+                "Pelta: 재우 answered (shop): \"Round\"",
+                "Pelta: 재우 님의 답이 왔어요 (shop): \"Round\"",
             ),
             (
                 Line::OfTeammates {
