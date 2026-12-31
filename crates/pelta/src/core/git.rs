@@ -334,12 +334,9 @@ fn main_branch(cwd: &Path, branch: &str) -> Option<String> {
         .into_iter()
         .filter(|name| *name != branch)
         .map(|name| format!("refs/heads/{name}"));
-    match shared {
-        Some(shared) => shared
-            .into_iter()
-            .find(|name| commit_of(cwd, name).is_some()),
-        None => here.into_iter().find(|name| commit_of(cwd, name).is_some()),
-    }
+    // A remote that was only named has none of these yet.
+    let mut all = shared.into_iter().flatten().chain(here);
+    all.find(|name| commit_of(cwd, name).is_some())
 }
 
 pub fn landed(cwd: &Path, branch: &str, since: i64, files: &[&str]) -> Option<(String, i64)> {
@@ -551,5 +548,39 @@ mod tests {
         let ran = root.join("ran").exists();
         fs::remove_dir_all(&root).unwrap();
         assert!(!ran && !is_the_same);
+    }
+
+    #[test]
+    fn a_remote_that_was_never_pushed_to_is_not_where_the_main_branch_is() {
+        let root = std::env::temp_dir().join(format!("unpushed-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let run = |args: &[&str]| {
+            let done = Command::new("git")
+                .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
+                .args(args)
+                .current_dir(&root)
+                .output()
+                .unwrap();
+            assert!(done.status.success(), "{done:?}");
+        };
+        run(&["init", "-q", "-b", "main"]);
+        fs::write(root.join("a.txt"), "one").unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-qm", "First"]);
+        run(&[
+            "remote",
+            "add",
+            "origin",
+            "https://example.invalid/shop.git",
+        ]);
+        run(&["checkout", "-qb", "side"]);
+        fs::write(root.join("b.txt"), "two").unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-qm", "Second"]);
+
+        let committed = pending(&root, "side", true).unwrap().committed;
+        let landed = landed(&root, "side", 1_000_000_000, &["b.txt"]);
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!((committed, landed), (vec!["b.txt".to_string()], None));
     }
 }
