@@ -182,6 +182,7 @@ pub fn note(
             goal,
             topic,
             blocked,
+            with,
             ..
         } => {
             let others = of_the_same(desk, session, &goal, &topic);
@@ -205,6 +206,7 @@ pub fn note(
                         topic: first(&work.topic, &topic),
                         blocked: None,
                         is_across: true,
+                        with: String::new(),
                     };
                     commands::note(other, &there, agent, session, said)?;
                 }
@@ -214,6 +216,7 @@ pub fn note(
                 topic,
                 blocked,
                 is_across: !others.is_empty(),
+                with,
             })
         }
         What::Brought {

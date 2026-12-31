@@ -797,6 +797,7 @@ fn shared(elsewhere: &Elsewhere, work: &Work, since: i64, at: i64) -> Shared {
         false => String::new(),
     };
     Shared {
+        id: work.id.clone(),
         agent: work.agent.clone(),
         branch: work.branch.clone(),
         goal: said(if work.is_across { "" } else { &work.goal }),

@@ -49,7 +49,8 @@ it in their own agent, says "do what was asked", and you are told when it is beg
 When their work stops until you decide something, you are told that too, once. Neither of you opens a board or moves a card.
 
 **Your agent knows what your teammates' agents are at.** Before it changes a file that a teammate changed
-first, it is told who, on which branch and why. Teammates see nothing until you share the project, and
+first, it is told who, on which branch and why. When you ask for what a teammate has begun already, it asks
+you once whether to do it together, and if you do, the screen shows it as one task. Teammates see nothing until you share the project, and
 then only [this](#sharing-a-project).
 
 **You need not learn its commands, or see them.** Your agent runs them without asking you each time and leaves

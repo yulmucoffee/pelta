@@ -8,9 +8,9 @@ use super::issues::{self, Issue, Issues};
 use super::ledger::Ledger;
 use super::open::{self, Open, Pull, Stands};
 use super::say;
-use super::team::{Asked, Others};
+use super::team::{Asked, Others, Theirs};
 use super::text::{ago, one_line, some_of};
-use super::wire::{HandedOver, Shared, Stage};
+use super::wire::{HandedOver, Stage};
 use super::work::{turn, State, Work};
 
 const DAY: i64 = 24 * 60 * 60;
@@ -90,8 +90,8 @@ pub fn status(desk: &Desk, ledger: &Ledger) -> Vec<String> {
     };
     let work = others.under_way();
     let mut lines = vec![format!("teammates, through {}, {read}:", others.place)];
-    for (name, work) in work.iter().take(MOST) {
-        lines.extend(work_of(name, work, at));
+    for theirs in work.iter().take(MOST) {
+        lines.extend(work_of(theirs, at));
     }
     if work.len() > MOST {
         lines.push(format!("and {} more", work.len() - MOST));
@@ -236,7 +236,8 @@ pub fn at_file(desk: &Desk, file: &str, branch: &str) -> Vec<String> {
     lines
 }
 
-fn work_of(name: &str, work: &Shared, at: i64) -> Vec<String> {
+fn work_of(theirs: &Theirs, at: i64) -> Vec<String> {
+    let work = theirs.work;
     let stage = match work.stage {
         Stage::Working => "at work",
         Stage::Paused => "left off",
@@ -251,7 +252,9 @@ fn work_of(name: &str, work: &Shared, at: i64) -> Vec<String> {
         what => format!(": {what}"),
     };
     let mut lines = vec![format!(
-        "> {name}, {} {stage}{branch}, {}{what}",
+        "> {} {}, {} {stage}{branch}, {}{what}",
+        theirs.id(),
+        theirs.name,
         title(&work.agent),
         ago(at - work.at)
     )];

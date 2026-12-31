@@ -118,6 +118,8 @@ pub struct Work {
     pub priority: Priority,
     pub issue: u64,
     pub issue_in: String,
+    /// The work of a teammate that this is done together with, as everyone who shares it calls that.
+    pub with: String,
     pub answered_by: String,
 }
 

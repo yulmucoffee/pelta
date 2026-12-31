@@ -51,6 +51,8 @@ pub enum What {
         blocked: Option<String>,
         #[serde(default)]
         is_across: bool,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        with: String,
     },
     Learned {
         id: String,

@@ -1,7 +1,7 @@
 use crate::core::checkout::Checkout;
 use crate::core::desk::Desk;
 use crate::core::team::Others;
-use crate::core::wire::{Shared, Stage as Progress};
+use crate::core::wire::{known_as, Shared, Stage as Progress};
 use crate::core::work::{id_of, Kind, Note};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -29,8 +29,8 @@ pub struct Mate {
 pub struct Records {
     pub work: Vec<Job>,
     pub notes: Vec<Note>,
-    /// By the id of the work: the issue or request it is for.
-    pub is_for: BTreeMap<String, String>,
+    /// By the id of the work: what it is known as, and what it is for.
+    pub is_for: BTreeMap<String, [String; 2]>,
 }
 
 pub type Written = [Option<SystemTime>; 3];
@@ -50,8 +50,11 @@ impl Told {
         let beside = ledger.joined().into_iter().map(|one| one.desk).collect();
         let is_for = Others::of(desk).map(|others| {
             let work = ledger.work.iter();
-            work.map(|work| (work.id.clone(), others.is_for(&ledger, work)))
-                .collect()
+            work.map(|work| {
+                let known_as = known_as(&others.me, &work.id);
+                (work.id.clone(), [known_as, others.is_for(&ledger, work)])
+            })
+            .collect()
         });
         let mut work = desk.past();
         work.extend(ledger.work);
@@ -96,7 +99,7 @@ fn mates(desk: &Desk) -> Vec<Mate> {
         });
         for shared in &person.state.work {
             let job = job(id, shared);
-            let is_for = (job.id.clone(), shared.is_for.clone());
+            let is_for = (job.id.clone(), [shared.known_as(id), shared.is_for.clone()]);
             mate.records.is_for.extend([is_for]);
             mate.records.work.push(job);
         }

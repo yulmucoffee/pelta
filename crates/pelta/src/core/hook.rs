@@ -36,6 +36,7 @@ const MOST_NAMED: usize = 400;
 const UNTIL_TOLD: Duration = Duration::from_millis(500);
 const MOST_HELD: usize = 1;
 const MOST_ALTERED: usize = 2;
+const MOST_BEGUN: usize = 10;
 /// What a person asks about where things stand is short in any language. A task takes more words.
 const A_QUESTION: usize = 40;
 const DROPPED: i64 = 24 * 60 * 60;
@@ -180,7 +181,8 @@ impl<'a> Hook<'a> {
             };
             let mut ledger = desk.ledger();
             let mut line = self.line(Some(&checkout), What::Touching(names.clone()));
-            let mut words = self.held(&ledger, &checkout, &names);
+            let mut words = self.begun_by_teammates(&desk, &ledger);
+            words.extend(self.held(&ledger, &checkout, &names));
             words.extend(self.held_by_teammates(&desk, &ledger, &names));
             words.extend(self.in_a_pull(&desk, &ledger, &checkout, &names));
             words.extend(self.altered(&desk, &ledger, &checkout, text));
@@ -240,6 +242,25 @@ impl<'a> Hook<'a> {
         let mut words = self.new_to_it(ledger, others.held(files, ledger.work_of(self.session)));
         words.truncate(MOST_HELD);
         words
+    }
+
+    /// Told at the first look rather than at the prompt: by then what teammates do was read anew, and
+    /// a session that only talks hears nothing.
+    fn begun_by_teammates(&self, desk: &Desk, ledger: &Ledger) -> Vec<Word> {
+        let is_in_the_middle = |work: &Work| !work.is_committed || work.uncommitted > 0;
+        if ledger.work_of(self.session).is_some_and(is_in_the_middle) {
+            return Vec::new();
+        }
+        let Some(others) = Others::of(desk) else {
+            return Vec::new();
+        };
+        let session = ledger.sessions.get(self.session);
+        let told = session.iter().flat_map(|session| &session.told);
+        let told = told.filter(|told| told.starts_with(say::BEGUN)).count();
+        let mut all = others.could_be_begun_twice(ledger);
+        all.retain(|theirs| !self.is_told(ledger, &say::key_of_begun(theirs)));
+        all.truncate(MOST_BEGUN.saturating_sub(told));
+        say::begun_by_teammates(&all, now())
     }
 
     fn in_a_pull(
@@ -332,7 +353,8 @@ impl<'a> Hook<'a> {
         let files = [checkout.name_of(&path)?];
         let ledger = desk.ledger();
         let mut line = self.line(Some(&checkout), What::Told);
-        let words = self.about(&ledger, &line, &files, "");
+        let mut words = self.begun_by_teammates(&desk, &ledger);
+        words.extend(self.about(&ledger, &line, &files, ""));
         let words = self.new_to_it(&ledger, words);
         line.told = keys(&words);
         if !words.is_empty() {
@@ -383,6 +405,7 @@ impl<'a> Hook<'a> {
         let session = ledger.sessions.get(self.session);
         // It may have come while the agent worked.
         let mut words = from_teammates(&desk, &ledger, false);
+        words.extend(self.begun_by_teammates(&desk, &ledger));
         // A shell changes files without a word before it does.
         if let Some(work) = ledger.work_of(self.session) {
             let files: Vec<String> = work.files.keys().cloned().collect();

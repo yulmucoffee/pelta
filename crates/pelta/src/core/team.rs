@@ -5,8 +5,8 @@ use super::ledger::{Ledger, Reply};
 use super::person::{Did, NEW_COMPUTER};
 use super::say::{self, Word, NEWS};
 use super::text::{one_line, short_name};
-use super::wire::{Answer, Ask, Progress, Shared, Stage, State, NAME};
-use super::work::{Priority, Work};
+use super::wire::{known_as, Answer, Ask, Progress, Shared, Stage, State, NAME};
+use super::work::{id_of, Priority, Work};
 use super::{cannot, Outcome};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
@@ -15,6 +15,7 @@ use std::path::PathBuf;
 
 const DAY: i64 = 24 * 60 * 60;
 const HOLDS_FILES_FOR: i64 = 2 * DAY;
+const IS_OPEN_FOR: i64 = 7 * DAY;
 pub const UNANSWERED: i64 = 30 * DAY;
 const MARKED_NEW_FOR: i64 = 14 * DAY;
 const MOST_FILES: usize = 3_000;
@@ -101,6 +102,23 @@ pub struct Held<'a> {
     key: String,
     pub name: String,
     pub work: &'a Shared,
+}
+
+/// What a teammate has under way, or has just done.
+pub struct Theirs<'a> {
+    person: &'a str,
+    pub name: String,
+    pub work: &'a Shared,
+}
+
+impl Theirs<'_> {
+    pub fn known_as(&self) -> String {
+        self.work.known_as(self.person)
+    }
+
+    pub fn id(&self) -> String {
+        id_of(&[&self.known_as()])
+    }
 }
 
 pub fn is_number(word: &str) -> bool {
@@ -259,6 +277,9 @@ impl Others {
 
     /// Everyone who shares the project calls an issue or a request the same here.
     pub fn is_for(&self, ledger: &Ledger, work: &Work) -> String {
+        if !work.with.is_empty() {
+            return work.with.clone();
+        }
         if work.issue != 0 && work.issue_in.eq_ignore_ascii_case(&self.place) {
             return format!("#{}", work.issue);
         }
@@ -519,28 +540,54 @@ impl Others {
         told.any(|told| told == key)
     }
 
-    pub fn under_way(&self) -> Vec<(String, &Shared)> {
-        let mut work: Vec<(String, &Shared)> = self
-            .people
-            .values()
-            .flat_map(|person| {
-                let work = person.state.work.iter();
-                work.map(move |work| (person.called(), work))
+    pub fn under_way(&self) -> Vec<Theirs<'_>> {
+        let all = self.people.iter().flat_map(|(id, person)| {
+            let work = person.state.work.iter();
+            work.map(move |work| Theirs {
+                person: id,
+                name: person.called(),
+                work,
             })
+        });
+        let mut all: Vec<Theirs> = all.collect();
+        all.sort_by_key(|theirs| Reverse(theirs.work.at));
+        all
+    }
+
+    pub fn goes_by(&self, id: &str) -> Option<Theirs<'_>> {
+        self.under_way()
+            .into_iter()
+            .find(|theirs| theirs.id() == id)
+    }
+
+    /// What someone could begin a second time without knowing. What is one task with work here
+    /// already is none of it, nor is what this person does on another computer.
+    pub fn could_be_begun_twice(&self, ledger: &Ledger) -> Vec<Theirs<'_>> {
+        let mine = ledger.work.iter().filter(|work| work.is_under_way());
+        let mine: Vec<String> = mine
+            .flat_map(|work| [known_as(&self.me, &work.id), self.is_for(ledger, work)])
+            .filter(|name| !name.is_empty())
             .collect();
-        work.sort_by_key(|(_, work)| Reverse(work.at));
-        work
+        let mut all = self.under_way();
+        all.retain(|theirs| {
+            let work = theirs.work;
+            let is_open = work.stage != Stage::Done && now() - work.at < IS_OPEN_FOR;
+            let is_one = mine.contains(&theirs.known_as()) || mine.contains(&work.is_for);
+            is_open && !is_one && !work.goal.is_empty() && theirs.name != self.my_name
+        });
+        all
     }
 
     pub fn is_at_branch(&self, branch: &str) -> bool {
         let work = self.under_way();
-        work.iter().any(|(_, work)| work.branch == branch)
+        work.iter().any(|theirs| theirs.work.branch == branch)
     }
 
     pub fn holders(&self, file: &str) -> Vec<(i64, String, &Shared)> {
         let mut holders: Vec<_> = self
             .under_way()
             .into_iter()
+            .map(|theirs| (theirs.name, theirs.work))
             .filter(|(_, work)| work.stage != Stage::Done && now() - work.at < HOLDS_FILES_FOR)
             .filter_map(|(name, work)| Some((*work.files.get(file)?, name, work)))
             .collect();
@@ -798,7 +845,7 @@ mod tests {
         let files = all
             .under_way()
             .iter()
-            .map(|(_, work)| work.files.len())
+            .map(|theirs| theirs.work.files.len())
             .sum::<usize>();
         assert_eq!(files, MOST_FILES);
         assert_eq!(all.all_asked().count(), MOST_ASKED);

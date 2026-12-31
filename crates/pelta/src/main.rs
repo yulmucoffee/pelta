@@ -15,6 +15,7 @@ pelta: what your agents work on in a project, where each left off, and what they
   pelta status <file>              who else changes a file, and how: before you change it
 
   pelta goal \"<what for>\" --topic \"<a word>\" [--blocked \"<by what>\"]   say what a change is for
+                                   `--with <id>` is for what is done together with a teammate
   pelta learned                    all that was learned here
   pelta learned [--rule | --dead-end] \"<line>\"    keep a line for whoever works here next
   pelta learned drop <id>          take it out

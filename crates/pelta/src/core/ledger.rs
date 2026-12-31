@@ -232,6 +232,7 @@ impl Ledger {
                 topic,
                 blocked,
                 is_across,
+                with,
             } => {
                 self.part_ways(line, goal);
                 let work = self.begin(line);
@@ -243,6 +244,9 @@ impl Ledger {
                 }
                 if !topic.is_empty() {
                     work.topic.clone_from(topic);
+                }
+                if !with.is_empty() {
+                    work.with.clone_from(with);
                 }
                 if let Some(blocked) = blocked {
                     work.blocked.clone_from(blocked);
@@ -688,6 +692,7 @@ mod tests {
             topic: String::new(),
             blocked: None,
             is_across: false,
+            with: String::new(),
         }
     }
 
