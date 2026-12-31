@@ -348,6 +348,12 @@ impl Others {
         let twice = self.taken_twice(&ledger.replies);
         there.extend(twice.iter().map(|(_, asked)| key_of_second(asked)));
         there.extend(self.held_up_by_me().into_iter().map(|held| held.key));
+        // Once for a request, though it may move and fall quiet again.
+        let taken_on = self.taken_on(ledger);
+        there.extend(taken_on.filter_map(|(_, work)| {
+            let key = key_of_quiet(work);
+            (self.arrived.contains_key(&key) || self.is_quiet(work)).then_some(key)
+        }));
         self.heard = self.heard_in(ledger);
         self.arrived.retain(|key, _| there.contains(key));
         let mut last = self.arrived.values().copied().max().unwrap_or_default();
@@ -398,6 +404,11 @@ impl Others {
             .filter(|held| is_new(&held.key))
             .map(|held| (held.name, held.work.blocked.as_str()))
             .collect();
+        let quiet: Vec<(String, &str)> = self
+            .taken_on(ledger)
+            .filter(|(_, work)| is_new(&key_of_quiet(work)) && self.is_quiet(work))
+            .map(|(who, work)| (who, work.goal.as_str()))
+            .collect();
         let last = self.arrived.values().copied().max()?;
         let of_each = [
             (Did::Ask, requests),
@@ -405,6 +416,7 @@ impl Others {
             (Did::Answer, answers),
             (Did::Begin, started),
             (Did::BeginToo, twice),
+            (Did::FallQuiet, quiet),
         ];
         of_each.iter().any(|(_, all)| !all.is_empty()).then(|| {
             let project = one_line(&self.project, NAME);
@@ -436,6 +448,13 @@ impl Others {
             false => person.called(),
         };
         (answer.stage == Progress::Taken).then_some((who, answer.at))
+    }
+
+    fn is_quiet(&self, work: &Work) -> bool {
+        self.answer_to(work).is_some_and(|(person, answer)| {
+            let moved = person.state.work.iter().map(|work| work.at);
+            now() - moved.fold(answer.at, i64::max) > DAY
+        })
     }
 
     fn taken_on<'a>(&'a self, ledger: &'a Ledger) -> impl Iterator<Item = (String, &'a Work)> {
@@ -593,6 +612,10 @@ fn key_of_second(asked: &Asked) -> String {
 
 fn key_of_start(work: &Work) -> String {
     format!("start {} {}", work.id, work.began)
+}
+
+fn key_of_quiet(work: &Work) -> String {
+    format!("quiet {} {}", work.id, work.began)
 }
 
 /// `Kim Jaewoo` is Jaewoo too, and so is 김재우 to whoever leaves out the family name.

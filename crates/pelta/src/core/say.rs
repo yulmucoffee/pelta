@@ -335,6 +335,9 @@ pub fn news(key: String, project: &str, of_each: &[(Did, Vec<(String, &str)>)]) 
             (Did::WaitForYou, 1) => {
                 "1 who cannot go on before your person says or does something".to_string()
             }
+            (Did::FallQuiet, some) => {
+                format!("{some} that your person asked for and someone took on, where nothing has moved for a day")
+            }
             (Did::WaitForYou, some) => {
                 format!("{some} who cannot go on before your person says or does something")
             }
