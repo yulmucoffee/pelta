@@ -3,7 +3,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 fn http(host: &str, request: &str) -> String {
     let mut stream = TcpStream::connect(host).unwrap();
@@ -127,5 +127,60 @@ fn it_serves_one_page_to_this_computer_and_ends_when_that_closes() {
         );
         std::thread::sleep(Duration::from_millis(200));
     }
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+/// Needs Google Chrome, so it is run by name: `cargo test --test screen -- --ignored`.
+#[test]
+#[ignore]
+fn a_browser_draws_work_on_two_branches_that_are_still_open() {
+    let home = std::env::temp_dir().join(format!("pelta-drawn-{}", std::process::id()));
+    let shop = home.join("shop");
+    std::fs::create_dir_all(&shop).unwrap();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let git = |hours_ago: u64, args: &[&str]| {
+        let at = format!("{} +0000", now.as_secs() - hours_ago * 60 * 60);
+        let git = Command::new("git")
+            .args(["-c", "user.name=Kim", "-c", "user.email=kim@example.com"])
+            .args(args)
+            .current_dir(&shop)
+            .env("GIT_AUTHOR_DATE", &at)
+            .env("GIT_COMMITTER_DATE", &at)
+            .status();
+        assert!(git.unwrap().success());
+    };
+    git(0, &["init", "-q", "-b", "main"]);
+    git(0, &["config", "user.name", "Kim"]);
+    git(0, &["config", "user.email", "kim@example.com"]);
+    git(20, &["commit", "-q", "--allow-empty", "-m", "Start"]);
+    for branch in ["refunds", "receipts"] {
+        git(9, &["checkout", "-q", "-b", branch, "main"]);
+        for hours_ago in [9, 5] {
+            std::fs::write(shop.join(format!("{branch}-{hours_ago}")), "").unwrap();
+            git(hours_ago, &["add", "."]);
+            git(hours_ago, &["commit", "-q", "-m", branch]);
+        }
+    }
+    let drawn = || {
+        let shown = Command::new(env!("CARGO_BIN_EXE_pelta"))
+            .args(["show", "--print"])
+            .current_dir(&shop)
+            .env("HOME", &home)
+            .env_remove("PELTA_HOME")
+            .output()
+            .unwrap();
+        let address = String::from_utf8(shown.stdout).unwrap();
+        let page = Command::new("google-chrome")
+            .args(["--headless", "--no-sandbox", "--dump-dom", address.trim()])
+            .output()
+            .unwrap();
+        String::from_utf8(page.stdout).unwrap()
+    };
+    // The page can be taken before what it shows has come.
+    let page = (0..10)
+        .map(|_| drawn())
+        .find(|page| page.contains("class=\"row"))
+        .expect("a page with a row on it");
+    assert!(page.contains("id=\"gone\" hidden"), "{page}");
     std::fs::remove_dir_all(home).unwrap();
 }
