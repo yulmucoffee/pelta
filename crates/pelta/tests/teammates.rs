@@ -2252,3 +2252,80 @@ fn the_page_draws_a_teammate_and_nothing_they_did_not_share() {
     assert!(!data.contains("counted twice"), "{data}");
     assert!(!data.contains("장바구니"), "{data}");
 }
+
+#[test]
+fn what_waits_for_a_request_does_not_begin_because_it_was_turned_down() {
+    let world = World::new();
+    let (minsu, jaewoo) = (world.person("Minsu"), world.person("Jaewoo"));
+    minsu.shares();
+    jaewoo.shares();
+    minsu.exchanges();
+    let asker = minsu.claude("m1");
+    asker.hears("jaewoo한테 맡겨줘");
+    let asked = id_in(&asker.pelta(&["ask", "jaewoo", "Round refunds"]).out);
+    asker.pelta(&["later", "Show the refund", "--after", &asked]);
+    jaewoo.exchanges();
+    let number = number_of(&jaewoo.says(&["status", "all"]), "Round refunds");
+    jaewoo.says(&["answer", &number, "No time for it"]);
+    minsu.exchanges();
+    let said = told(&asker.hears("계속해"));
+    let first = said.lines().next().unwrap();
+    let id = first.split("later start ").nth(1).unwrap()[..6].to_string();
+    assert_eq!(first, format!("Pelta: what \"Show the refund\" waited for was answered, which may be a no. `pelta status all` has the answer. If it was done and your person already said to do this then, run `pelta later start {id}` and do it. If it was not done, do not begin: tell your person in one line what came of it and that this still waits."));
+    world.passes(2 * DAY);
+    let status = minsu.says(&["status", "all"]);
+    assert!(
+        status.contains(
+            "> Jaewoo, 2d ago, in shop: No time for it (your person asked: Round refunds)\n"
+        ),
+        "{status}"
+    );
+    assert!(status.contains(&format!("{id} Show the refund (what it waited for was answered: begin only if that was done), in shop\n")), "{status}");
+}
+
+#[test]
+fn whoever_holds_a_teammate_up_hears_of_it_once() {
+    let world = World::new();
+    let (minsu, jaewoo) = (world.person("Kim Minsu"), world.person("Jaewoo"));
+    minsu.shares();
+    jaewoo.shares();
+    minsu.exchanges();
+    let (held, holder) = (jaewoo.claude("j1"), minsu.claude("m1"));
+    holder.hears("안녕");
+    held.edits("src/pay.ts");
+    assert_eq!(held.pelta(&["goal", "Round refunds as Minsu decides"]).out, "noted, for your teammates too: Round refunds as Minsu decides\nnext: this names a teammate. If it waits for them, they do not know yet: run `pelta goal \"<the same>\" --blocked \"<their name>: <what it needs of them>\"`. If it does not wait, carry on\n");
+    let stops_for = |why: &str| {
+        held.pelta(&["goal", "Round refunds", "--blocked", why]);
+        // The same command changed a file before it said so.
+        std::fs::write(jaewoo.folder.join("src/cart.ts"), why).unwrap();
+        held.hook(
+            "PostToolUse",
+            json!({"tool_name": "Bash", "tool_input": {"command": "x"}}),
+        );
+        jaewoo.exchanges();
+        minsu.exchanges();
+        holder.hears("계속해")
+    };
+    assert_eq!(stops_for("the minsuk library"), Value::Null);
+    let said = stops_for("Minsu: up or down?");
+    assert_eq!(
+        told(&said),
+        news(
+            "1 who cannot go on before your person says or does something",
+            "Jaewoo"
+        )
+    );
+    assert_eq!(
+        seen(&said),
+        "Pelta: Jaewoo 님이 기다리고 있어요 (shop): \"Minsu: up or down?\""
+    );
+    assert_eq!(stops_for("Minsu: round up or down?"), Value::Null);
+    let status = minsu.says(&["status", "all"]);
+    assert!(status.starts_with("teammates who say your person holds them up:\n> Jaewoo, just now, in shop: Minsu: round up or down?\n"), "{status}");
+
+    world.passes(60);
+    held.edits("src/pay.ts");
+    jaewoo.exchanges();
+    minsu.exchanges();
+    assert!(!minsu.says(&["status", "all"]).contains("up or down"));
+}

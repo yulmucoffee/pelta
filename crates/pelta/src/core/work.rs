@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
+pub const MERGED: &str = "it is in the main branch";
 pub const GOAL: usize = 200;
 pub const TOPIC: usize = 24;
 pub const LINE: usize = 300;
@@ -82,6 +83,7 @@ pub struct Work {
     pub is_across: bool,
     pub said: i64,
     pub blocked: String,
+    pub blocked_at: i64,
     pub state: State,
     pub began: i64,
     pub at: i64,

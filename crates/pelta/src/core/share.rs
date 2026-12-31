@@ -10,7 +10,7 @@ use super::scrub::Secrets;
 use super::team::{Others, Person, UNANSWERED};
 use super::text::one_line;
 use super::wire::{Ask, HandedOver, Progress, Shared, Stage, State, MOST_WORK, VERSION};
-use super::work::{State as Of, Work};
+use super::work::{State as Of, Work, MERGED};
 use super::{cannot, commands, done, git, nearby, notes, tend, Outcome};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -31,7 +31,6 @@ const ONE_EXCHANGE: Duration = Duration::from_secs(120);
 const PATIENCE: Duration = Duration::from_secs(30);
 const FILE: Duration = Duration::from_secs(5);
 
-const MERGED: &str = "it is in the main branch";
 const ANYONE: &str = "--even-if-public";
 pub const AGREED: &str = "--agreed";
 const WHAT_THEY_SEE: &str = "They see your name, which agent works on which branch, what the change is for, which files are changed and since when, what you ask, answer or hand over to them, and whether you saw what they asked and are at it. They never see what you type, what the agent answers you, or what is in the files.";
