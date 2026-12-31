@@ -26,7 +26,7 @@ Pelta is judged on three things: it is light, it does not break, and an agent ca
 
 - Few commands, short output, the same shape every time.
 - Every error ends with a `next:` line naming what to run.
-- What Pelta says on its own is in `core/say.rs`. It is said once to a session, and only when it bears on what the agent is doing.
+- What Pelta says on its own is in `core/say.rs`. It is said once to a session, and only when it bears on what the agent is doing. What was learned is the exception: a match of words misses what matters, so while it is short all of it is told at the first look.
 - Tests compare the exact text. Changing a word an agent reads is a behaviour change.
 
 ## Before a pull request

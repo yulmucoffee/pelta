@@ -36,6 +36,9 @@ pub fn beside(id: &str, event: &str) {
     }
     let desks = Desk::at_hand(at.session, cwd);
     for desk in &desks {
+        if at.moment == Moment::Compacted {
+            let _ = desk.add(&Hook::of(agent, &at).line(None, What::Compacted));
+        }
         let _ = tend(desk, Duration::ZERO);
     }
     share::beside(&at.moment, &desks);

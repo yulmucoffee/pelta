@@ -795,14 +795,13 @@ pub fn status(cwd: &Path) -> Outcome {
     group(&mut here, "for later:", in_turn(kept(&ledger).collect()));
     group(&mut here, ENDED, ended(&ledger));
     // An agent without hooks is told of these nowhere else.
-    let beside = ledger.joined();
-    let mut learned = learned_here(&ledger);
-    for (one, there) in joined::ledgers(&beside) {
-        let rules = there.notes.iter().filter(|note| note.kind == Kind::Rule);
-        let new = rules.filter(|note| ledger.notes.iter().all(|here| here.id != note.id));
-        learned.extend(new.map(|note| format!("{}, for {}", noted(note, now()), one.name)));
-    }
+    let learned = learned_here(&ledger);
+    let is_cut = learned.len() > MOST;
     group(&mut here, "learned here:", learned);
+    if is_cut {
+        here.push("all of it: pelta learned".to_string());
+    }
+    let beside = ledger.joined();
     if desk.at.is_dir() || here_on_github().is_some() {
         issues::refresh(std::slice::from_ref(&desk));
         open::refresh(std::slice::from_ref(&desk));
@@ -871,7 +870,23 @@ fn learned_here(ledger: &Ledger) -> Vec<String> {
     let at = now();
     let mut notes: Vec<&Note> = ledger.notes.iter().collect();
     notes.sort_by_key(|note| (note.kind != Kind::Rule, std::cmp::Reverse(note.at)));
-    notes.into_iter().map(|note| noted(note, at)).collect()
+    let mut learned: Vec<String> = notes.into_iter().map(|note| noted(note, at)).collect();
+    for (one, there) in joined::ledgers(&ledger.joined()) {
+        let rules = there.notes.iter().filter(|note| note.kind == Kind::Rule);
+        let new = rules.filter(|note| ledger.notes.iter().all(|here| here.id != note.id));
+        learned.extend(new.map(|note| format!("{}, for {}", noted(note, at), one.name)));
+    }
+    learned
+}
+
+pub fn all_learned(cwd: &Path) -> Outcome {
+    let Some(desk) = Desk::around(cwd) else {
+        return not_here();
+    };
+    match learned_here(&desk.ledger()).join("\n") {
+        none if none.is_empty() => done("nothing was learned here yet"),
+        all => done(all),
+    }
 }
 
 fn noted(note: &Note, at: i64) -> String {

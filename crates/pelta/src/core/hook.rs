@@ -28,6 +28,8 @@ use std::time::Duration;
 
 const INPUT_LIMIT: u64 = 16 << 20;
 const MOST_NOTES: usize = 3;
+/// How many characters of notes an agent reads in passing. Past that it is told where they are.
+const SHORT: usize = 1500;
 const MOST_FROM_BESIDE: usize = 6;
 const MOST_NAMED: usize = 400;
 const UNTIL_TOLD: Duration = Duration::from_millis(500);
@@ -85,7 +87,7 @@ impl<'a> Hook<'a> {
         }
         let is_at_work = !matches!(moment, Moment::Prompted(_));
         let words = match moment {
-            Moment::Started | Moment::Stepped => return None,
+            Moment::Started | Moment::Compacted | Moment::Stepped => return None,
             Moment::Command { line, can_ask } => match self.command(line, can_ask, event) {
                 Some(said) => return Some(said),
                 None => Vec::new(),
@@ -250,22 +252,42 @@ impl<'a> Hook<'a> {
         words
     }
 
+    /// An agent settles how to do its task before it opens the files, and judges better than any match of
+    /// words what bears on it. So at its first look it gets all that is kept here, if that is short.
     fn notes(&self, ledger: &Ledger, fits: impl Fn(&Note) -> bool) -> Vec<Word> {
         let mine = ledger.work_of(self.session).map(|work| &work.id);
         let told = ledger
             .sessions
             .get(self.session)
-            .map(|session| &session.told);
+            .map_or(&[][..], |session| &session.told);
+        let is_first_look = !told.iter().any(|told| told.starts_with(say::NOTE));
         let mut found: Vec<&Note> = ledger
             .notes
             .iter()
             .filter(|note| Some(&note.work) != mine)
-            .filter(|note| !told.is_some_and(|told| told.contains(&format!("note {}", note.id))))
-            .filter(|note| fits(note))
+            .filter(|note| !told.contains(&say::key_of(note)))
             .collect();
+        let all = found.len();
+        let size: usize = found.iter().map(|note| note.line.chars().count()).sum();
+        let is_all_told = is_first_look && size <= SHORT;
+        if !is_all_told {
+            found.retain(|note| fits(note));
+        }
         found.sort_by_key(|note| (note.kind != Kind::Rule, std::cmp::Reverse(note.at)));
-        found.truncate(MOST_NOTES);
-        say::notes(&found, now())
+        if !is_all_told {
+            found.truncate(MOST_NOTES);
+        }
+        let mut words = say::notes(&found, now());
+        // Its person hears only of what is about the same thing.
+        for (word, note) in words.iter_mut().zip(&found) {
+            if !fits(note) {
+                word.person.clear();
+            }
+        }
+        if is_first_look && found.len() < all {
+            words.push(say::more_notes(all - found.len()));
+        }
+        words
     }
 
     fn rules_beside(&self, ledger: &Ledger, text: &str) -> Vec<Word> {

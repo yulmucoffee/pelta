@@ -15,6 +15,7 @@ pelta: what your agents work on in a project, where each left off, and what they
   pelta status <file>              who else changes a file, and how: before you change it
 
   pelta goal \"<what for>\" --topic \"<a word>\" [--blocked \"<by what>\"]   say what a change is for
+  pelta learned                    all that was learned here
   pelta learned [--rule | --dead-end] \"<line>\"    keep a line for whoever works here next
   pelta learned drop <id>          take it out
   pelta learned --together <repository>...    these and this are one project to your person.
@@ -69,6 +70,7 @@ fn main() -> ExitCode {
         ["status", file] if !file.starts_with('-') => {
             in_folder(|cwd| commands::status_of(&cwd, file))
         }
+        ["learned"] => in_folder(|cwd| commands::all_learned(&cwd)),
         ["goal" | "learned" | "later" | "ask" | "answer", ..] => {
             in_folder(|cwd| commands::say(&cwd, &args))
         }
