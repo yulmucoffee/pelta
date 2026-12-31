@@ -68,7 +68,6 @@ function allTasks(projects, now) {
   });
 }
 
-const isAt = (one, t) => one.start <= t && t <= one.end;
 /** As many lines as there were tasks at once. One that is over leaves its line to the next: to what was begun from it, or is about the same. */
 function lanesOf(project, tasks) {
   const lanes = [];

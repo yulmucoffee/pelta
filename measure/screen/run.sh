@@ -10,6 +10,11 @@ pelta=$root/target/release/pelta
 work=$(mktemp -d "$HOME/pelta-screen-XXXXXX")
 trap 'rm -rf "$work"' EXIT
 export PELTA_HOME=$work/home
+# The page has an agent sort what was done before. None is asked here.
+mkdir "$work/bin"
+printf '#!/bin/sh\nexit 1\n' > "$work/bin/claude"
+chmod +x "$work/bin/claude"
+export PATH=$work/bin:$PATH
 
 for i in $(seq "$count"); do
   git init -q -b main "$work/code/repo$i"

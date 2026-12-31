@@ -275,7 +275,12 @@ const roomFor = (px) => clamp((widthOf() - X(scene.now) - px) / 24, 0, 1);
 /** The time under the upright line. While the timeline is moved, the line stays where it is on the page. */
 const lineAt = () => (state.span === YEAR ? scene.now : state.head ?? state.end ?? scene.now);
 const isPointing = () => lineAt() < scene.now;
-const isUnder = (one) => !isPointing() || isAt(one, lineAt());
+/** What is under the upright line, or so near to it that its mark is. Much of what is done takes a moment, which no line hits. */
+function under(row) {
+  const x = headX(), far = (one) => Math.max(X(one.start) - x, x - X(one.end), 0);
+  const nearest = row?.items?.reduce((best, one) => (best && far(best) < far(one) ? best : one), null);
+  return nearest && far(nearest) <= BESIDE ? nearest : null;
+}
 const isSeen = (x) => x >= -1 && x <= widthOf() + 1;
 const canMove = () => state.span !== YEAR;
 
@@ -316,11 +321,11 @@ function pathsOf(one, others) {
 }
 
 const RANK = { ship: 3, done: 2, drop: 1, fail: 0 };
-/** Of marks in one place, the one that says the most stands for them. */
-function marksOf(items) {
+/** Of marks in one place, one stands for them: that of what is named, or else the one that says the most. */
+function marksOf(items, named) {
   const kept = [];
   const all = items.flatMap((one) => one.marks.map((mark) => ({ ...mark, one, x: X(mark.at), y: seen.at.get(one.id).y })));
-  for (const mark of all.sort((a, b) => RANK[b.kind] - RANK[a.kind] || b.at - a.at)) {
+  for (const mark of all.sort((a, b) => named.has(b.one) - named.has(a.one) || RANK[b.kind] - RANK[a.kind] || b.at - a.at)) {
     if (isSeen(mark.x) && !kept.some((other) => Math.abs(other.x - mark.x) < 22 && Math.abs(other.y - mark.y) < 12)) kept.push(mark);
   }
   return kept;
@@ -336,8 +341,8 @@ function nextOf(one) {
 
 function draw() {
   const nowLine = Math.min(X(scene.now), widthOf()), { at } = seen, items = [...seen.items.values()].filter(({ id }) => at.has(id));
-  const lit = items.some(({ id }) => id === state.hover?.id) && state.hover.id, dim = (one) => (lit && one.id !== lit ? 0.5 : 1);
-  const toneOf = (one, tone) => (isUnder(one) ? tone : 'var(--rest)');
+  const lit = !isPointing() && items.some(({ id }) => id === state.hover?.id) && state.hover.id, dim = (one) => (lit && one.id !== lit ? 0.5 : 1);
+  const named = new Set(isPointing() ? [...seen.rows.values()].map(under) : []), toneOf = (one, tone) => (!isPointing() || named.has(one) ? tone : 'var(--rest)');
   const ofProject = Map.groupBy(items, ({ project }) => project);
 
   keep($('svg'), items.flatMap((one) => pathsOf(one, ofProject.get(one.project))), () => s('path', {}), (el, { d, one, isRest }) => {
@@ -346,7 +351,7 @@ function draw() {
     el.style.stroke = toneOf(one, colorOf(one.tone));
     el.style.opacity = at.get(one.id).o * dim(one);
   });
-  keep($('marks'), marksOf(items).map((mark) => ({ ...mark, key: `${mark.one.id} ${mark.kind} ${mark.at}` })), (mark) => h('div', { class: 'mark' }, icon(mark.kind)), (el, { one, kind, x, y }) => {
+  keep($('marks'), marksOf(items, named).map((mark) => ({ ...mark, key: `${mark.one.id} ${mark.kind} ${mark.at}` })), (mark) => h('div', { class: 'mark' }, icon(mark.kind)), (el, { one, kind, x, y }) => {
     el.style.cssText = `left:${x}px;top:${y}px;opacity:${at.get(one.id).o};color:${toneOf(one, TONES[kind])}`;
     el.firstChild.style.opacity = dim(one);
   });
@@ -360,8 +365,8 @@ function draw() {
     el.lastChild.textContent = next;
   });
   keep($('names'), [...seen.rows.values()].filter(({ key }) => at.has(key)), ({ key }) => h('div', { class: 'row', 'data-key': key }), (el, row) => {
-    const { y, o } = at.get(row.key), one = row.year || row.topic || row.items?.findLast((some) => isAt(some, lineAt()));
-    const isOn = Boolean(one) && state.row === one.id, isLit = Boolean(row.topic) && row.items.some((some) => isAt(some, lineAt()));
+    const { y, o } = at.get(row.key), one = row.year || row.topic || under(row);
+    const isOn = Boolean(one) && state.row === one.id, isLit = Boolean(row.topic && under(row));
     el.style.cssText = `top:${y}px;opacity:${o * (lit && one && !row.items.some(({ id }) => id === lit) ? 0.5 : 1)}`;
     el.inert = !scene.at.has(row.key);
     const sign = signOf(row.head?.name, row.title, one?.id, one?.title, one?.topic, one?.people, one?.agent, one?.live, one?.since, isLit, isOn, Boolean(scene.opened));
@@ -642,7 +647,7 @@ function panel() {
 function hoverAt(event) {
   const box = $('lines').getBoundingClientRect(), x = event.clientX - box.left, y = event.clientY - box.top;
   const label = event.target.closest?.('.row')?.dataset.key;
-  if (label) { const row = scene.rows.find(({ key }) => key === label), one = row?.items?.findLast((some) => isAt(some, lineAt())); return one ? { id: one.id } : null; }
+  if (label) { const one = under(scene.rows.find(({ key }) => key === label)); return one && { id: one.id }; }
   const near = scene.items.filter((one) => Math.abs(scene.at.get(one.id).y - y) <= 14 && x >= X(one.start) - 8 && x <= X(one.end) + 13);
   const one = near.find((some) => x >= X(some.start) && x <= X(some.end)) || near[0];
   if (!one) return null;
@@ -789,7 +794,7 @@ $('shut').onclick = shut;
 $('shut').setAttribute('aria-label', T.shut);
 $('names').onclick = ({ target }) => {
   const { unfold: key } = target.dataset, row = scene.rows.find((one) => one.key === target.closest('.row')?.dataset.key), open = target.dataset.open || (row?.year && !scene.opened && row.year.project.folder);
-  const one = !row?.year && (row?.topic || row?.items?.findLast((some) => isAt(some, lineAt())));
+  const one = !row?.year && (row?.topic || under(row));
   if (key) unfold(key); else if (open) visit({ open }); else if (one) press(one.id);
 };
 const unfold = (key) => { if (!state.unfolded.delete(key)) state.unfolded.add(key); render(320); };
