@@ -716,9 +716,13 @@ fn a_pull_request_that_is_over_does_not_wait_on_the_page() {
     world.git(&["checkout", "-q", "main"]);
 
     let address = world.says(&["show", "--print"]);
-    let (host, path) = address.trim()["http://".len()..].split_once('/').unwrap();
+    let (host, path) = address.trim()["http://".len()..].split_once("/#").unwrap();
     let mut events = TcpStream::connect(host).unwrap();
-    write!(events, "GET /{path}events HTTP/1.1\r\nHost: {host}\r\n\r\n").unwrap();
+    write!(
+        events,
+        "GET /{path}/events HTTP/1.1\r\nHost: {host}\r\n\r\n"
+    )
+    .unwrap();
     let mut shown = BufReader::new(events)
         .lines()
         .map_while(Result::ok)

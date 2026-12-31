@@ -2244,9 +2244,13 @@ fn the_page_draws_a_teammate_and_nothing_they_did_not_share() {
     jaewoo.exchanges();
 
     let address = jaewoo.says(&["show", "--print"]);
-    let (host, path) = address.trim()["http://".len()..].split_once('/').unwrap();
+    let (host, path) = address.trim()["http://".len()..].split_once("/#").unwrap();
     let mut events = TcpStream::connect(host).unwrap();
-    write!(events, "GET /{path}events HTTP/1.1\r\nHost: {host}\r\n\r\n").unwrap();
+    write!(
+        events,
+        "GET /{path}/events HTTP/1.1\r\nHost: {host}\r\n\r\n"
+    )
+    .unwrap();
     let mut lines = BufReader::new(events).lines().map_while(Result::ok);
     let data = lines.find(|line| line.starts_with("data: ")).unwrap();
     let page: Value = serde_json::from_str(&data["data: ".len()..]).unwrap();

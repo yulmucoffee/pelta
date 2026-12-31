@@ -32,7 +32,7 @@ for _ in 1 2 3; do
   start=$(python3 -c 'import time; print(time.time())')
   address=$("$pelta" show --print | grep -m1 '^http')
   # The page's stream stays open, so this reads on as soon as the first message is whole.
-  read -r size < <(curl -sN --noproxy '*' "${address}events" | grep -m1 '^data' | wc -c)
+  read -r size < <(curl -sN --noproxy '*' "${address/\#/}/events" | grep -m1 '^data' | wc -c)
   python3 -c "import time; print(f'first lines after {(time.time() - $start) * 1000:.0f} ms, {$size / 1000:.0f} kB')"
 done
 echo "$count repositories with $commits commits each"

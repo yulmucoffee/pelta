@@ -35,20 +35,27 @@ fn it_serves_one_page_to_this_computer_and_ends_when_that_closes() {
         "-m",
         "Start",
     ]);
-    let shown = Command::new(env!("CARGO_BIN_EXE_pelta"))
-        .args(["show", "--print"])
-        .current_dir(&shop)
-        .env("HOME", &home)
-        .env_remove("PELTA_HOME")
-        .env_remove("CLAUDE_CONFIG_DIR")
-        .output()
-        .unwrap();
-    let address = String::from_utf8(shown.stdout).unwrap();
-    let (host, secret) = address
-        .trim()
-        .strip_prefix("http://")
-        .and_then(|rest| rest.trim_end_matches('/').split_once('/'))
-        .expect("an address with a secret in it");
+    let show = || {
+        let shown = Command::new(env!("CARGO_BIN_EXE_pelta"))
+            .args(["show", "--print"])
+            .current_dir(&shop)
+            .env("HOME", &home)
+            .env_remove("PELTA_HOME")
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .output()
+            .unwrap();
+        let address = String::from_utf8(shown.stdout).unwrap();
+        let (host, secret) = address
+            .trim()
+            .strip_prefix("http://")
+            .and_then(|rest| rest.split_once("/#"))
+            .expect("an address with a secret in it");
+        (host.to_string(), secret.to_string())
+    };
+    let (first_host, first_secret) = show();
+    let (host, secret) = show();
+    assert_eq!(host, first_host, "the address stays the same");
+    let host = host.as_str();
     assert!(host.starts_with("127.0.0.1:"), "{host}");
     assert_eq!(secret.len(), 32);
 
@@ -58,14 +65,15 @@ fn it_serves_one_page_to_this_computer_and_ends_when_that_closes() {
             &format!("GET {path} HTTP/1.1\r\nHost: {name}\r\n\r\n"),
         )
     };
-    let page = get(&format!("/{secret}/"), host);
+    let page = get("/", host);
     assert!(page.starts_with("HTTP/1.1 200 OK"), "{page}");
     assert!(page.contains("<title>Pelta</title>"));
     let wrong = "0".repeat(32);
     for (path, name) in [
-        (format!("/{wrong}/"), host),
-        ("/".to_string(), host),
-        (format!("/{secret}/"), "pelta.example"),
+        (format!("/{wrong}/events"), host),
+        (format!("/{first_secret}/events"), host),
+        (format!("/{secret}/events"), "pelta.example"),
+        ("/".to_string(), "pelta.example"),
     ] {
         assert!(
             get(&path, name).starts_with("HTTP/1.1 404"),

@@ -25,7 +25,7 @@ function pictureOf(person) {
     const picture = new Image();
     PICTURES.set(from, null);
     picture.onload = () => { PICTURES.set(from, { src: picture.src, color: clearest(picture) }); render(); };
-    picture.src = `faces/${from}`;
+    picture.src = `${key}/faces/${from}`;
   }
   return PICTURES.get(from);
 }
@@ -150,8 +150,33 @@ function restFor(seconds) {
   return T.rest(Math.round(seconds / size), unit);
 }
 
+/** What this run of the screen answers to. It leaves the address once it is known to be right, and every tab finds it here. */
+let key = location.hash.slice(1) || kept();
+function kept() {
+  try { return localStorage.pelta; } catch { return undefined; }
+}
+function keep() {
+  try { localStorage.pelta = key; } catch { return; }
+  history.replaceState(history.state, '', location.pathname);
+}
+let late;
+function listen() {
+  const events = new EventSource(`${key}/events`);
+  events.onopen = () => { clearTimeout(late); late = undefined; $('gone').hidden = true; keep(); };
+  events.onmessage = ({ data }) => {
+    const before = D;
+    D = JSON.parse(data);
+    if (before && before.version !== D.version) return location.reload();
+    render(before ? 320 : 0);
+  };
+  events.onerror = () => {
+    events.close();
+    late ??= setTimeout(() => { $('gone').textContent = T.gone; $('gone').hidden = false; }, D ? 8000 : 0);
+    setTimeout(() => { key = kept() || key; listen(); }, 2000);
+  };
+}
 async function post(action, body) {
-  await fetch(action, { method: 'POST', body });
+  await fetch(`${key}/${action}`, { method: 'POST', body });
 }
 
 const isKept = (job) => job.state === 'later' || job.state === 'waiting';
@@ -928,8 +953,6 @@ addEventListener('resize', () => render());
 
 document.documentElement.lang = locale;
 Object.assign(state, history.state);
-const events = new EventSource('events');
-events.onmessage = ({ data }) => { const first = !D; D = JSON.parse(data); render(first ? 0 : 320); };
-events.onerror = () => setTimeout(() => { if (events.readyState !== EventSource.OPEN) { $('gone').textContent = T.gone; $('gone').hidden = false; } }, 8000);
-events.onopen = () => { $('gone').hidden = true; };
+addEventListener('hashchange', () => location.reload());
+listen();
 setInterval(() => { if (!course || performance.now() > course.start + course.ms) render(); }, 15000);
