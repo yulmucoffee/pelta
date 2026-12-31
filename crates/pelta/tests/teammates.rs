@@ -2329,3 +2329,42 @@ fn whoever_holds_a_teammate_up_hears_of_it_once() {
     let status = minsu.says(&["status", "all"]);
     assert!(!status.contains("holds them up"), "{status}");
 }
+
+#[test]
+fn whoever_asked_hears_once_that_what_was_taken_on_fell_quiet() {
+    let world = World::new();
+    let (minsu, jaewoo) = (world.person("Minsu"), world.person("Jaewoo"));
+    minsu.shares();
+    jaewoo.shares();
+    minsu.exchanges();
+    let (asker, doer) = (minsu.claude("m1"), jaewoo.claude("j1"));
+    asker.hears("jaewoo한테 맡겨줘");
+    asker.pelta(&["ask", "jaewoo", "Round refunds"]);
+    jaewoo.exchanges();
+    let number = number_of(&jaewoo.says(&["status", "all"]), "Round refunds");
+    doer.pelta(&["later", "start", &number]);
+    let hears_after = |seconds: i64| {
+        world.passes(seconds);
+        jaewoo.exchanges();
+        minsu.exchanges();
+        asker.hears("계속해")
+    };
+    hears_after(0);
+    world.passes(DAY - 60);
+    doer.edits("src/pay.ts");
+    assert_eq!(hears_after(120), Value::Null, "it moved just now");
+    let said = hears_after(DAY);
+    assert_eq!(
+        told(&said),
+        news(
+            "1 that your person asked for and someone took on, where nothing has moved for a day",
+            "Jaewoo"
+        )
+    );
+    assert_eq!(
+        seen(&said),
+        "Pelta: Jaewoo 님이 맡은 뒤 하루 넘게 움직임이 없어요 (shop): \"Round refunds\""
+    );
+    doer.edits("src/pay.ts");
+    assert_eq!(hears_after(2 * DAY), Value::Null);
+}

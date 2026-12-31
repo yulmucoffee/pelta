@@ -121,6 +121,7 @@ pub enum Did {
     Begin,
     BeginToo,
     WaitForYou,
+    FallQuiet,
 }
 
 impl Line {
@@ -168,6 +169,7 @@ impl Line {
                     Did::Begin => "began",
                     Did::BeginToo => "took on the same as you",
                     Did::WaitForYou => "cannot go on without you",
+                    Did::FallQuiet => "took it on, and nothing has moved for a day",
                 };
                 format!("{} {did} ({project}){}", brief(name), then(&quoted(what)))
             }
@@ -219,6 +221,7 @@ impl Line {
                     Did::Begin => "이 시작했어요",
                     Did::BeginToo => "도 같은 일을 맡았어요",
                     Did::WaitForYou => "이 기다리고 있어요",
+                    Did::FallQuiet => "이 맡은 뒤 하루 넘게 움직임이 없어요",
                 };
                 format!("{}{did} ({project}){}", called(name), then(&quoted(what)))
             }
