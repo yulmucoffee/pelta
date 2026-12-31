@@ -6,7 +6,7 @@ use super::person::{Did, NEW_COMPUTER};
 use super::say::{self, Word, NEWS};
 use super::text::{one_line, short_name};
 use super::wire::{known_as, Answer, Ask, Progress, Shared, Stage, State, NAME};
-use super::work::{id_of, Priority, Work};
+use super::work::{Priority, Work, ID};
 use super::{cannot, Outcome};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
@@ -87,8 +87,7 @@ impl Asked<'_> {
             "{}\n{} {id} {at} {}\n{what}\n{given:?}",
             self.mark, self.by, ask.issue
         );
-        // Twice, since words can be made up that change nothing where only one mark comes before them.
-        let mut number = short_name(&format!("{asked}\n{asked}"));
+        let mut number = marked(&asked);
         number.truncate(NUMBER);
         number
     }
@@ -96,6 +95,11 @@ impl Asked<'_> {
     pub fn at(&self) -> i64 {
         self.ask.at.min(now())
     }
+}
+
+/// Twice, since words can be made up that change nothing where only one mark comes before them.
+fn marked(words: &str) -> String {
+    short_name(&format!("{words}\n{words}"))
 }
 
 pub struct Held<'a> {
@@ -106,7 +110,8 @@ pub struct Held<'a> {
 
 /// What a teammate has under way, or has just done.
 pub struct Theirs<'a> {
-    person: &'a str,
+    mark: &'a str,
+    pub person: &'a str,
     pub name: String,
     pub work: &'a Shared,
 }
@@ -116,8 +121,12 @@ impl Theirs<'_> {
         self.work.known_as(self.person)
     }
 
+    /// What goes by it here. Whoever wrote the work chose what it is known as, and could choose that
+    /// of another.
     pub fn id(&self) -> String {
-        id_of(&[&self.known_as()])
+        let mut id = marked(&format!("{}\n{}", self.mark, self.known_as()));
+        id.truncate(ID);
+        id
     }
 }
 
@@ -277,7 +286,9 @@ impl Others {
 
     /// Everyone who shares the project calls an issue or a request the same here.
     pub fn is_for(&self, ledger: &Ledger, work: &Work) -> String {
-        if !work.with.is_empty() {
+        // Someone from where this was shared before is nobody here.
+        let is_here = |(person, _): &(&str, &str)| self.people.contains_key(*person);
+        if work.with.split_once(' ').filter(is_here).is_some() {
             return work.with.clone();
         }
         if work.issue != 0 && work.issue_in.eq_ignore_ascii_case(&self.place) {
@@ -544,6 +555,7 @@ impl Others {
         let all = self.people.iter().flat_map(|(id, person)| {
             let work = person.state.work.iter();
             work.map(move |work| Theirs {
+                mark: &self.mark,
                 person: id,
                 name: person.called(),
                 work,

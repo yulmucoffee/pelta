@@ -237,6 +237,10 @@ impl Ledger {
                 self.part_ways(line, goal);
                 let work = self.begin(line);
                 work.is_across |= is_across;
+                // Something else is not done together because what came before it was.
+                if !with.is_empty() || (!goal.is_empty() && work.goal != *goal) {
+                    work.with.clone_from(with);
+                }
                 if !goal.is_empty() {
                     work.goal.clone_from(goal);
                     work.said = line.at;
@@ -244,9 +248,6 @@ impl Ledger {
                 }
                 if !topic.is_empty() {
                     work.topic.clone_from(topic);
-                }
-                if !with.is_empty() {
-                    work.with.clone_from(with);
                 }
                 if let Some(blocked) = blocked {
                     work.blocked.clone_from(blocked);

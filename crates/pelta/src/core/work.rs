@@ -14,7 +14,7 @@ pub const TOPIC: usize = 24;
 pub const LINE: usize = 300;
 pub const LAST_WORDS: usize = 300;
 const MODEL: usize = 40;
-const ID: usize = 6;
+pub const ID: usize = 6;
 
 #[derive(Serialize, Deserialize, Default, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "lowercase")]
