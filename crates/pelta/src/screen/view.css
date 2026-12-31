@@ -215,7 +215,8 @@ div.entry { cursor: default; }
 .setting[aria-checked=true] i:last-child { border-color: var(--ink); background: radial-gradient(circle at calc(100% - 7.5px) 50%, var(--paper) 4.5px, #0000 5px) var(--ink); }
 .setting[aria-checked=false] .cut { color: var(--dim); }
 .setting:disabled i:last-child { display: none; }
-#start { position: sticky; bottom: 24px; margin: 24px 0 0 8px; min-height: 44px; padding: 0 24px; background: var(--ink); color: var(--paper); font-weight: 600; }
+#begin { position: sticky; bottom: 0; padding: 16px 8px 24px; background: var(--paper); }
+#start { min-height: 44px; padding: 0 24px; background: var(--ink); color: var(--paper); font-weight: 600; }
 #start:disabled { background: var(--fill); color: var(--dim); cursor: default; }
 #gone { position: fixed; inset: auto 0 0 0; z-index: 4; padding: 12px 48px; background: var(--ground); color: var(--dim); }
 

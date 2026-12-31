@@ -919,17 +919,37 @@ fn tell(tasks: &mut Vec<Task>, told: &Records, person: Option<&str>, since: i64)
 }
 
 fn file(tasks: &mut [Task], filed: &BTreeMap<String, String>) {
+    let mut called: HashMap<String, usize> = HashMap::new();
+    for (topic, _) in tasks.iter().filter_map(|task| own_topic(&task.title)) {
+        *called.entry(topic.to_string()).or_default() += 1;
+    }
     for task in tasks {
         let commits = task.landed.iter().chain(&task.commits);
         let of_commit = |id: &String| filed.iter().find(|(name, _)| is_short_for(name, id));
-        let found = match task.topic.is_empty() {
-            true => { commits }.find_map(of_commit).map(|(_, topic)| topic),
-            false => filed.get(&task.topic),
-        };
-        if let Some(topic) = found {
+        if task.topic.is_empty() {
+            if let Some((_, topic)) = { commits }.find_map(of_commit) {
+                task.topic.clone_from(topic);
+                continue;
+            }
+            if let Some((topic, rest)) = own_topic(&task.title) {
+                if called[topic] >= OFTEN {
+                    (task.topic, task.title) = (topic.to_string(), rest.to_string());
+                }
+            }
+        }
+        if let Some(topic) = filed.get(&task.topic) {
             task.topic.clone_from(topic);
         }
     }
+}
+
+/// How often a word stands before a colon until it is taken for a part of the project.
+const OFTEN: usize = 3;
+
+/// People put the part of a project first: `Checkout: take a coupon`.
+fn own_topic(title: &str) -> Option<(&str, &str)> {
+    let (topic, rest) = title.split_once(": ")?;
+    (topic.chars().count() <= 20).then_some((topic, rest))
 }
 
 pub const SHORT: usize = 8;
@@ -1239,6 +1259,33 @@ mod tests {
         assert_eq!(
             drawn(&repo.read()),
             ["Round the total, , Dropped, claude, 300-300"]
+        );
+    }
+
+    #[test]
+    fn a_part_of_the_project_that_titles_begin_with_is_their_topic() {
+        let repo = Repo::new("called");
+        for (ago, title) in [
+            (500, "Phone: hide the PIN"),
+            (400, "Phone: lock the app"),
+            (300, "Once: say it"),
+            (200, "Phone: ask again"),
+        ] {
+            repo.commit(ago, title, Some(CLAUDE));
+        }
+        let tasks = repo.read().tasks;
+        let named: Vec<_> = tasks
+            .iter()
+            .map(|task| (&*task.topic, &*task.title))
+            .collect();
+        assert_eq!(
+            named,
+            [
+                ("Phone", "hide the PIN"),
+                ("Phone", "lock the app"),
+                ("", "Once: say it"),
+                ("Phone", "ask again")
+            ]
         );
     }
 

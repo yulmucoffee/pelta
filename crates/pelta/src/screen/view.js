@@ -133,7 +133,7 @@ function clock(t) {
 }
 function moment(t) {
   const ago = Math.round((dayOf(scene.now) - dayOf(t)) / DAY);
-  return ago > 1 ? `${weekday(t)} ${clock(t)}` : ago ? T.yesterday(clock(t)) : clock(t);
+  return ago > 1 ? `${monthDay(t)} ${clock(t)}` : ago ? T.yesterday(clock(t)) : clock(t);
 }
 const isToday = (t) => dayOf(t) === dayOf(scene.now);
 const when = (t) => (isToday(t) ? clock(t) : `${monthDay(t)} ${clock(t)}`);
@@ -192,10 +192,10 @@ function arrange(span = state.span) {
     let y = from;
     group.sections.forEach(({ key, name, tasks, alone, isLine, isUnfolded }, i) => {
       if (i) y += SECTION;
-      const isShared = isLine || isUnfolded;
-      if (isShared) { put({ key, group, tasks, who: name, unfolds: key, isUnfolded }, y); y += gap; }
+      const isShared = isLine || isUnfolded, who = name || (group.isNamed ? T.other : '');
+      if (isShared) { put({ key, group, tasks, who, unfolds: key, isUnfolded }, y); y += gap; }
       const most = state.unfolded.has(`${key} all`) ? Infinity : ROOM, own = isLine && !isUnfolded ? alone : tasks.slice(0, most);
-      own.forEach((task, n) => { put({ key: task.id, task, group, who: n || isShared ? '' : name }, y); y += gap; });
+      own.forEach((task, n) => { put({ key: task.id, task, group, who: n || isShared ? '' : who }, y); y += gap; });
       if (isUnfolded && tasks.length > own.length) { put({ key: `${key} all`, group, title: T.fold(tasks.length - own.length), unfolds: `${key} all` }, y); y += REST_ROW; }
     });
     return y;
@@ -294,8 +294,8 @@ const roomFor = (px) => clamp((widthOf() - X(scene.now) - px) / 24, 0, 1);
 
 function marksOf(tasks) {
   const rank = { ship: 3, drop: 2, fail: 1, done: 0 }, kept = [];
-  // On a line of many, that they are done goes without saying, and their marks would hide them.
-  const all = tasks.flatMap((task) => task.marks.filter(({ kind }) => tasks.length === 1 || kind !== 'done').map((mark) => ({ ...mark, task, x: X(mark.at), with: [] })));
+  // On a line of many, what is done or no longer fails goes without saying, and its marks would hide the line.
+  const all = tasks.flatMap((task) => task.marks.map((mark) => ({ ...mark, isOver: mark.kind === 'fail' && statusOf(task) !== 'issue' })).filter(({ kind, isOver }) => tasks.length === 1 || (kind !== 'done' && !isOver)).map((mark) => ({ ...mark, task, x: X(mark.at), with: [] })));
   for (const mark of all.sort((a, b) => rank[b.kind] - rank[a.kind] || b.at - a.at)) {
     if (mark.x < -8 || mark.x > widthOf() + 8) continue;
     const near = kept.find((other) => Math.abs(other.x - mark.x) < 26);
@@ -303,10 +303,16 @@ function marksOf(tasks) {
   }
   return kept;
 }
+/** What a mark would leave of a line's end is too little to be seen as a line. */
+function tuckedUnder({ left, right, ...path }, { x }) {
+  const isBit = (from, to) => to > from && to - from < 8;
+  return { ...path, left: isBit(left, x - 12) ? x : left, right: isBit(x + 12, right) ? x : right };
+}
 /** A line is only where there was work. */
-function pathsOf(task, y) {
+function pathsOf(task, y, marks) {
   const wide = widthOf();
   return task.parts.map(([from, to], i) => ({ key: `${task.id} ${i}`, task, right: X(to), left: Math.min(X(from), X(to) - SHORTEST) }))
+    .map((path) => marks.reduce(tuckedUnder, path))
     .filter(({ left, right }) => right > -60 && left < wide + 60).map((path) => ({ ...path, d: `M${Math.max(path.left, -60)} ${y}H${Math.min(path.right, wide + 60)}` }));
 }
 const laterOf = (task) => task.project?.told.work.find((job) => job.after && isKept(job) && task.of === job.after)?.goal;
@@ -318,16 +324,17 @@ function draw() {
   const lit = scene.labels.find(({ key, isUnfolded }) => key === state.hover?.row && !isUnfolded)?.key, dim = (id) => dimOf(seen.tasks.get(id).row), dimOf = (key) => (lit && key !== lit ? 0.5 : 1);
   const isOf = (one) => !state.who || !isTogether() || one.people.includes(state.who), isLit = (task) => isUnder(task.start, task.end) && isOf(task);
 
-  keep($('svg'), shown.flatMap(({ task }) => pathsOf(task, at.get(task.id).y)), () => s('path', {}), (el, { d, task }) => {
+  const marks = new Map([...Map.groupBy(shown, ({ row }) => row)].map(([row, some]) => [row, marksOf(some.map(({ task }) => task))]));
+  keep($('svg'), shown.flatMap(({ task, row }) => pathsOf(task, at.get(task.id).y, marks.get(row))), () => s('path', {}), (el, { d, task }) => {
     el.setAttribute('d', d);
     el.setAttribute('class', task.tone === 'person ' ? 'mine' : '');
     el.style.stroke = isLit(task) ? colorOf(task.tone) : 'var(--rest)';
     el.style.opacity = at.get(task.id).o * dim(task.id);
   });
-  keep($('marks'), [...Map.groupBy(shown, ({ row }) => row).values()].flatMap((some) => marksOf(some.map(({ task }) => task))).map((mark) => ({ ...mark, key: `${mark.task.id} ${mark.kind} ${mark.at}` })), (mark) => h('div', { class: 'mark' }, icon(mark.kind, TONES[mark.kind])), (el, mark) => {
+  keep($('marks'), [...marks.values()].flat().map((mark) => ({ ...mark, key: `${mark.task.id} ${mark.kind} ${mark.at}` })), (mark) => h('div', { class: 'mark' }, icon(mark.kind, TONES[mark.kind])), (el, mark) => {
     const { y, o } = at.get(mark.task.id);
     el.className = `mark${mark.with.length && mark.kind !== 'ship' ? ' many' : ''}`;
-    el.style.cssText = `left:${mark.x}px;top:${y}px;opacity:${o};color:${isLit(mark.task) ? TONES[mark.kind] : 'var(--rest)'}`;
+    el.style.cssText = `left:${mark.x}px;top:${y}px;opacity:${o};color:${isLit(mark.task) && !mark.isOver ? TONES[mark.kind] : 'var(--rest)'}`;
     el.firstChild.style.cssText = `opacity:${dim(mark.task.id)}`;
   });
   const said = new Set(), heads = shown.map(({ task, row }) => ({ key: task.id, row, task, wait: waitOf(task) })).filter(({ task, wait }) => wait || (task.live && !task.year)).sort((a, b) => WAITS.indexOf(a.wait) - WAITS.indexOf(b.wait));
@@ -392,7 +399,7 @@ function labelOf({ task, tasks, group, who = '', title, isProject }) {
   if (title) return { who, title };
   if (tasks) {
     const people = isTogether() && group.by === 'project' && [...new Set(tasks.toSorted((a, b) => b.last - a.last).flatMap((one) => one.people))].sort((a, b) => Boolean(a) - Boolean(b));
-    return { who: isProject ? titleOf(group) : who, title: isProject || who || !group.isNamed ? T.tasks(tasks.length) : T.rest(tasks.length), ...(people && { people }) };
+    return { who: isProject ? titleOf(group) : who, title: T.tasks(tasks.length), ...(people && { people }) };
   }
   if (task.year) {
     const title = task.since ? T.since(monthDay(task.since)) : T.until(monthDay(task.last));
@@ -419,7 +426,8 @@ function axis(hasNext) {
   const moved = clamp((1 - scaled(seen.end)) * 4, 0, 1);
   add(TODAY, from, moment(edge), { key: 'edge', x: 0, start: true });
   if (night) add(TODAY, night, T.night);
-  for (const day of days) if (day < midnight) add(TODAY, day, weekday(day));
+  // The night is narrow, so a day may have to be named at one of its hours.
+  for (const day of days) if (day < midnight) for (const hour of [0, 3, 6, 9]) add(TODAY, dayOf(day, 0, hour), `${monthDay(day)}${hour ? ` ${hour}:00` : ''}`, { day });
   for (const day of days) {
     for (let hour = 3; hour < 24; hour += 3) {
       const t = dayOf(day, 0, hour);
@@ -427,7 +435,7 @@ function axis(hasNext) {
     }
   }
   for (const day of days) {
-    for (const span of [1, 2]) add(span, dayOf(day, 0, 12), weekday(day));
+    for (const span of [1, 2]) add(span, dayOf(day, 0, 12), month(day) === month(scene.now) ? weekday(day) : `${monthDay(day)} ${weekdayName(day)}`);
     if (new Date(day * 1000).getDay() === 1) add(MONTH, day, monthDay(day));
   }
   const first = new Date(yearFrom(scene.now) * 1000);
@@ -439,7 +447,7 @@ function axis(hasNext) {
   for (const label of labels) {
     if (head !== null && Math.abs(label.x + (label.start ? label.text.length * 4 : 0) - head) < 48 + label.text.length * 4) continue;
     const half = 4 + label.text.length * 4, left = label.start ? label.x : label.x - half, right = label.start ? label.x + half * 2 : label.x + half;
-    if (left < -1 || right > end - 48 || kept.some((other) => other.span === label.span && other.right > left - 8 && other.left < right + 8)) continue;
+    if (left < -1 || right > end - 48 || (label.day && kept.some(({ day }) => day === label.day)) || kept.some((other) => other.span === label.span && other.right > left - 8 && other.left < right + 8)) continue;
     kept.push({ ...label, left, right });
   }
   if (head !== null) kept.push({ key: 'head', x: head, text: moment(state.head), o: 1, head: true });

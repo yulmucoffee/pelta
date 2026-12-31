@@ -73,7 +73,7 @@ function laidOut(all, isInView, isOpened) {
   })).filter(({ sections }) => sections.length);
   const isAlone = (task) => needsMe(task) || statusOf(task) === 'issue';
   const rows = ({ tasks, isLine, isUnfolded }) => (isUnfolded ? 1 : isLine ? 1 + tasks.filter(isAlone).length : tasks.length);
-  const tall = (group) => (group.isLine ? 1 : group.sections.reduce((sum, section) => sum + rows(section), 1));
+  const tall = (group) => (group.isLine ? 1 : group.sections.reduce((sum, section) => sum + rows(section), 0));
   const isFull = () => groups.reduce((sum, group) => sum + tall(group), 0) > ROOM;
   const shared = ({ tasks, isUnfolded }) => (isUnfolded ? 0 : tasks.filter((task) => !isAlone(task)).length);
   for (const section of groups.flatMap(({ sections }) => sections).filter((one) => shared(one) > 1).sort((a, b) => shared(b) - shared(a))) {
@@ -82,9 +82,9 @@ function laidOut(all, isInView, isOpened) {
   }
   if (!isOpened) for (const group of [...groups].sort((a, b) => tall(b) - tall(a))) {
     if (!isFull()) break;
-    group.isLine = tall(group) > 2;
+    group.isLine = tall(group) > 1;
   }
-  return groups.map((group) => ({ ...group, sections: group.sections.map((section) => ({ ...section, alone: section.isLine && !section.isUnfolded ? section.tasks.filter(isAlone) : [], tasks: section.isLine ? section.tasks.filter((task) => !isAlone(task)) : section.tasks })) }));
+  return groups.map((group) => ({ ...group, isNamed: group.sections.some(({ name }) => name), sections: group.sections.map((section) => ({ ...section, alone: section.isLine && !section.isUnfolded ? section.tasks.filter(isAlone) : [], tasks: section.isLine ? section.tasks.filter((task) => !isAlone(task)) : section.tasks })) }));
 }
 
 function sideBySide(groups) {
