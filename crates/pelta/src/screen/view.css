@@ -98,6 +98,8 @@ header { display: flex; align-items: flex-start; gap: 24px; padding-bottom: 40px
 .row .what small { display: block; font-size: 13px; line-height: 16px; }
 .row.live .title > :first-child { color: var(--ink); }
 .row.tight { height: 28px; margin-top: -14px; }
+.row.rest .title > .cut { color: var(--rest); }
+.row.rest:hover .title > .cut { color: var(--dim); }
 .row.year .who { color: var(--ink); font-weight: 600; }
 .logo { width: 16px; height: 16px; flex: none; background: center/contain no-repeat; }
 .logo.claude { background-image: url("logos/claude-code.svg"); }
@@ -107,11 +109,21 @@ header { display: flex; align-items: flex-start; gap: 24px; padding-bottom: 40px
 .logo.opencode { background: var(--ink); mask: url("logos/opencode.svg") center/contain no-repeat; }
 .logo.antigravity { background-image: url("logos/antigravity.svg"); }
 .logo.other { box-shadow: inset 0 0 0 1.5px light-dark(#6b6b6b, #a3a3a3); border-radius: 5px; }
-.face { display: grid; place-items: center; width: 18px; height: 18px; flex: none; border-radius: 50%; background: var(--own); color: var(--paper); font-size: 10px; line-height: 1; font-style: normal; font-weight: 600; }
-#mates { display: flex; }
+.face { display: grid; place-items: center; width: 18px; height: 18px; flex: none; border-radius: 50%; background: var(--own); color: var(--paper); font-size: 10px; line-height: 1; font-style: normal; font-weight: 600; overflow: hidden; }
+.face img { width: 100%; height: 100%; object-fit: cover; }
+.faces { flex: none; width: 58px; display: flex; align-items: center; color: var(--dim); }
+.faces .face:nth-child(2) { margin-left: -6px; }
+.faces .face:first-child { z-index: 1; box-shadow: 0 0 0 1.5px var(--paper); }
+.faces small { margin-left: 4px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.pill { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 24px; margin: -2px 0; padding: 0 7px 0 3px; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--line); }
+.logos { display: flex; }
+.logos span { display: flex; padding: 1px; border-radius: 50%; background: var(--paper); }
+.logos span + span { margin-left: -6px; }
+#mates { display: flex; align-items: center; }
 #mates button { width: 28px; padding: 0; display: grid; place-items: center; }
 #mates button::after { content: none; }
 #mates .face { width: 20px; height: 20px; font-size: 11px; }
+#mates:not([data-more=''], :empty)::after { content: attr(data-more); margin-left: 6px; font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
 #mates.one button[aria-pressed=false] { opacity: .35; }
 #together { display: flex; align-items: center; gap: 8px; }
 #together::after { content: ''; width: 24px; height: 14px; visibility: visible; border: 1.5px solid var(--rest); border-radius: 7px; background: radial-gradient(circle at 5.5px 50%, var(--rest) 3.5px, #0000 4px); }
@@ -131,6 +143,7 @@ header { display: flex; align-items: flex-start; gap: 24px; padding-bottom: 40px
 #tip { position: absolute; z-index: 3; max-width: 420px; padding: 8px 12px; border-radius: 8px; background: var(--raised); box-shadow: var(--shadow); display: grid; gap: 2px; pointer-events: none; }
 #tip .text { font-weight: 560; white-space: pre-line; }
 #tip small { font-size: 13px; color: var(--dim); font-variant-numeric: tabular-nums; }
+#tip .faces { width: auto; }
 #tip .who { display: flex; align-items: center; gap: 6px; color: var(--dim); }
 
 #handoff, #log, #notes { padding: 48px 0 0 8px; }
@@ -146,11 +159,15 @@ div.entry { cursor: default; }
 .entry .text.whole { display: block; }
 #handoff { max-width: 80ch; color: var(--dim); }
 #handoff div + div { margin-top: 24px; }
+#handoff .by { display: flex; align-items: center; gap: 8px; color: var(--ink); }
+#handoff .by > span:last-child { color: var(--dim); }
+#handoff .goal { color: var(--ink); }
 #handoff h2 { display: flex; align-items: center; gap: 6px; color: var(--ink); }
 #handoff p { margin: 0 0 8px; white-space: pre-line; overflow-wrap: anywhere; }
-#heads :is(.blocked, .meets), #handoff .blocked, .row :is(.blocked, .meets) { color: var(--amber); }
-#heads .yours, .row .yours { color: var(--ink); }
-#log .more, #notes .more { position: static; margin-left: -8px; }
+#heads .issue, #handoff .issue, .row .issue { color: var(--amber); }
+#heads .mine { font-weight: 600; }
+#heads .mine:not(.issue) { color: var(--ink); }
+#log .more, #notes .more, #handoff .more { position: static; margin-left: -8px; }
 
 #settings { max-width: 640px; padding-left: 8px; }
 .setting { display: grid; grid-template-columns: 160px minmax(0, 1fr) auto; column-gap: 16px; align-items: center; min-height: 44px; }
@@ -176,7 +193,8 @@ div.entry { cursor: default; }
   .row { width: fit-content; max-width: 100%; height: 32px; margin-top: -16px; }
   .row .who { width: auto; }
   .row .what { text-shadow: 0 0 3px var(--paper), 0 0 3px var(--paper), 0 0 5px var(--paper), 0 0 5px var(--paper); }
-  .row .face { text-shadow: none; }
+  .faces { width: auto; }
+  .row .title > :not(.cut, .issue) { color: var(--ink); font-weight: 600; }
   .row .what small, #heads button { display: none; }
   .entry { flex-wrap: wrap; }
   .entry .when, .entry .who { width: auto; }

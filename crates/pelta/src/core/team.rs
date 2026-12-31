@@ -257,6 +257,21 @@ impl Others {
         asked
     }
 
+    /// Everyone who shares the project calls an issue or a request the same here.
+    pub fn is_for(&self, ledger: &Ledger, work: &Work) -> String {
+        if work.issue != 0 && work.issue_in.eq_ignore_ascii_case(&self.place) {
+            return format!("#{}", work.issue);
+        }
+        let is_it = |asked: &Asked| {
+            let reply = ledger.replies.get(&asked.number());
+            reply.is_some_and(|reply| reply.work == work.id)
+        };
+        let asked = self.all_asked().find(is_it);
+        asked.map_or_else(String::new, |asked| {
+            format!("{} {}", asked.ask.id, asked.ask.at)
+        })
+    }
+
     pub fn answers(&self, ledger: &Ledger) -> Vec<Answer> {
         let heard = self.heard_in(ledger);
         let seen = |number: &str| {

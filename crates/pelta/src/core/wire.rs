@@ -43,6 +43,9 @@ pub struct Shared {
     pub at: i64,
     pub files: BTreeMap<String, i64>,
     pub more: usize,
+    /// The issue or the request that it is for. Two that are for the same are at one task.
+    #[serde(rename = "for", skip_serializing_if = "String::is_empty")]
+    pub is_for: String,
 }
 
 impl Shared {
@@ -134,6 +137,7 @@ impl Shared {
         self.goal = one_line(&self.goal, GOAL);
         self.topic = one_line(&self.topic, TOPIC);
         self.blocked = one_line(&self.blocked, GOAL);
+        self.is_for = one_line(&self.is_for, NAME);
         self.at = self.at.clamp(0, now);
         // Kept as it came, for it tells this work from other work. Another clock may be ahead.
         self.began = self.began.max(0);

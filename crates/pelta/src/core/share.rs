@@ -768,7 +768,10 @@ fn mine(
         work: work
             .into_iter()
             .take(MOST_WORK)
-            .map(|work| shared(elsewhere, work, sharing.since, at))
+            .map(|work| Shared {
+                is_for: others.is_for(ledger, work),
+                ..shared(elsewhere, work, sharing.since, at)
+            })
             .collect(),
         asks: asks
             .map(|work| Ask {
@@ -811,6 +814,7 @@ fn shared(elsewhere: &Elsewhere, work: &Work, since: i64, at: i64) -> Shared {
             .map(|(file, since)| (file.clone(), *since))
             .collect(),
         more: 0,
+        is_for: String::new(),
     }
 }
 
