@@ -2,6 +2,7 @@ use super::told::{self, Job, Mate, Records, Stage, Told};
 use super::topics::Topics;
 use crate::core::agent;
 use crate::core::git;
+use crate::core::open;
 use crate::core::pulls::{Fate, Pull, Pulls, Waiting};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
@@ -326,17 +327,21 @@ impl History {
             let is_here = self.branches.shared.contains_key(&pull.branch)
                 || tasks.iter().any(|task| task.branch == pull.branch);
             if !is_here && pulls.pull(&waiting(&pull.branch, "")).is_some() {
-                let agent = maker(&pull.branch).map(str::to_string);
-                tasks.push(Task {
-                    title: pull.title.clone(),
-                    agent: agent.clone(),
-                    agents: agent.into_iter().collect(),
-                    at: vec![pull.began, pull.at],
-                    branch: pull.branch.clone(),
-                    ..Task::default()
-                });
+                tasks.push(Task::of(pull));
             }
         }
+        let is_here = |pull: &&open::Pull| {
+            let has = |id| self.commits.contains_key(id);
+            let tip = self.branches.shared.get(&pull.branch);
+            let fate = tip.map(|tip| pulls.fate(&waiting(&pull.branch, tip)));
+            let is_its = matches!(fate, Some(Fate::Merged { number, .. }) if number == pull.number);
+            has(&pull.landed) || has(&pull.tip) || is_its
+        };
+        let merged = told.merged.iter().filter(|pull| !is_here(pull));
+        tasks.extend(merged.map(|pull| Task {
+            state: State::Merged,
+            ..Task::of(pull)
+        }));
         for task in tasks.iter_mut().filter(|task| task.state == State::Open) {
             let tip = task.tip.clone().unwrap_or_default();
             if let Some(branch) = self.branches.at(&tip) {
@@ -409,6 +414,21 @@ fn parse(text: &str, me: &Me) -> Commits {
             ))
         })
         .collect()
+}
+
+impl Task {
+    /// One of which only its pull request is known here.
+    fn of(pull: &open::Pull) -> Task {
+        let agent = maker(&pull.branch).map(str::to_string);
+        Task {
+            title: pull.title.clone(),
+            agent: agent.clone(),
+            agents: agent.into_iter().collect(),
+            at: vec![pull.began, pull.at],
+            branch: pull.branch.clone(),
+            ..Task::default()
+        }
+    }
 }
 
 fn maker(branch: &str) -> Option<&'static str> {
@@ -799,7 +819,8 @@ fn done(
     let begun_from = begun_from(&tasks, commits);
     for task in tasks.iter().rev() {
         let last = task.landed.as_ref().or(task.commits.last());
-        let last = last.or(task.pull.as_ref().map(|_| &task.title));
+        let is_known_by_its_pull = task.pull.is_some() || task.state == State::Merged;
+        let last = last.or(is_known_by_its_pull.then_some(&task.title));
         if let Some(known_by) = last.filter(|_| task.topic.is_empty()) {
             work.untold.push(Untold {
                 known_by: known_by.clone(),

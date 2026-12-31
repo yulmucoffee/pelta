@@ -23,6 +23,7 @@ const DAY: i64 = 24 * 60 * 60;
 const EVERY: i64 = 10 * 60;
 const FRESH: i64 = 60;
 const MOST: usize = 50;
+const MOST_MERGED: usize = 100;
 const MOST_LOOKED_INTO: usize = 10;
 const MOST_ALTERED: usize = 50;
 pub const PATCH: usize = 4_000;
@@ -39,6 +40,14 @@ pub struct Open {
     pub pulls: Vec<Pull>,
 }
 
+/// Mine that were merged lately. What is done in the cloud is over before anyone fetches it here.
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Merged {
+    tried: i64,
+    pub pulls: Vec<Pull>,
+}
+
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
 #[serde(default)]
 pub struct Pull {
@@ -51,7 +60,9 @@ pub struct Pull {
     pub is_put_to_me: bool,
     is_draft: bool,
     pub branch: String,
-    tip: String,
+    pub tip: String,
+    /// What it became in the main branch, once it was merged.
+    pub landed: String,
     pub began: i64,
     pub at: i64,
     pub files: Vec<String>,
@@ -100,6 +111,44 @@ impl Open {
     }
 }
 
+impl Merged {
+    pub fn file(desk: &Desk) -> PathBuf {
+        desk.at.join("merged.json")
+    }
+
+    pub fn of(desk: &Desk) -> Merged {
+        match is_wanted(desk) {
+            true => desk::read(&Merged::file(desk)),
+            false => Merged::default(),
+        }
+    }
+
+    fn look(desk: &Desk, hub: &Hub) -> Option<()> {
+        let me = Open::of(desk).me;
+        let mut merged = Merged::of(desk);
+        if me.is_empty() || (0..EVERY).contains(&(now() - merged.tried)) {
+            return None;
+        }
+        merged.tried = now();
+        let path =
+            format!("/pulls?state=closed&sort=updated&direction=desc&per_page={MOST_MERGED}");
+        if let Ok(found) = hub.asks("GET", &hub.path(&path), None) {
+            let found = found.as_array().into_iter().flatten();
+            let landed = found.filter_map(|pull| {
+                let at = time(&pull["merged_at"])?;
+                let landed = pull["merge_commit_sha"].as_str()?.to_string();
+                Some(Pull {
+                    at,
+                    landed,
+                    ..read(pull, &me, &hub.place)?
+                })
+            });
+            merged.pulls = landed.filter(|pull| pull.is_mine).collect();
+        }
+        desk::write(&Merged::file(desk), &merged).ok()
+    }
+}
+
 pub fn words(desk: &Desk, ledger: &Ledger, checkout: &Checkout, files: &[String]) -> Vec<Word> {
     let open = Open::of(desk);
     let at_them: Vec<(&Pull, &String)> = open
@@ -144,6 +193,7 @@ fn patches(desk: &Desk, number: u64) -> PathBuf {
 
 pub fn forget(desk: &Desk) {
     let _ = std::fs::remove_file(Open::file(desk));
+    let _ = std::fs::remove_file(Merged::file(desk));
     let _ = std::fs::remove_dir_all(desk.at.join("open"));
 }
 
@@ -167,7 +217,11 @@ pub fn beside(desks: &[Desk]) {
 pub fn at(places: &[(Desk, String)]) {
     std::thread::scope(|scope| {
         for (desk, place) in places.iter().filter(|(desk, _)| is_wanted(desk)) {
-            scope.spawn(move || exchange(desk, || Hub::at(desk, place.clone()), EVERY, false));
+            scope.spawn(move || {
+                let hub = || Hub::at(desk, place.clone());
+                exchange(desk, hub, EVERY, false);
+                Merged::look(desk, &hub().ok()?)
+            });
         }
     });
 }

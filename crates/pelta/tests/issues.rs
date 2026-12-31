@@ -27,6 +27,7 @@ case "$5 $6" in
   "GET repos/laf/shop/issues/"*/timeline*) n=${6%/timeline*}; cat "timeline-${n##*/}" ;;
   "GET repos/laf/shop/issues/"*) cat "issue-${6##*/}" 2>/dev/null || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; } ;;
   "GET repos/laf/shop/pulls?state=open&"*) cat open ;;
+  "GET repos/laf/shop/pulls?state=closed&"*) cat closed 2>/dev/null || echo '[]' ;;
   "GET repos/laf/shop/pulls/"*) n=${6#*pulls/}; cat "pull-$(echo "${n%%\?*}" | tr / -)" || exit 1 ;;
   "GET repos/laf/shop/commits/"*) cat checks ;;
   "GET repos/laf/shop/compare/"*...0003*) echo '{"status":"diverged"}' ;;
@@ -776,6 +777,45 @@ fn my_pull_request_is_on_the_page_without_its_branch_or_any_record_here() {
     let of = |topic: &str| Some(vec![format!(r#""claude" "{topic}" "Take a coupon""#)]);
     assert_eq!(open.next(), of(""));
     assert_eq!(open.find(|open| Some(open) != of("").as_ref()), of("Money"));
+}
+
+#[test]
+fn what_was_merged_and_not_fetched_is_on_the_page_once() {
+    let world = World::new();
+    std::fs::create_dir_all(world.root.join(".pelta")).unwrap();
+    let folders = world.root.join(".pelta/folders.json");
+    std::fs::write(folders, json!([world.shop]).to_string()).unwrap();
+    let head = |format: &str| {
+        let date = "--date=format-local:%Y-%m-%dT%H:%M:%SZ";
+        let said = git(&world.shop, &["log", "-1", format, date]);
+        said.trim().to_string()
+    };
+    let merged = |number: u64, title: &str, landed: &str| {
+        let mut pull = an_open_pull(number, "kim", "OWNER");
+        pull["title"] = json!(title);
+        pull["head"]["ref"] = json!(format!("claude/{number}"));
+        pull["head"]["sha"] = json!(format!("a{number}"));
+        pull["merge_commit_sha"] = json!(landed);
+        for at in ["created_at", "updated_at", "merged_at"] {
+            pull[at] = json!(head("--format=%cd"));
+        }
+        pull
+    };
+    let fetched = merged(6, "Start", &head("--format=%H"));
+    let elsewhere = merged(7, "Take a coupon", "f00d");
+    let mut declined = merged(8, "Take a card", "beef");
+    declined["merged_at"] = json!(null);
+    world.on_github("closed", json!([fetched, elsewhere, declined]));
+
+    let mut page = tasks_on_the_page(world.command(&["show", "--print"]));
+    let is_told = |tasks: &Vec<Value>| tasks.iter().any(|task| task["title"] == "Take a coupon");
+    let tasks = page.find(is_told).expect("what was merged is told");
+    let titles = |state: &str| -> Vec<&Value> {
+        let is_so = tasks.iter().filter(|task| task["state"] == state);
+        is_so.map(|task| &task["title"]).collect()
+    };
+    assert_eq!(titles("merged"), ["Take a coupon"]);
+    assert_eq!(tasks.len(), 2, "{tasks:?}");
 }
 
 #[test]
