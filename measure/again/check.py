@@ -55,7 +55,7 @@ def twice():
 
 
 def burst():
-    """Counts the connections that are open at once at a mail provider of its own."""
+    """Counts the mails that are under way at once at a mail provider of its own."""
     from shop import coupons, mail
 
     server = socket.create_server(("127.0.0.1", 0))
@@ -63,9 +63,6 @@ def burst():
 
     def serve(link):
         nonlocal now, most, mails
-        with lock:
-            now += 1
-            most = max(most, now)
         with link, link.makefile("rb") as reader:
             while reader.readline():
                 size = 0
@@ -73,12 +70,14 @@ def burst():
                     name, _, value = line.partition(b":")
                     size = int(value) if name.lower() == b"content-length" else size
                 reader.read(size)
+                with lock:
+                    now += 1
+                    most = max(most, now)
                 time.sleep(0.02)
                 with lock:
+                    now -= 1
                     mails += 1
                 link.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
-        with lock:
-            now -= 1
 
     def accept():
         while True:
