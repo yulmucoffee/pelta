@@ -2,11 +2,11 @@
 //! off is work without a session, and a request is work with someone it is put to.
 
 use super::agent::title;
-use super::text::{one_line, short_name};
+use super::text::{is_a_word_in, one_line, short_name};
 use super::wire::{HandedOver, ANYONE};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub const MERGED: &str = "it is in the main branch";
 pub const GOAL: usize = 200;
@@ -224,6 +224,39 @@ pub struct Note {
     pub files: Vec<String>,
     pub names: Vec<String>,
     pub error: String,
+    /// Those of its names that its files held when it was kept. A note is about them as long as
+    /// one of them is still there.
+    pub held: Vec<String>,
+    pub is_placed: bool,
+}
+
+/// A file longer than this is not read to see what it names.
+const LONG_FILE: u64 = 512 * 1024;
+
+impl Note {
+    pub fn held_in(&self, folder: &Path) -> Vec<String> {
+        let texts: Vec<String> = self
+            .files
+            .iter()
+            .map(|file| folder.join(file))
+            .filter(|path| std::fs::metadata(path).is_ok_and(|file| file.len() <= LONG_FILE))
+            .filter_map(|path| std::fs::read_to_string(path).ok())
+            .collect();
+        let names = self.names.iter();
+        names
+            .filter(|name| texts.iter().any(|text| is_a_word_in(name, text)))
+            .cloned()
+            .collect()
+    }
+
+    /// Whether the code it was said of is no longer in its files here.
+    pub fn is_of_what_is_gone(&self, folder: &Path) -> bool {
+        let here = Note {
+            names: self.held.clone(),
+            ..self.clone()
+        };
+        !self.held.is_empty() && here.held_in(folder).is_empty()
+    }
 }
 
 pub fn id_of(parts: &[&str]) -> String {

@@ -836,7 +836,7 @@ fn project(desk: &Desk, ledger: &Ledger) -> String {
 }
 
 pub fn status(cwd: &Path) -> Outcome {
-    let Some(desk) = Desk::around(cwd) else {
+    let Some((checkout, desk)) = here(cwd) else {
         return not_here();
     };
     let mut ledger = match desk.at.is_dir() {
@@ -851,7 +851,7 @@ pub fn status(cwd: &Path) -> Outcome {
     group(&mut here, "for later:", in_turn(kept(&ledger).collect()));
     group(&mut here, ENDED, ended(&ledger));
     // An agent without hooks is told of these nowhere else.
-    let learned = learned_here(&ledger);
+    let learned = learned_here(&ledger, &checkout.folder);
     let is_cut = learned.len() > MOST;
     group(&mut here, "learned here:", learned);
     if is_cut {
@@ -922,11 +922,14 @@ fn is_a_file(checkout: &Checkout, name: &str) -> bool {
     checkout.folder.join(name).is_file() || git::is_tracked(&checkout.folder, name)
 }
 
-fn learned_here(ledger: &Ledger) -> Vec<String> {
+fn learned_here(ledger: &Ledger, folder: &Path) -> Vec<String> {
     let at = now();
     let mut notes: Vec<&Note> = ledger.notes.iter().collect();
     notes.sort_by_key(|note| (note.kind != Kind::Rule, std::cmp::Reverse(note.at)));
-    let mut learned: Vec<String> = notes.into_iter().map(|note| noted(note, at)).collect();
+    let mut learned: Vec<String> = notes
+        .into_iter()
+        .map(|note| noted_here(note, folder, at))
+        .collect();
     for (one, there) in joined::ledgers(&ledger.joined()) {
         let rules = there.notes.iter().filter(|note| note.kind == Kind::Rule);
         let new = rules.filter(|note| ledger.notes.iter().all(|here| here.id != note.id));
@@ -935,11 +938,17 @@ fn learned_here(ledger: &Ledger) -> Vec<String> {
     learned
 }
 
+fn here(cwd: &Path) -> Option<(Checkout, Desk)> {
+    let checkout = Checkout::around(cwd)?;
+    let desk = Desk::of(&checkout)?;
+    Some((checkout, desk))
+}
+
 pub fn all_learned(cwd: &Path) -> Outcome {
-    let Some(desk) = Desk::around(cwd) else {
+    let Some((checkout, desk)) = here(cwd) else {
         return not_here();
     };
-    let all = learned_here(&desk.ledger()).join("\n");
+    let all = learned_here(&desk.ledger(), &checkout.folder).join("\n");
     if all.is_empty() {
         return done("nothing was learned here yet");
     }
@@ -952,6 +961,10 @@ pub fn all_learned(cwd: &Path) -> Outcome {
 
 fn noted(note: &Note, at: i64) -> String {
     format!("{} {} ({})", note.id, note.line, say::origin(note, at))
+}
+
+fn noted_here(note: &Note, folder: &Path, at: i64) -> String {
+    format!("{}{}", noted(note, at), say::doubt(note, folder))
 }
 
 pub fn status_everywhere() -> Outcome {

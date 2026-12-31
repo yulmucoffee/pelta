@@ -286,6 +286,7 @@ impl Ledger {
                     files: touched.into_iter().take(FILES_OF_NOTE).collect(),
                     names: code_names(words),
                     error,
+                    ..Note::default()
                 };
                 self.notes.retain(|old| {
                     let is_about_the_same = !note.names.is_empty() && old.names == note.names;

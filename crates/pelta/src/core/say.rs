@@ -12,6 +12,7 @@ use super::team::{Others, Theirs};
 use super::text::{ago, one_line, some_of};
 use super::wire::Shared;
 use super::work::{Kind, Note, Work, LAST_WORDS};
+use std::path::Path;
 
 const CARD: usize = 600;
 const FILES: usize = 5;
@@ -121,13 +122,18 @@ pub fn card_lines(work: &Work) -> Vec<String> {
     lines
 }
 
-pub fn notes(notes: &[&Note], now: i64) -> Vec<Word> {
+pub fn notes(notes: &[&Note], folder: &Path, now: i64) -> Vec<Word> {
     let head = "Pelta: kept from earlier work here, on this and on other things. Before you settle how to do what your person asked, see which of it holds there too, also where it was said of another file. Check it against the code.";
     notes
         .iter()
         .enumerate()
         .map(|(at, note)| {
-            let line = format!("- {} ({})", note.line, origin(note, now));
+            let line = format!(
+                "- {} ({}){}",
+                note.line,
+                origin(note, now),
+                doubt(note, folder)
+            );
             Word {
                 key: key_of(note),
                 agent: match at {
@@ -141,6 +147,23 @@ pub fn notes(notes: &[&Note], now: i64) -> Vec<Word> {
             }
         })
         .collect()
+}
+
+/// A note outlives the code it was said of, and nothing but that code can say so.
+pub fn doubt(note: &Note, folder: &Path) -> String {
+    if !note.is_of_what_is_gone(folder) {
+        return String::new();
+    }
+    let names: Vec<String> = note.held.iter().map(|name| format!("`{name}`")).collect();
+    let then = match note.kind {
+        Kind::Rule => "ask your person".to_string(),
+        _ => format!("run `pelta learned drop {}`", note.id),
+    };
+    format!(
+        ". What it names, {}, is no longer in {}: see whether it still holds, and if not, {then}",
+        names.join(", "),
+        some_of(&note.files, FILES, 0)
+    )
 }
 
 pub fn more_notes(more: usize) -> Word {

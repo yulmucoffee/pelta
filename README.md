@@ -29,6 +29,7 @@ begins. In [our runs](docs/measurements.md#a-failure-that-was-reported-once) the
 12 tasks without Pelta, and in none of 12 with it. When a command failed and then passes, the agent is asked
 whether the reason was something the code does not show. If so it keeps one line, and another agent that
 meets the same error is told. If it fails that way again all the same, the agent is asked to correct the line.
+Once the code a line names is gone from its files, whoever is told of it is told that too, and to see whether it still holds.
 
 **Two agents do not undo each other's work.** The second to come to a file hears who is at it and
 why, before it changes it.
@@ -132,7 +133,7 @@ asked for people's GitHub pictures, which are fetched with `curl` and kept in `~
 | --- | --- |
 | A piece of work | Which agent, folder and branch, which files, when, and the goal in the agent's words |
 | Where it was left | The last check and whether it passed, and the first 300 characters of the agent's last answer |
-| A note | One line, the files it is about, and whether you said it or an agent found it out |
+| A note | One line, the files it is about, which names in it those files held, and whether you said it or an agent found it out |
 
 What you type is not kept. Values from the project's `.env` files, and what looks like a key or a
 password, are taken out of a line before it is written.

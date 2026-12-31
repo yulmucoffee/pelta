@@ -8,7 +8,7 @@ use super::ledger::{is_a_test, Ledger};
 use super::open::Open;
 use super::say::{self, Word};
 use super::scrub::Secrets;
-use super::text::seen;
+use super::text::{is_a_word_in, is_part_of_a_word, seen};
 use super::work::{code_names, Work};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -273,17 +273,6 @@ impl Altered {
                 .iter()
                 .any(|now| text.lines().any(|line| line.trim() == now))
     }
-}
-
-fn is_a_word_in(word: &str, text: &str) -> bool {
-    text.match_indices(word).any(|(at, _)| {
-        !text[..at].ends_with(is_part_of_a_word)
-            && !text[at + word.len()..].starts_with(is_part_of_a_word)
-    })
-}
-
-fn is_part_of_a_word(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
 }
 
 fn bare(line: &str) -> &str {

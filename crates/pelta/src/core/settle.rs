@@ -127,10 +127,25 @@ pub fn settle(ledger: &mut Ledger, now: i64) -> Vec<Work> {
     ledger
         .notes
         .retain(|note| note.kind == Kind::Rule || now - note.used < UNUSED_NOTE);
+    place_notes(ledger, somewhere.as_deref());
     ledger
         .sessions
         .retain(|_, session| now - session.at < SESSION);
     away
+}
+
+/// What a note names is looked for once, where it was said, when its files are known.
+fn place_notes(ledger: &mut Ledger, somewhere: Option<&Path>) {
+    let work = &ledger.work;
+    let unplaced = ledger.notes.iter_mut().filter(|note| !note.is_placed);
+    for note in unplaced.filter(|note| !note.files.is_empty() && !note.names.is_empty()) {
+        let of_it = work.iter().find(|work| work.id == note.work);
+        let Some(folder) = of_it.map(|work| work.folder.as_path()).or(somewhere) else {
+            continue;
+        };
+        note.held = note.held_in(folder);
+        note.is_placed = true;
+    }
 }
 
 pub fn put_away(past: &mut Vec<Work>, away: Vec<Work>, now: i64) {
