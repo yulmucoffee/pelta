@@ -114,6 +114,7 @@ header { display: flex; align-items: flex-start; gap: 24px; padding-bottom: 40px
 .logo.grok { background: var(--ink); mask: url("logos/grok.svg") center/contain no-repeat; }
 .logo.opencode { background: var(--ink); mask: url("logos/opencode.svg") center/contain no-repeat; }
 .logo.antigravity { background-image: url("logos/antigravity.svg"); }
+.logo svg { width: 100%; height: 100%; fill: none; stroke: var(--rest); stroke-width: 2; stroke-linecap: round; }
 .logo.other { box-shadow: inset 0 0 0 1.5px light-dark(#6b6b6b, #a3a3a3); border-radius: 5px; }
 .face { display: grid; place-items: center; width: 18px; height: 18px; flex: none; border-radius: 50%; background: var(--own); color: var(--paper); font-size: 10px; line-height: 1; font-style: normal; font-weight: 600; overflow: hidden; }
 .face img { width: 100%; height: 100%; object-fit: cover; }

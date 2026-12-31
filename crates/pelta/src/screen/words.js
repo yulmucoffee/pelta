@@ -1,7 +1,7 @@
 const KO = navigator.language.startsWith('ko');
 const T = KO ? {
   clear: '확인할 일이 없어요', connected: '연결됐어요', first: '에이전트가 저장소에서 일하면 여기에 보여요',
-  asks: Object.fromEntries(Object.entries({ blocked: '풀까요?', failed: '검사를 고칠까요?', conflict: '충돌을 풀까요?', changes: '고칠까요?', review: '검토할까요?', merge: '병합할까요?' }).map(([what, ask]) => [what, (hasMore, isSentence) => (hasMore && !isSentence ? `부터 ${ask}` : hasMore ? `, 이것부터 ${ask}` : `, ${ask}`)])),
+  asks: Object.fromEntries(Object.entries({ blocked: '막힌 곳을 풀까요?', failed: '검사를 고칠까요?', conflict: '충돌을 풀까요?', changes: '고칠까요?', review: '검토할까요?', merge: '병합할까요?' }).map(([what, ask]) => [what, (hasMore, isSentence) => (hasMore && !isSentence ? `부터 ${ask}` : hasMore ? `, 이것부터 ${ask}` : `, ${ask}`)])),
   next: { name: '다음', issue: '문제 풀기', changes: '수정', review: '검토', merge: '병합' }, untold: '그 밖', all: '모든 작업', sorting: '주제로 나누는 중', gap: (s) => (s < 48 * 3600 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86400)}d`),
   which: '어떤 프로젝트를 볼까요?', start: '시작', hide: '숨기기', show: '다시 보기', stopped: (n) => `멈춘 작업 ${n}개`, hidden: (n) => `숨긴 프로젝트 ${n}개`, projects: '화면에 보일 프로젝트', plugin: '플러그인으로 연결됨',
   waits: { working: '작업 중', issue: '이슈', changes: '수정 요청', review: '검토 중', merge: '병합 대기', idle: '대기' },

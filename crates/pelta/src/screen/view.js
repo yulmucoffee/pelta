@@ -6,7 +6,6 @@ const AGENTS = {
   antigravity: ['Antigravity', 'light-dark(#179f94,#2fa896)'],
 };
 const nameOf = (agent, model) => model || (agent ? own(AGENTS, agent)?.[0] || agent : T.me);
-const PEOPLE = ['light-dark(#8347d8,#a97bf0)', 'light-dark(#0a86b8,#3fb2df)', 'light-dark(#c23f86,#e573ad)', 'light-dark(#8a6d00,#c9a62b)', 'light-dark(#0f8a5f,#4cc496)'];
 const mates = () => [...new Set(D.projects.flatMap((project) => project.told.mates.map((mate) => mate.name)))].sort();
 const isTogether = () => state.together && mates().length > 0;
 const PICTURES = new Map();
@@ -17,14 +16,12 @@ function pictureOf(person) {
   if (!PICTURES.has(from)) {
     const picture = new Image();
     PICTURES.set(from, null);
-    picture.onload = () => { PICTURES.set(from, { src: picture.src, color: clearest(picture) }); render(); };
+    picture.onload = () => { PICTURES.set(from, { src: picture.src, hue: clearest(picture) }); render(); };
     picture.src = `faces/${from}`;
   }
   return PICTURES.get(from);
 }
-/** The hues my own lines may have, by the agents most of them are of. No teammate's line gets one. */
-const MINE = [0, 45];
-/** The strongest colour of a picture. The average of one is mostly a grey brown, and much like that of the next. */
+/** The strongest hue of a picture. The average of one is mostly a grey brown, and much like that of the next. */
 function clearest(picture) {
   const size = 24, canvas = Object.assign(document.createElement('canvas'), { width: size, height: size }), pen = canvas.getContext('2d');
   pen.drawImage(picture, 0, 0, size, size);
@@ -39,12 +36,29 @@ function clearest(picture) {
   }
   const most = hues.reduce((a, b) => (b.weight > a.weight ? b : a));
   if (most.weight < size * size * 0.01) return null;
-  const hue = Math.round(Math.atan2(most.y, most.x) * 180 / Math.PI);
-  return hue > MINE[0] && hue < MINE[1] ? null : `light-dark(oklch(from hsl(${hue} 80% 50%) .55 .15 h),oklch(from hsl(${hue} 80% 50%) .74 .13 h))`;
+  return Math.round(Math.atan2(most.y, most.x) * 180 / Math.PI + 360) % 360;
+}
+/** Hues and how light they are, that are told apart, and from the agents, the marks and each other. */
+const PEOPLE = [[268, 0.55], [195, 0.6], [322, 0.55], [50, 0.5], [212, 0.42], [345, 0.42], [80, 0.62], [285, 0.38], [185, 0.4], [300, 0.7], [205, 0.72], [35, 0.4]];
+const TAKEN = [0, 20, 135, 236], ALIKE = 24;
+/** A colour for each teammate: that of their picture, unless it is much like one that is taken. */
+function coloursOf(people) {
+  const taken = [...TAKEN], colours = new Map(), isFree = (hue) => taken.every((other) => Math.abs((hue - other + 540) % 360 - 180) >= ALIKE);
+  for (const person of people) {
+    const hue = pictureOf(person)?.hue ?? null;
+    if (hue === null || !isFree(hue)) continue;
+    taken.push(hue);
+    colours.set(person, [hue, 0.55]);
+  }
+  const own = taken.slice(TAKEN.length), left = PEOPLE.filter(([hue]) => own.every((other) => Math.abs((hue - other + 540) % 360 - 180) >= ALIKE));
+  people.filter((person) => !colours.has(person)).forEach((person, i) => colours.set(person, left[i % left.length]));
+  return colours;
 }
 const colorOf = (tone) => {
   if (!tone?.startsWith('person ')) return own(AGENTS, tone || '')?.[1] || 'light-dark(#8a8a8a,#8f8f8f)';
-  return tone === 'person ' ? 'var(--ink)' : pictureOf(tone.slice(7))?.color || PEOPLE[mates().indexOf(tone.slice(7)) % PEOPLE.length];
+  if (tone === 'person ') return 'var(--ink)';
+  const [hue, light] = scene.colours.get(tone.slice(7));
+  return `light-dark(oklch(from hsl(${hue} 80% 50%) ${light} .15 h),oklch(from hsl(${hue} 80% 50%) ${light + 0.19} .13 h))`;
 };
 const TONES = { fail: 'var(--red)', ask: 'var(--amber)', done: 'var(--green)', drop: 'var(--dim)', ship: 'var(--dim)' };
 const ICONS = {
@@ -52,6 +66,7 @@ const ICONS = {
   fail: 'M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0M12 7.6v5.2M12 16.2v.01',
   done: 'M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0M8.4 12.2l2.5 2.5 4.9-5',
   drop: 'M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0M9 9l6 6M15 9l-6 6',
+  commit: 'M3 12h5.5M15.5 12H21M15.5 12a3.5 3.5 0 1 1-7 0a3.5 3.5 0 1 1 7 0',
   ship: 'M8.6 14.8C9.2 9 13 4.3 20.4 3.6C19.7 11 15 14.8 9.2 15.4ZM8.8 11.3L5 11.8L7.6 8.3L11 7.8M12.7 15.2L12.2 19L15.7 16.4L16.2 13M7 16.5C5.2 17 4.4 18.5 4 20C5.5 19.6 7 18.8 7.5 17M15 9v.01',
   before: 'M14 6l-6 6 6 6',
   after: 'M10 6l6 6-6 6',
@@ -63,7 +78,7 @@ const SVG = 'http://www.w3.org/2000/svg';
 /** Where now stands, and how far after it stands what comes next. */
 const NOW_AT = 0.76, NEXT = 62, NEXT_ROOM = 190;
 const SHORTEST = 3, BESIDE = 13;
-const BEND = [24, 96], LEAST_BEND = 14;
+const BEND = [24, 96], LEAST_BEND = 24;
 const YEARS = 12, ENTRIES = 8, CHIPS = 3;
 const TITLE = 20, GAP = 32, APART = 64;
 const STILL = 160;
@@ -105,7 +120,7 @@ const faces = (people) => h('span', { class: 'faces' }, ...people.slice(0, FACES
 const pill = (person, agents) => h('span', { class: `pill${person ? '' : ' mine'}`, title: nameOfPerson(person) }, face(person), agents.length > 0 && h('span', { class: 'logos' }, ...agents.map((agent) => h('span', {}, logo(agent)))));
 /** What is drawn once and kept is drawn again when a picture came. */
 const signOf = (...parts) => JSON.stringify([...parts, [...PICTURES.values()].filter(Boolean).length, isTogether()]);
-const logo = (agent) => h('i', { class: `logo ${own(AGENTS, agent || '') ? agent : agent ? 'other' : ''}`, 'aria-hidden': 'true' });
+const logo = (agent) => h('i', { class: `logo ${own(AGENTS, agent || '') ? agent : agent ? 'other' : ''}`, 'aria-hidden': 'true' }, !agent && icon('commit'));
 /** An element made once for each key and kept, so focus and movement last while the data changes. */
 function keep(parent, items, make, fill) {
   const had = parent.kept || new Map(), now = new Map();
@@ -164,8 +179,9 @@ const asked = () => scene.tasks.filter(({ place }) => place === 'asks').sort((a,
 function headline(asks) {
   if (!asks.length) return { title: T.clear };
   const [task] = asks, status = statusOf(task), { job, pull } = (task.works || [task]).find((work) => !work.person && troubleOf(work)) || task;
+  const isForeign = pull && /[가-힣]/.test(task.title) !== KO;
   const what = status !== 'issue' ? status : isBlocked(job) ? 'blocked' : pull.failed.length ? 'failed' : 'conflict';
-  return { of: task.project.name, title: task.title, ask: T.asks[what](asks.filter((other) => statusOf(other) === status).length > 1, isSentence(task.title)) };
+  return { of: task.project.name, title: isForeign ? `#${pull.number}` : task.title, ask: T.asks[what](asks.filter((other) => statusOf(other) === status).length > 1, !isForeign && isSentence(task.title)) };
 }
 
 const endNow = (now) => (state.span === YEAR ? now : state.end ?? now);
@@ -174,8 +190,8 @@ const endNow = (now) => (state.span === YEAR ? now : state.end ?? now);
 const isChosen = (task) => (!state.open || task.project.folder === state.open) && (!state.who || !isTogether() || state.span === YEAR || task.people.includes(state.who));
 /** What the data says, whatever part of it is looked at. */
 function gather() {
-  const now = Date.now() / 1000, tasks = allTasks(D.projects, now), gaps = gapsOf(tasks.filter(isChosen), now);
-  return { now, tasks, year: yearsOf(D.projects, now), gaps, scales: scalesOf(now, gaps), night: nightOf(gaps, now) };
+  const now = Date.now() / 1000, tasks = allTasks(D.projects, now), gaps = gapsOf(tasks.filter(isChosen), now), year = yearsOf(D.projects, now), first = monthOf(Math.min(now, ...year.filter(isChosen).slice(0, state.unfolded.has('years') ? year.length : YEARS).map(({ start }) => start)));
+  return { now, tasks, year, first, colours: coloursOf(mates()), gaps, scales: scalesOf(now, gaps, first), night: nightOf(gaps, now) };
 }
 const isByTopic = (span) => span >= WEEKS - 0.5;
 /** Puts what is in view on lines. `span` is between two spans while it is being changed by hand. */
@@ -277,9 +293,9 @@ const roomFor = (px) => clamp((widthOf() - X(scene.now) - px) / 24, 0, 1);
 /** The time under the upright line. While the timeline is moved, the line stays where it is on the page. */
 const lineAt = () => (state.span === YEAR ? scene.now : state.head ?? state.end ?? scene.now);
 const isPointing = () => lineAt() < scene.now;
-/** What has its line, with the bend that leads to it, under the upright line, or so near to it that its mark is. Much of what is done takes a moment, which no line hits. */
+/** What has its line, with what leads to it but not a long rest before it, under the upright line, or so near to it that its mark is. Much of what is done takes a moment, which no line hits. */
 function under(row) {
-  const x = headX(), far = (one) => Math.max((seen.joins.get(one.id)?.from ?? X(one.start)) - x, x - X(one.end), 0);
+  const x = headX(), joinOf = (one) => { const join = seen.joins.get(one.id); return join?.bend || !join?.isRest ? join : null; }, far = (one) => Math.max((joinOf(one)?.from ?? X(one.start)) - x, x - X(one.end), 0);
   const nearest = row?.items?.reduce((best, one) => (best && far(best) < far(one) ? best : one), null);
   return nearest && far(nearest) <= BESIDE && (isPointing() || nearest.end === scene.now) ? nearest : null;
 }
@@ -287,14 +303,20 @@ const isSeen = (x) => x >= -1 && x <= widthOf() + 1;
 const canMove = () => state.span !== YEAR;
 
 const isFrom = (one, before) => { for (let at = one.from; at; at = at.from) if (at === before) return true; return false; };
+const firstMark = (one) => X(Math.min(one.end, ...one.marks.map(({ at }) => at)));
+/** What was over on the same line leads on to what comes next there. */
+function followOf(one, others) {
+  const { y } = seen.at.get(one.id), before = others.filter((other) => other.start < one.start && other.end <= one.start && Math.abs(seen.at.get(other.id).y - y) < 1), end = Math.max(...before.map((other) => other.end)), gap = one.start - end;
+  return gap > DAY || one.year ? null : { from: X(end), straight: [X(end), X(one.start)], isRest: gap > REST };
+}
 /** How a line comes from the one it was begun from: straight on, or in one bend that crosses nothing. */
-function joinOf(one, others) {
+function bendOf(one, others) {
   const { from } = one, { y } = seen.at.get(one.id), x = X(one.start), right = X(one.end), gap = one.start - one.left;
   if (!from || gap > DAY || one.year) return null;
   const began = X(one.left), a = seen.at.get(from.id), isRest = gap > REST, onLine = (other, low, high) => other !== one && other !== from && X(other.start) < high && X(other.end) > low;
-  if (!a || Math.abs(a.y - y) < 1) return others.some((other) => Math.abs(seen.at.get(other.id).y - y) < 1 && onLine(other, began + 1, x - 1)) ? null : { from: began, straight: [began, x], isRest };
+  if (!a || Math.abs(a.y - y) < 1) return null;
   const start = Math.max(began + BESIDE, x - clamp(Math.abs(a.y - y) * 1.3, ...BEND)), wide = Math.min(clamp(Math.abs(a.y - y) * 1.3, ...BEND), right - start - 2);
-  if (wide < LEAST_BEND) return null;
+  if (wide < LEAST_BEND || (one.tasks && start + wide > firstMark(one))) return null;
   const between = others.filter((other) => { const at = seen.at.get(other.id).y; return at > Math.min(a.y, y) + 1 && at < Math.max(a.y, y) - 1; });
   if (between.some((other) => onLine(other, start, start + wide / 2))) return null;
   const taken = others.filter((other) => Math.abs(seen.at.get(other.id).y - a.y) < 1 && onLine(other, began + 1, start));
@@ -302,23 +324,39 @@ function joinOf(one, others) {
   return { from: start, straight: !taken.length && from.end <= one.left && [began, start], bend: [start, start + wide], y: a.y, isRest };
 }
 
+/** Nothing shorter is drawn by itself: a rest of that length would be a few dots, and work of that length would be under its mark. */
+const CRUMB = 52, STUB = 28;
 function pathsOf(one) {
   const paths = [], wide = widthOf(), { y } = seen.at.get(one.id), join = seen.joins.get(one.id), inner = join?.bend?.[1] ?? -Infinity;
-  const across = (from, to, at, isRest) => {
+  const isCrumb = (from, to) => Math.min(to, wide) - Math.max(from, 0) < CRUMB;
+  const across = (from, to, at, isRest, tone = one.tone) => {
     const left = Math.max(from + (isRest ? 5 : 0), -60), right = Math.min(to - (isRest ? 4 : 0), wide + 60);
-    if (right >= left) paths.push({ key: `${one.id} ${paths.length}`, d: `M${left} ${at}H${Math.max(right, left + 0.1)}`, one, isRest });
+    if (right >= left) paths.push({ key: `${one.id} ${paths.length}`, d: `M${left} ${at}H${Math.max(right, left + 0.1)}`, one, tone, isRest });
   };
-  if (join?.straight) across(...join.straight, join.y ?? y, join.isRest);
+  const solid = (parts) => {
+    const made = [];
+    for (const part of parts) {
+      const from = Math.max(X(part[0]), inner), to = Math.max(X(part[1]), from + SHORTEST);
+      if (made.length && isCrumb(made.at(-1)[1], from)) made.at(-1)[1] = Math.max(made.at(-1)[1], to); else made.push([from, to]);
+    }
+    return made;
+  };
+  if (join?.straight) across(...join.straight, join.y ?? y, join.isRest && !isCrumb(...join.straight));
   if (join?.bend && inner > -60 && join.bend[0] < wide + 60) {
     const [from, to] = join.bend, middle = (from + to) / 2;
-    paths.push({ key: `${one.id} bend`, d: `M${from} ${join.y}C${middle} ${join.y} ${middle} ${y} ${to} ${y}`, one });
+    paths.push({ key: `${one.id} bend`, d: `M${from} ${join.y}C${middle} ${join.y} ${middle} ${y} ${to} ${y}`, one, tone: one.tone });
   }
-  let last = null;
-  for (const [from, to] of [...one.parts, [one.end, one.end]]) {
-    if (last !== null && from > last) across(Math.max(X(last), inner), X(from), y, true);
-    if (from < one.end || one.start === one.end) across(Math.max(X(from), inner), Math.max(X(to), X(from) + SHORTEST), y);
-    last = to;
-  }
+  const parts = solid(one.parts), end = X(one.end), last = parts.at(-1);
+  if (!join && !one.year) parts[0][0] = Math.min(parts[0][0], firstMark(one) - STUB);
+  if (isCrumb(last[1], end)) last[1] = Math.max(last[1], end);
+  parts.forEach(([from, to], i) => {
+    if (i) across(parts[i - 1][1], from, y, true);
+    across(from, to, y);
+  });
+  if (last[1] < end) across(last[1], end, y, true);
+  // What teammates did is on top, so that their pictures beside the name have lines of their colours.
+  const theirs = Map.groupBy((one.tasks || one.works || []).filter(({ tone }) => tone !== one.tone && tone?.startsWith('person ')), ({ tone }) => tone);
+  for (const [tone, tasks] of theirs) for (const [from, to] of solid(united(tasks.flatMap((task) => task.parts), REST))) across(Math.min(from, to - STUB), to, y, false, tone);
   return paths;
 }
 
@@ -329,7 +367,7 @@ const CLEAR = 22, CLEAR_BY_TOPIC = 64;
 function marksOf(items, named, heads) {
   const kept = [];
   const all = items.flatMap((one) => one.marks.map((mark) => ({ ...mark, one, x: X(mark.at), y: seen.at.get(one.id).y })));
-  for (const mark of all.sort((a, b) => named.has(b.one) - named.has(a.one) || RANK[b.kind] - RANK[a.kind] || b.at - a.at)) {
+  for (const mark of all.sort((a, b) => named.has(b.one) - named.has(a.one) || (b.kind === 'ship') - (a.kind === 'ship') || (b.at === b.one.end) - (a.at === a.one.end) || RANK[b.kind] - RANK[a.kind] || b.at - a.at)) {
     if (isSeen(mark.x) && ![...heads, ...kept].some((other) => Math.abs(other.x - mark.x) < (mark.one.tasks && other.kind ? CLEAR_BY_TOPIC : CLEAR) && Math.abs(other.y - mark.y) < 12)) kept.push(mark);
   }
   return kept;
@@ -347,13 +385,13 @@ function draw() {
   const nowLine = Math.min(X(scene.now), widthOf()), { at } = seen, items = [...seen.items.values()].filter(({ id }) => at.has(id));
   const lit = !isPointing() && items.some(({ id }) => id === state.hover?.id) && state.hover.id, dim = (one) => (lit && one.id !== lit ? 0.5 : 1);
   const ofProject = Map.groupBy(items, ({ project }) => project);
-  seen.joins = new Map(items.map((one) => [one.id, joinOf(one, ofProject.get(one.project))]));
+  seen.joins = new Map(items.map((one) => [one.id, bendOf(one, ofProject.get(one.project)) || followOf(one, ofProject.get(one.project))]));
   const named = new Set(isPointing() ? [...seen.rows.values()].map(under) : []), toneOf = (one, tone) => (!isPointing() || named.has(one) ? tone : 'var(--rest)');
 
-  keep($('svg'), items.flatMap(pathsOf), () => s('path', {}), (el, { d, one, isRest }) => {
+  keep($('svg'), items.flatMap(pathsOf), () => s('path', {}), (el, { d, one, tone, isRest }) => {
     el.setAttribute('d', d);
     el.setAttribute('class', isRest ? 'rest' : '');
-    el.style.stroke = toneOf(one, colorOf(one.tone));
+    el.style.stroke = toneOf(one, colorOf(tone));
     el.style.opacity = at.get(one.id).o * dim(one);
   });
   const isNow = !isPointing(), open = items.filter((one) => !one.year && one.end === scene.now), heads = roomFor(0) ? open.map(({ id }) => ({ x: nowLine, y: at.get(id).y })) : [];
@@ -388,7 +426,7 @@ function draw() {
     const words = row.year ? [one.project.name, one.since ? T.since(monthDay(one.since)) : T.until(monthDay(one.last))] : row.topic ? [one.title] : [one.topic, one.title];
     el.replaceChildren(h('button', { class: 'what', 'aria-pressed': String(isOn) }, logo(one.agent), ...words.slice(0, -1).map((text) => h('span', { class: 'cut' }, text)), faces(others(one.people)), h('span', { class: 'cut' }, words.at(-1))));
   });
-  keep($('gaps'), scene.gaps.map((gap) => ({ key: gap.from, x: X(gap.from), wide: X(gap.to) - X(gap.from) })).filter(({ x, wide }) => x < widthOf() && x + wide > 0), () => h('i', {}), (el, { x, wide }) => {
+  keep($('gaps'), scene.gaps.map((gap) => ({ key: gap.from, x: X(gap.from), wide: X(gap.to) - X(gap.from), days: (gap.to - gap.from) / DAY })).filter(({ x, wide, days }) => x < widthOf() && x + wide > 0 && (days >= 1 || seen.span < MONTH - 0.5)), () => h('i', {}), (el, { x, wide }) => {
     el.className = wide < 8 ? 'thin' : '';
     el.style.cssText = `left:${x}px;width:${Math.min(wide, widthOf() - x)}px;opacity:${clamp((YEAR - seen.span) * 2 - 1, 0, 1)}`;
   });
@@ -436,10 +474,10 @@ function axis(hasNext) {
     if (new Date(day * 1000).getDay() === 1) add(MONTH, day, monthDay(day));
   }
   for (const span of [DAYS, WEEKS]) for (const gap of gaps) add(span, gap.from, gap.text, { x: gap.at });
-  const first = new Date(yearFrom(scene.now) * 1000);
+  const first = new Date(scene.first * 1000);
   for (let i = 0; i < 12; i++) {
     const start = new Date(first.getFullYear(), first.getMonth() + i, 1) / 1000, until = new Date(first.getFullYear(), first.getMonth() + i + 1, 1) / 1000;
-    add(YEAR, (start + until) / 2, month(start));
+    if (start < scene.now) add(YEAR, (start + Math.min(until, scene.now)) / 2, month(start));
   }
   const kept = [], head = isPointing() && isSeen(headX()) ? clamp(headX(), 44, wide - 44) : null;
   for (const label of labels) {
