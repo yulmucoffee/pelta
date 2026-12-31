@@ -2,8 +2,15 @@ pub fn commands(line: &str) -> Option<Vec<&str>> {
     if line.contains("<<") {
         return None;
     }
+    let commands = piped(line)?.into_iter().map(|(command, _)| command);
+    Some(commands.collect())
+}
+
+/// Each command of a line, and whether it reads what the one before it printed.
+pub fn piped(line: &str) -> Option<Vec<(&str, bool)>> {
     let mut commands = Vec::new();
     let mut begin = 0;
+    let mut is_fed = false;
     let mut quote = None;
     let mut chars = line.char_indices();
     while let Some((at, c)) = chars.next() {
@@ -13,21 +20,49 @@ pub fn commands(line: &str) -> Option<Vec<&str>> {
                 chars.next();
             }
             (None, '\'' | '"') => quote = Some(c),
-            (None, ';' | '\n' | '|') => {
-                commands.push(&line[begin..at]);
-                begin = at + 1;
+            (None, '#') if at == begin || line[..at].ends_with(char::is_whitespace) => {
+                while chars.clone().next().is_some_and(|(_, c)| c != '\n') {
+                    chars.next();
+                }
             }
-            (None, '&') if line[at..].starts_with("&&") => {
-                commands.push(&line[begin..at]);
+            (None, '&' | '|') if ["&&", "||"].iter().any(|two| line[at..].starts_with(two)) => {
+                commands.push((&line[begin..at], is_fed));
                 chars.next();
-                begin = at + 2;
+                (begin, is_fed) = (at + 2, false);
+            }
+            (None, ';' | '\n' | '|') => {
+                commands.push((&line[begin..at], is_fed));
+                (begin, is_fed) = (at + 1, c == '|');
             }
             _ => {}
         }
     }
-    commands.push(&line[begin..]);
-    commands.retain(|command| !command.trim().is_empty());
+    commands.push((&line[begin..], is_fed));
+    commands.retain(|(command, _)| !command.trim().is_empty());
     quote.is_none().then_some(commands)
+}
+
+/// The line without what `<<` hands to a program: none of that is run.
+pub fn without_documents(line: &str) -> String {
+    let mut lines = line.lines();
+    let mut kept = Vec::new();
+    while let Some(line) = lines.next() {
+        kept.push(line);
+        for end in line.split("<<").skip(1).filter_map(end_of_document) {
+            let mut after = lines.clone();
+            if after.any(|line| line.trim() == end) {
+                lines = after;
+            }
+        }
+    }
+    kept.join("\n")
+}
+
+fn end_of_document(after: &str) -> Option<&str> {
+    let word = after.trim_start_matches(['-', ' ', '\'', '"', '\\']);
+    word.split(|c: char| c.is_whitespace() || "'\";|&<>()".contains(c))
+        .next()
+        .filter(|end| !end.is_empty())
 }
 
 /// The words of a line made only of words and simple quotes, with nothing a shell would expand,

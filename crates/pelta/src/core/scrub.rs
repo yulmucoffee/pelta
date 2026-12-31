@@ -260,15 +260,24 @@ fn looks_secret(word: &str) -> bool {
                 && part.bytes().any(|b| b.is_ascii_digit())
                 && part.bytes().any(|b| b.is_ascii_alphabetic())
         });
-    let is_address = word
-        .split_once('@')
-        .is_some_and(|(before, after)| !before.is_empty() && after.contains('.'));
+    let is_address = word.split_once('@').is_some_and(|(before, after)| {
+        let is_a_package = !before.contains(':') && is_a_version(after);
+        !before.is_empty() && after.contains('.') && !is_a_package
+    });
     let has_a_sign_in = word.split_once("://").is_some_and(|(_, rest)| {
         rest.split('/')
             .next()
             .is_some_and(|host| host.contains('@'))
     });
     is_key || is_random || is_address || has_a_sign_in
+}
+
+/// `react@18.2.0` names a package, not someone's address. A host by its numbers has four of them.
+fn is_a_version(word: &str) -> bool {
+    let numbers = word.trim_start_matches(['v', '^', '~']);
+    let parts: Vec<&str> = numbers.split('.').collect();
+    let is_a_number = |part: &&str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    (2..=3).contains(&parts.len()) && parts.iter().all(is_a_number)
 }
 
 fn without_folders<'a>(word: &'a str, bare: &'a str) -> &'a str {
@@ -384,6 +393,9 @@ mod tests {
             ("비밀번호: 1234 로 로그인", "비밀번호: [hidden] 로 로그인"),
             ("비밀번호는 qwer1234 입니다", "비밀번호는 [hidden] 입니다"),
             ("mail kim@example.com about it", "mail [hidden] about it"),
+            ("log in as deploy@10.0.0.5", "log in as [hidden]"),
+            ("log in as kim:hunter2@10.1", "log in as [hidden]"),
+            ("log in with P@5.5word", "log in with [hidden]"),
             (
                 "rotate 9f86d081884c7d659a2feaa0c55ad015 now",
                 "rotate [hidden] now",
@@ -423,6 +435,7 @@ mod tests {
             "Key bindings: add one for search",
             "암호화: 새 방식",
             "Tokenizer: split on commas",
+            "Upgrade react@18.2.0 and golang.org/x/tools@v0.20.0",
         ] {
             assert_eq!(Secrets::default().hide(kept), kept);
         }
