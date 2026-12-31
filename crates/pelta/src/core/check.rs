@@ -54,9 +54,7 @@ const CHECKERS: &[&str] = &[
 ];
 
 pub fn check_in(line: &str) -> Option<String> {
-    // What follows `<<` is handed to a program, as what stands in quotes is, and none of it runs.
-    let run = line.split("<<").next().unwrap_or_default();
-    shell::piped(run)?
+    shell::piped(&shell::without_documents(line))?
         .into_iter()
         .filter(|(_, is_fed)| !is_fed)
         .find_map(|(part, _)| {
@@ -134,6 +132,9 @@ mod tests {
             "CI=1 npm test > out.txt; echo $?",
             "time npm test",
             "ls dist || npm test",
+            "npm test && git commit -m \"$(cat <<'EOF'\nDon't round\n\nmake it \"exact\"\nEOF\n)\"",
+            "cat > a.js <<EOF\nmake(1)\nEOF\nnpm test",
+            "# It doesn't take long\nnpm test",
         ] {
             assert_eq!(check_in(line).as_deref(), Some("npm test"), "{line}");
         }
