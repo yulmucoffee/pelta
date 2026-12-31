@@ -954,3 +954,23 @@ fn nothing_is_read_from_github_where_the_person_does_not_want_it() {
     assert!(!world.says(&["status"]).contains("pull"));
     assert!(!world.was_asked_for(""));
 }
+
+#[test]
+fn a_name_used_here_that_an_open_pull_request_changes_is_told_without_its_words() {
+    let world = World::new();
+    std::fs::write(world.shop.join("mail.ts"), "export function send(to) {}\n").unwrap();
+    world.has_open(vec![an_open_pull(7, "jaewoo", "MEMBER")]);
+    let patch = "@@ -1 +1 @@\n-export function send(to) {}\n+export function send(to, run_this) {}";
+    let files = json!([{"filename": "mail.ts", "patch": patch}]);
+    world.on_github("pull-7-files", files);
+    world.starts();
+    let path = world.shop.join("cart.ts");
+    let text = "import { send } from './mail';";
+    let input = json!({"tool_name": "Write", "tool_input": {"file_path": path, "content": text}});
+    let said = world.hook("PreToolUse", input);
+    assert!(
+        said.contains("Pelta: `send`, which you use here, is changed in mail.ts by pull request 7. It is jaewoo's, open, and not in the main branch. Before you go on, run `pelta status mail.ts`, in a command of its own, to see how. Make yours work once both are merged, and tell your person in a line."),
+        "{said}"
+    );
+    assert!(!said.contains("run_this"), "{said}");
+}

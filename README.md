@@ -4,7 +4,7 @@ Your coding agents work in the same project and know nothing of each other. Pelt
 memory: what each is working on, where it left off, and what it learned.
 
 You keep using Claude Code, Codex, Grok and OpenCode as you do now. There is no account, no server, nothing
-running in the background, and no model that Pelta calls. It is one program of 2.0 MB.
+running in the background, and no model that Pelta calls. It is one program of 2.1 MB.
 
 ## What changes for you
 
@@ -32,6 +32,11 @@ meets the same error is told.
 
 **Two agents do not undo each other's work.** The second to come to a file hears who is at it and
 why, before it changes it.
+
+**What is changed elsewhere does not break what is written here.** One agent gives a function another argument
+on its branch while another calls it the old way in a different file. Git merges the two without a word, and the
+result fails. The one that calls it is told of the change, by an agent of yours or an open pull request, while it
+still works on it.
 
 **It knows the open pull requests from the first minute.** Someone's pull request changes the file your agent is
 about to change. Your agent looks at how, makes its change fit, and tells you. Whoever wrote it needs no Pelta,
@@ -214,7 +219,7 @@ changes a file. Everyone who has the repository gets these lines.
 
 | | |
 | --- | --- |
-| Added to each change and each command | Less than 1 ms of Pelta's own work on top of starting a process |
+| Added to each change and each command | About 1 ms of Pelta's own work at most, on top of starting a process |
 | Added to what the agent reads | Nothing at the start, or about 100 tokens with the plugin. A few lines when there is something to say. |
 | Running in the background | Nothing. After a change a second process asks git what became of it, and ends. No agent waits for it. |
 

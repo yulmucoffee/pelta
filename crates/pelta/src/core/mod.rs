@@ -6,6 +6,7 @@
 //! beside it, asks git what became of the work, and writes down what the next hook goes by.
 
 pub mod agent;
+pub mod altered;
 pub mod apart;
 pub mod check;
 pub mod checkout;

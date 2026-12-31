@@ -2,6 +2,7 @@
 //! person is signed in with. It is what everyone there is at, whether they have Pelta or not. It
 //! only reads, and no hook an agent waits for comes through here to GitHub.
 
+use super::altered::{self, Altered};
 use super::checkout::Checkout;
 use super::desk::{self, now, Desk};
 use super::git;
@@ -23,6 +24,7 @@ const EVERY: i64 = 10 * 60;
 const FRESH: i64 = 60;
 const MOST: usize = 50;
 const MOST_LOOKED_INTO: usize = 10;
+const MOST_ALTERED: usize = 50;
 pub const PATCH: usize = 4_000;
 const NAME: usize = 200;
 const CHECKS: usize = 3;
@@ -54,6 +56,7 @@ pub struct Pull {
     tip: String,
     pub at: i64,
     pub files: Vec<String>,
+    pub altered: Vec<Altered>,
     looked_into: String,
     pub stands: Stands,
 }
@@ -228,6 +231,7 @@ impl Open {
                 let known = before.iter().find(|known| known.number == pull.number);
                 if let Some(known) = known.filter(|_| pull.is_of_the_project) {
                     pull.files = known.files.clone();
+                    pull.altered = known.altered.clone();
                     pull.looked_into = known.looked_into.clone();
                     if known.tip == pull.tip {
                         pull.stands = known.stands.clone();
@@ -300,6 +304,7 @@ impl Hub {
             return;
         };
         let mut patches_of = BTreeMap::new();
+        let mut altered = Vec::new();
         for file in found.as_array().into_iter().flatten() {
             let Some(name) = file["filename"].as_str() else {
                 continue;
@@ -309,10 +314,13 @@ impl Hub {
                 continue;
             }
             let patch = file["patch"].as_str().unwrap_or_default();
+            altered.extend(altered::in_patch(name, patch));
             patches_of.insert(name.to_string(), seen(patch, PATCH));
         }
         if desk::write(&patches(desk, pull.number), &patches_of).is_ok() {
             pull.files = patches_of.into_keys().collect();
+            altered.truncate(MOST_ALTERED);
+            pull.altered = altered;
             pull.looked_into = pull.tip.clone();
         }
     }
