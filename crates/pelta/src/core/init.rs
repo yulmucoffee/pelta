@@ -18,7 +18,6 @@ pub fn init(choice: Choice) -> Result<String, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let exe = exe.to_string_lossy();
     let mut lines = Vec::new();
-    let mut is_any_connected = false;
     for agent in chosen(choice.only)? {
         let path = match choice.file {
             Some(file) => PathBuf::from(file),
@@ -30,7 +29,7 @@ pub fn init(choice: Choice) -> Result<String, String> {
                 };
                 // Without its folder the agent is not on this computer, and Pelta does not leave one behind.
                 if !dir.is_dir() {
-                    if !choice.connected {
+                    if choice.only.is_some() {
                         lines.push(format!(
                             "{}: not found on this computer ({} is missing), so nothing was changed",
                             agent.title(),
@@ -59,7 +58,6 @@ pub fn init(choice: Choice) -> Result<String, String> {
             continue;
         }
         agent.connect(&path, &exe)?;
-        is_any_connected = true;
         lines.push(format!(
             "{}: {} ({})",
             agent.title(),
@@ -71,11 +69,8 @@ pub fn init(choice: Choice) -> Result<String, String> {
         let home = desk::home().ok_or("this computer names no home folder to keep Pelta's records in\nnext: set PELTA_HOME to a folder that can be written, then `pelta init`")?;
         desk::make_folder(&home)?;
     }
-    if is_any_connected {
-        lines.push(
-            "work as you always do. An agent that is open already may need a new session"
-                .to_string(),
-        );
+    if lines.is_empty() && !choice.connected {
+        lines.push("no agent that Pelta connects is on this computer".to_string());
     }
     if !choice.remove && !choice.connected {
         let here = std::env::current_dir().ok();

@@ -8,7 +8,7 @@ use super::issues::{self, Issue, Issues};
 use super::ledger::Ledger;
 use super::open::{self, Open, Pull, Stands};
 use super::say;
-use super::team::{Asked, Others, Theirs};
+use super::team::{Asked, Others, Person, Theirs};
 use super::text::{ago, one_line, some_of};
 use super::wire::{HandedOver, Stage};
 use super::work::{turn, State, Work};
@@ -99,7 +99,9 @@ pub fn status(desk: &Desk, ledger: &Ledger) -> Vec<String> {
     if others.people.is_empty() {
         lines.push("nobody else shares anything here yet".to_string());
     } else if work.is_empty() {
-        lines.push("nobody else has anything under way".to_string());
+        let named = |person: &&Person| !person.state.name.is_empty();
+        let names = others.people.values().filter(named).take(MOST);
+        lines.extend(names.map(|person| format!("> {}: nothing under way", person.state.name)));
     }
 
     let mine = ledger.work.iter().filter(|work| work.is_under_way());

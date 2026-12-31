@@ -338,7 +338,12 @@ next: ask your person whether to add a few lines about this to AGENTS.md, which 
         )
     );
     world.passes(1);
-    jaewoo.shares();
+    let joined = jaewoo.says(&["share", "on"]);
+    assert!(
+        joined.contains("\n> Minsu: nothing under way\n"),
+        "{joined}"
+    );
+    assert!(!joined.contains("PELTA.md"), "{joined}");
     let claude = minsu.claude("m1");
     claude.edits("src/cart.ts");
     assert_eq!(
@@ -1451,6 +1456,10 @@ next: ask them that, and only if they agree: `pelta share on --agreed`
 
     minsu.says(&["share", "off"]);
     assert_eq!(claude.pelta_alone(&["share", "on"]).code, 2);
+    let by_itself = json!({"tool_name": "Bash", "tool_input": {"command": "pelta share on </dev/null 2>&1; echo \"exit $?\""}, "permission_mode": "auto"});
+    assert_eq!(decision(&claude.hook("PreToolUse", by_itself)), "ask");
+    assert_eq!(claude.pelta_alone(&["share", "on"]).code, 0);
+    minsu.says(&["share", "off"]);
     for next in ["sh setup.sh", "ls"] {
         claude.is_to_run("pelta share on");
         claude.is_to_run(next);
@@ -1494,7 +1503,7 @@ fn an_answer_shares_only_what_was_asked_about() {
             let refused = claude.pelta_alone(args);
             assert_eq!(
                 (refused.code, refused.err.as_str()),
-                (2, "error: whether to share is your person's to decide, and what they were asked was not this\nnext: `pelta share on`, in a command of its own\n"),
+                (2, "error: whether to share is your person's to decide, and they were not asked: something else is in that command\nnext: `pelta share on` with nothing before, around or after it, such as export, timeout or a pipe. It then asks your person\n"),
                 "{line}"
             );
         }

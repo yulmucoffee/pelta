@@ -210,7 +210,7 @@ fn turn_on(cwd: &Path, args: &[&str]) -> Outcome {
             )
         }
     };
-    let again = format!("pelta share on {}", args.join(" "));
+    let again = format!("{} share on {}", called(), args.join(" "));
     let again = again.replace(AGREED, "");
     let again = again.trim_end();
     let is_for_anyone = args.contains(&ANYONE);
@@ -235,8 +235,8 @@ fn turn_on(cwd: &Path, args: &[&str]) -> Outcome {
     let was_asked = asked.contains(&Asked::OfThese);
     if !was_asked && asked.contains(&Asked::OfOthers) {
         return cannot(
-            "whether to share is your person's to decide, and what they were asked was not this",
-            &format!("`{again}`, in a command of its own"),
+            "whether to share is your person's to decide, and they were not asked: something else is in that command",
+            &format!("`{again}` with nothing before, around or after it, such as export, timeout or a pipe. It then asks your person"),
         );
     }
     if is_an_agent && !args.contains(&AGREED) && !was_asked {
@@ -258,7 +258,9 @@ fn turn_on(cwd: &Path, args: &[&str]) -> Outcome {
                     NOT_SENT_YET.to_string(),
                     commands::status(&checkout.folder).text,
                 ];
-                if !notes::exist(&checkout.folder) {
+                let is_the_first =
+                    Others::of(&desks[0]).is_none_or(|others| others.people.is_empty());
+                if is_the_first && !notes::exist(&checkout.folder) {
                     lines.push("next: ask your person whether to add a few lines about this to AGENTS.md, which also have a teammate's agent offer to install Pelta, and a file for shared notes, PELTA.md. If yes: `pelta share notes`".to_string());
                 }
                 done(lines.join("\n"))
@@ -404,6 +406,14 @@ fn could_be_shared() -> Option<String> {
     })
 }
 
+/// The shell that installed it does not find it by name yet.
+fn called() -> &'static str {
+    match std::env::current_exe() {
+        Ok(exe) if exe.ends_with(".local/bin/pelta") => "~/.local/bin/pelta",
+        _ => "pelta",
+    }
+}
+
 pub fn offer(checkout: &Checkout) -> Option<String> {
     let desk = Desk::of(checkout)?;
     if is_on(&desk) || refusal(&desk).exists() {
@@ -414,7 +424,7 @@ pub fn offer(checkout: &Checkout) -> Option<String> {
     let address = git::address(&checkout.folder, &remote)?;
     desk::make_folder(&desk.at).ok()?;
     (readers(&address, &desk.at) == Readers::Some).then(|| {
-        "next: others work in this project too. Ask your person whether they want to see each other's progress, and if they do: `pelta share on`".to_string()
+        format!("next: others work in this project too. Run `{} share on`, in a command of its own: it asks your person whether to see each other's progress, and shares nothing unless they say yes", called())
     })
 }
 
