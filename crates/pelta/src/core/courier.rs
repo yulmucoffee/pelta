@@ -21,7 +21,6 @@ const REFS: &str = "refs/pelta/state/";
 const FILE: &str = "state.json";
 const OBJECTS: &str = "objects.";
 const LIMIT: Duration = Duration::from_secs(20);
-const LIMIT_FOR_ONE: Duration = Duration::from_secs(5);
 const MOST_BYTES: u64 = 256 * 1024;
 
 pub struct Courier {
@@ -60,10 +59,6 @@ impl Courier {
     }
 
     fn git(&self, args: &[&str], input: &[u8]) -> Result<Vec<u8>, String> {
-        self.git_within(LIMIT, args, input)
-    }
-
-    fn git_within(&self, limit: Duration, args: &[&str], input: &[u8]) -> Result<Vec<u8>, String> {
         std::fs::create_dir_all(&self.objects).map_err(|e| e.to_string())?;
         let theirs = std::env::join_paths([&self.theirs]).map_err(|e| e.to_string())?;
         let mut command = Command::new("git");
@@ -87,7 +82,7 @@ impl Courier {
                 "ssh -o BatchMode=yes -o ConnectTimeout=10",
             );
         }
-        run(ask_nobody(&mut command), input, limit)
+        run(ask_nobody(&mut command), input, LIMIT)
     }
 
     fn has_its_own_ssh(&self) -> bool {
@@ -134,22 +129,10 @@ impl Courier {
     }
 
     pub fn take_down(&self, id: &str) -> Result<(), String> {
-        let name = format!("{REFS}{id}");
-        let is_there = || {
-            self.made(&["ls-remote", "--refs", &self.remote, &name], b"")
-                // The other side also answers with any name that ends like this one.
-                .map(|out| {
-                    out.lines()
-                        .any(|line| line.split('\t').nth(1) == Some(&name))
-                })
-        };
-        if is_there()? {
-            self.push(&format!(":{name}"))?;
-            if is_there()? {
-                return Err("it was not taken down".to_string());
-            }
+        match self.list()?.contains_key(id) {
+            true => self.push(&format!(":{REFS}{id}")),
+            false => Ok(()),
         }
-        Ok(())
     }
 
     pub fn list(&self) -> Result<BTreeMap<String, String>, String> {
@@ -167,18 +150,6 @@ impl Courier {
     }
 
     pub fn fetch<'a>(&self, ids: impl Iterator<Item = &'a String>) -> Result<(), String> {
-        self.fetch_within(LIMIT, ids)
-    }
-
-    pub fn fetch_one(&self, id: &String) -> Result<(), String> {
-        self.fetch_within(LIMIT_FOR_ONE, std::iter::once(id))
-    }
-
-    fn fetch_within<'a>(
-        &self,
-        limit: Duration,
-        ids: impl Iterator<Item = &'a String>,
-    ) -> Result<(), String> {
         let names: Vec<String> = ids.map(|id| format!("{REFS}{id}")).collect();
         let mut args = vec![
             "fetch",
@@ -192,7 +163,7 @@ impl Courier {
             &self.remote,
         ];
         args.extend(names.iter().map(String::as_str));
-        self.git_within(limit, &args, b"").map(|_| ())
+        self.git(&args, b"").map(|_| ())
     }
 
     pub fn open(&self, commit: &str) -> Option<Vec<u8>> {

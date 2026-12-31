@@ -1,4 +1,4 @@
-use super::{cannot, checkout::Checkout, done, guide, Outcome};
+use super::{checkout::Checkout, done, failed, guide, Outcome};
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::Path;
@@ -34,17 +34,13 @@ pub fn add(checkout: &Checkout) -> Outcome {
             "wrote: {}\nnext: show your person the change, and commit it when they agree",
             wrote.join(", ")
         )),
-        Err(error) if error.contains("\nnext: ") => Outcome {
-            text: format!("error: {error}"),
-            code: 2,
-        },
-        Err(error) => cannot(&error, "tell your person, and leave the file as it is"),
+        Err(error) => failed(&error, "tell your person, and leave the file as it is"),
     }
 }
 
 fn write(folder: &Path) -> Result<Vec<&'static str>, String> {
     let mut wrote = Vec::new();
-    let every_agent = guide::file(folder, EVERY_AGENT)?;
+    let every_agent = folder.join(EVERY_AGENT);
     let mut is_changed = guide::put_in(&every_agent)?;
     is_changed |= point_to_the_notes(&every_agent)?;
     if is_changed {
@@ -54,9 +50,9 @@ fn write(folder: &Path) -> Result<Vec<&'static str>, String> {
         .into_iter()
         .filter(|name| folder.join(name).exists())
     {
-        let file = guide::file(folder, name)?;
+        let file = folder.join(name);
         let includes_it = contains(&file, &format!("@{EVERY_AGENT}"))?;
-        if file != every_agent && !includes_it && point_to_the_notes(&file)? {
+        if !includes_it && point_to_the_notes(&file)? {
             wrote.push(name);
         }
     }

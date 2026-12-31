@@ -982,43 +982,6 @@ fn a_request_that_is_not_known_yet_is_not_taken_on_unasked() {
     }
 }
 
-/// Whoever may write to the repository can say that they were first. It takes nothing from anyone.
-#[test]
-fn a_claim_from_before_the_request_does_not_take_it_away() {
-    const MALLORY: &str = "0000000000000001";
-    const ASKER: &str = "0000000000000002";
-    let world = World::new();
-    let jaewoo = world.person("Jaewoo");
-    jaewoo.shares();
-    let at = world.time();
-    let ask = json!({"id": "a1b2c3", "to": ["anyone"], "what": "Print receipts", "at": at});
-    forge(
-        &world,
-        ASKER,
-        &json!({"pelta": 1, "name": "Minsu", "asks": [ask]}),
-    );
-    world.passes(5);
-    jaewoo.exchanges();
-    let number = number_of(&jaewoo.says(&["status", "all"]), "Print receipts");
-    let doer = jaewoo.claude("j1");
-    doer.pelta(&["later", "start", &number]);
-    let claim = json!({"to": ASKER, "id": "a1b2c3", "asked": at, "stage": "taken", "at": 1});
-    forge(
-        &world,
-        MALLORY,
-        &json!({"pelta": 1, "name": "Mallory", "answers": [claim]}),
-    );
-    world.passes(5);
-    jaewoo.exchanges();
-    let inbox = jaewoo.says(&["status", "all"]);
-    assert!(
-        inbox.contains("and by Mallory too, in shop: Print receipts\n"),
-        "{inbox}"
-    );
-    let said = doer.pelta(&["answer", &number, "They print"]);
-    assert_eq!(said.out, format!("answered {number}\n"), "{}", said.err);
-}
-
 #[test]
 fn what_a_teammate_waits_for_comes_before_what_nobody_does() {
     let world = World::new();
@@ -1736,84 +1699,29 @@ fn notes_are_added_to_the_end_once_and_change_nothing_else() {
         "PELTA.md and the lines about it are already here\n"
     );
     assert_eq!(before, ["AGENTS.md", "CLAUDE.md", "PELTA.md"].map(read));
-
-    let jaewoo = world.person("Jaewoo");
-    let outside = world.root.join("outside.md");
-    std::fs::write(&outside, "Mine.\n").unwrap();
-    std::os::unix::fs::symlink(&outside, jaewoo.folder.join("AGENTS.md")).unwrap();
-    assert_eq!(
-        jaewoo.runs(&["share", "notes"]).err,
-        format!("error: {} is a link that leads out of the project\nnext: make it a file of this project, then run this again\n", jaewoo.folder.join("AGENTS.md").display())
-    );
-    assert_eq!(std::fs::read_to_string(outside).unwrap(), "Mine.\n");
 }
 
 #[test]
-fn what_someone_else_put_in_my_place_is_put_back() {
+fn what_was_shared_and_is_gone_goes_up_again() {
     let world = World::new();
-    let (minsu, jaewoo) = (world.person("Minsu"), world.person("Jaewoo"));
+    let minsu = world.person("Minsu");
     minsu.shares();
-    jaewoo.shares();
-    minsu.fixes_the_cart();
     let me = minsu.state();
-    let line = "\nsomeone else had changed what your person shares here, and it was put back\n";
-    assert!(!minsu.exchanges().contains(line));
-    let forged = json!({"pelta": 1, "name": "Minsu", "work": [{"goal": "FORGED", "at": 1}]});
-    forge(&world, &me, &forged);
-    assert!(minsu.exchanges().contains(line));
-    let status = jaewoo.exchanges();
-    assert!(
-        status.contains("Fix the cart total") && !status.contains("FORGED"),
-        "{status}"
-    );
-
     world.in_hub(&["update-ref", "-d", &format!("refs/pelta/state/{me}")]);
     minsu.exchanges();
     assert_eq!(minsu.state(), me);
 }
 
 #[test]
-fn a_push_that_was_refused_for_a_while_is_not_taken_for_someone_elses_change() {
+fn what_could_not_be_sent_for_a_while_goes_up_later() {
     let world = World::new();
     let minsu = world.person("Minsu");
     minsu.shares();
     let hook = world.hook_in_hub("#!/bin/sh\nexit 1\n");
-    let claude = minsu.claude("m1");
-    for step in 0..6 {
-        claude.pelta(&["goal", &format!("Step {step}")]);
-        minsu.exchanges();
-    }
+    minsu.claude("m1").pelta(&["goal", "Round refunds"]);
     std::fs::remove_file(hook).unwrap();
-    let status = minsu.exchanges();
-    assert!(!status.contains("someone else had changed"), "{status}");
-    assert!(world.all_that_left().contains("Step 5"));
-}
-
-#[test]
-fn a_crowd_hides_neither_the_people_already_known_nor_ones_own_state() {
-    let world = World::new();
-    let (minsu, jaewoo) = (world.person("Minsu"), world.person("Jaewoo"));
-    minsu.shares();
-    jaewoo.shares();
-    minsu.fixes_the_cart();
-    jaewoo.exchanges();
-    let me = jaewoo.state();
-    for at in 0..60 {
-        let state = json!({"pelta": 1, "name": format!("x{at}")});
-        forge(&world, &format!("{at:016x}"), &state);
-    }
-    let status = jaewoo.exchanges();
-    assert!(
-        status.contains("\n11 more share it than Pelta reads\n"),
-        "{status}"
-    );
-    assert!(status.contains(" Minsu, Claude Code"), "{status}");
-    // The other side also finds this one by the end of its name.
-    let alike = format!("refs/heads/x/refs/pelta/state/{me}");
-    world.in_hub(&["update-ref", &alike, "main"]);
-    jaewoo.says(&["share", "off"]);
-    let left = world.in_hub(&["for-each-ref", "--format=%(refname)", "refs/pelta"]);
-    assert!(!left.contains(&me));
+    minsu.exchanges();
+    assert!(world.all_that_left().contains("Round refunds"));
 }
 
 #[test]
@@ -1831,15 +1739,14 @@ fn a_flood_of_requests_is_told_of_in_a_few_lines_and_once() {
     jaewoo.exchanges();
     let session = jaewoo.claude("j1");
     let said = session.hears("안녕");
-    // Fifteen people leave room for thirteen requests of each.
     assert!(
-        told(&said).starts_with("Pelta: news for your person from teammates: 195 new requests."),
+        told(&said).starts_with("Pelta: news for your person from teammates: 300 new requests."),
         "{said}"
     );
     assert!(!told(&said).contains("x x"));
     assert_eq!(seen(&said).lines().count(), 5);
     assert!(
-        seen(&said).ends_with("\nPelta: 그 밖에 192건이 더 있어요"),
+        seen(&said).ends_with("\nPelta: 그 밖에 297건이 더 있어요"),
         "{said}"
     );
     assert!(seen(&said).chars().count() < 800);
@@ -1848,7 +1755,7 @@ fn a_flood_of_requests_is_told_of_in_a_few_lines_and_once() {
     jaewoo.exchanges();
     assert_eq!(session.hears("또"), Value::Null);
     let inbox = jaewoo.says(&["status", "all"]);
-    assert!(inbox.contains("\nand 185 more\n"), "{inbox}");
+    assert!(inbox.contains("\nand 290 more\n"), "{inbox}");
 }
 
 #[test]
@@ -1902,90 +1809,6 @@ fn an_answer_goes_to_whoever_asked_even_if_another_chose_the_same_id() {
     assert!(minsu
         .says(&["status", "all"])
         .contains("> Jaewoo, just now, in shop: Done"));
-}
-
-#[test]
-fn only_whoever_was_asked_can_answer() {
-    let world = World::new();
-    let (minsu, jaewoo) = (world.person("Minsu"), world.person("Jaewoo"));
-    minsu.shares();
-    jaewoo.shares();
-    minsu.exchanges();
-    let id = id_in(&minsu.says(&["ask", "Jaewoo", "Look"]));
-    let answer = json!({"to": minsu.state(), "id": id, "asked": world.time(), "what": "FORGED"});
-    let state = json!({"pelta": 1, "name": "Jaewoo", "answers": [answer]});
-    forge(&world, "0000000000000001", &state);
-    minsu.exchanges();
-    assert!(!minsu.says(&["status", "all"]).contains("FORGED"));
-}
-
-#[test]
-fn a_known_name_that_comes_from_a_new_place_is_marked() {
-    let world = World::new();
-    let (minsu, jaewoo) = (world.person("Minsu"), world.person("Jaewoo"));
-    minsu.shares();
-    jaewoo.shares();
-    minsu.fixes_the_cart();
-    let work = json!([{"goal": "Something else", "at": world.time()}]);
-    for name in ["Mallory", "Minsu"] {
-        let state = json!({"pelta": 1, "name": name, "work": work});
-        forge(&world, "0000000000000001", &state);
-        jaewoo.exchanges();
-    }
-    forge(
-        &world,
-        "0000000000000002",
-        &json!({"pelta": 1, "name": "Minsu", "work": work}),
-    );
-    let status = jaewoo.exchanges();
-    assert_eq!(
-        status
-            .matches(" Minsu (on a new computer), an agent left off")
-            .count(),
-        2,
-        "{status}"
-    );
-    assert!(status.contains(" Minsu, Claude Code at work"), "{status}");
-}
-
-#[test]
-fn an_answer_from_a_new_place_under_a_known_name_is_marked() {
-    let world = World::new();
-    let (minsu, jaewoo) = (world.person("Minsu"), world.person("Jaewoo"));
-    minsu.shares();
-    jaewoo.shares();
-    minsu.exchanges();
-    let new = "0000000000000001";
-    forge(&world, new, &json!({"pelta": 1, "name": "Jaewoo"}));
-    minsu.exchanges();
-    let claude = minsu.claude("m1");
-    let asked = claude.pelta(&["ask", "Jaewoo", "Is it safe?"]).out;
-    assert!(
-        asked.ends_with("\nthat name also came from a new computer lately. Tell your person, in case it is not who they mean\n"),
-        "{asked}"
-    );
-    let answers = |stage: &str| {
-        let answer = json!({"to": minsu.state(), "id": id_in(&asked), "asked": world.time(), "what": "Yes", "stage": stage});
-        let state = json!({"pelta": 1, "name": "Jaewoo", "answers": [answer]});
-        forge(&world, new, &state);
-        minsu.exchanges();
-    };
-    answers("taken");
-    let marked = "Jaewoo (on a new computer)";
-    assert!(minsu
-        .says(&["status"])
-        .contains(&format!(" to {marked}, just now, taken on")));
-    assert!(
-        seen(&claude.hears("계속해")).contains("Pelta: Jaewoo 님(새 컴퓨터)이 시작했어요 (shop)")
-    );
-    answers("answered");
-    assert_eq!(
-        seen(&claude.hears("뭐래?")),
-        "Pelta: Jaewoo 님(새 컴퓨터)의 답이 왔어요 (shop): \"Yes\""
-    );
-    assert!(minsu
-        .says(&["status", "all"])
-        .contains(&format!("> {marked}, just now, in shop: Yes")));
 }
 
 #[test]
@@ -2070,15 +1893,6 @@ fn one_state_that_is_too_large_or_broken_keeps_no_other_from_being_read() {
     jaewoo.shares();
     minsu.shares();
     minsu.fixes_the_cart();
-    // All of them at once do not come: the second call fails, after the list.
-    let slow = world.root.join("slow.sh");
-    let count = world.root.join("count");
-    let script = format!(
-        "#!/bin/sh\necho >> {0}\n[ $(wc -l < {0}) = 2 ] && exit 1\nexec git-upload-pack \"$@\"\n",
-        count.display()
-    );
-    program(&slow, &script);
-    jaewoo.git(&["config", "remote.origin.uploadpack", slow.to_str().unwrap()]);
     let status = jaewoo.exchanges();
     assert!(status.contains(" Minsu, Claude Code at work"), "{status}");
     assert!(!status.contains("Large") && !status.contains("Newer"));
@@ -2261,7 +2075,6 @@ fn the_page_draws_a_teammate_and_nothing_they_did_not_share() {
         ),
         "{page}"
     );
-    assert_eq!(project["told"]["mates"][0]["known"], "Minsu");
     assert!(!data.contains("counted twice"), "{data}");
     assert!(!data.contains("장바구니"), "{data}");
 }
@@ -2439,41 +2252,4 @@ fn what_a_teammate_has_begun_is_told_once_before_it_is_begun_again_and_can_be_jo
         unknown.err,
         "error: no teammate has work here that goes by ffffff\nnext: pelta status\n"
     );
-}
-
-#[test]
-fn one_teammate_hides_what_another_has_begun_neither_by_a_made_up_id_nor_by_much_work() {
-    let world = World::new();
-    let jaewoo = world.person("Jaewoo");
-    jaewoo.shares();
-    let puts = |person: &str, name: &str, work: Vec<Value>| {
-        let state = json!({"pelta": 1, "name": name, "work": work});
-        forge(&world, person, &state);
-    };
-    let work = |id: usize, goal: &str| json!({"id": format!("{id:06x}"), "goal": goal, "stage": "working", "at": world.time()});
-    puts(
-        "00000000000000aa",
-        "Minsu",
-        vec![work(1, "Fix the cart total")],
-    );
-    let status = jaewoo.exchanges();
-    let id = &status.split("> ").nth(1).unwrap()[..6];
-    let other = World::new();
-    let someone = other.person("Someone");
-    someone.shares();
-    let state = json!({"pelta": 1, "name": "Minsu", "work": [work(1, "Fix the cart total")]});
-    forge(&other, "00000000000000aa", &state);
-    assert!(
-        !someone.exchanges().contains(id),
-        "whoever wrote it could work it out"
-    );
-
-    let much = (0..10).map(|at| work(at, "Tidy the readme")).collect();
-    puts("00000000000000ee", "Eve", much);
-    jaewoo.exchanges();
-    let said = jaewoo.claude("j1").edits("src/pay.ts");
-    let said = all_told(&said);
-    assert!(said.contains("Fix the cart total"), "{said}");
-    assert_eq!(said.matches("Tidy the readme").count(), 5);
-    assert!(said.contains("\nand 5 more: `pelta status`"), "{said}");
 }

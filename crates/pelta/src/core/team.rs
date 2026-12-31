@@ -2,11 +2,11 @@
 
 use super::desk::{self, now, Desk};
 use super::ledger::{Ledger, Reply};
-use super::person::{Did, NEW_COMPUTER};
+use super::person::Did;
 use super::say::{self, Word, NEWS};
 use super::text::{one_line, short_name};
 use super::wire::{known_as, Answer, Ask, Progress, Shared, Stage, State, NAME};
-use super::work::{Priority, Work, ID};
+use super::work::{id_of, Priority, Work};
 use super::{cannot, Outcome};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
@@ -17,9 +17,6 @@ const DAY: i64 = 24 * 60 * 60;
 const HOLDS_FILES_FOR: i64 = 2 * DAY;
 const IS_OPEN_FOR: i64 = 7 * DAY;
 pub const UNANSWERED: i64 = 30 * DAY;
-const MARKED_NEW_FOR: i64 = 14 * DAY;
-const MOST_FILES: usize = 3_000;
-const MOST_ASKED: usize = 200;
 const NUMBER: usize = 8;
 const SHORTEST_NAME: usize = 2;
 pub const TEAM: &str = "team";
@@ -35,10 +32,8 @@ pub struct Others {
     pub place: String,
     pub read: i64,
     pub trouble: Option<String>,
-    pub restored: i64,
     /// Pelta turned it off itself: anyone can read the repository now.
     pub stopped: bool,
-    pub left_out: usize,
     pub people: BTreeMap<String, Person>,
     pub arrived: BTreeMap<String, u64>,
     pub heard: u64,
@@ -49,21 +44,6 @@ pub struct Others {
 pub struct Person {
     pub commit: String,
     pub state: State,
-    pub is_new_since: Option<i64>,
-}
-
-impl Person {
-    fn is_new(&self) -> bool {
-        self.is_new_since
-            .is_some_and(|since| now() - since < MARKED_NEW_FOR)
-    }
-
-    pub fn called(&self) -> String {
-        match self.is_new() {
-            true => format!("{}{NEW_COMPUTER}", self.state.name),
-            false => self.state.name.clone(),
-        }
-    }
 }
 
 pub struct Asked<'a> {
@@ -110,7 +90,6 @@ pub struct Held<'a> {
 
 /// What a teammate has under way, or has just done.
 pub struct Theirs<'a> {
-    mark: &'a str,
     pub person: &'a str,
     pub name: String,
     pub work: &'a Shared,
@@ -121,12 +100,8 @@ impl Theirs<'_> {
         self.work.known_as(self.person)
     }
 
-    /// What goes by it here. Whoever wrote the work chose what it is known as, and could choose that
-    /// of another.
     pub fn id(&self) -> String {
-        let mut id = marked(&format!("{}\n{}", self.mark, self.known_as()));
-        id.truncate(ID);
-        id
+        id_of(&[&self.known_as()])
     }
 }
 
@@ -157,19 +132,9 @@ impl Others {
     }
 
     pub fn trim(&mut self) {
-        let share_of = |all: usize| (all / self.people.len().max(1)).max(1);
-        let (files, asks) = (share_of(MOST_FILES), share_of(MOST_ASKED));
         for person in self.people.values_mut() {
-            let mut room = files;
-            for work in &mut person.state.work {
-                work.keep_files(room);
-                room -= work.files.len();
-            }
-            let state = &mut person.state;
-            state
-                .asks
-                .retain(|ask| ask.is_for_anyone() || ask.to.contains(&self.me));
-            state.asks.drain(..state.asks.len().saturating_sub(asks));
+            let asks = &mut person.state.asks;
+            asks.retain(|ask| ask.is_for_anyone() || ask.to.contains(&self.me));
         }
         let for_anyone: BTreeSet<(String, String, i64)> = self
             .all_asked()
@@ -194,7 +159,7 @@ impl Others {
             person.state.asks.iter().map(move |ask| Asked {
                 mark: &self.mark,
                 by,
-                name: person.called(),
+                name: person.state.name.clone(),
                 ask,
                 taken: None,
                 others_at_it: Vec::new(),
@@ -209,14 +174,7 @@ impl Others {
                 let is_of_it = answer.to == by && answer.id == id && answer.asked == asked;
                 is_of_it && answer.stage != Progress::Seen
             });
-            all.extend(answers.map(|answer| {
-                // Nobody takes on what was not asked yet.
-                let is_likely = answer.at >= asked;
-                (
-                    if is_likely { answer.at } else { i64::MAX },
-                    person.called(),
-                )
-            }));
+            all.extend(answers.map(|answer| (answer.at, person.state.name.clone())));
         }
         all.sort();
         all.into_iter().map(|(_, name)| name).collect()
@@ -375,11 +333,6 @@ impl Others {
         numbers.filter(|number| words.contains(number)).collect()
     }
 
-    pub fn is_any_new(&self, ids: &[String]) -> bool {
-        let mut people = ids.iter().filter_map(|id| self.people.get(id));
-        people.any(Person::is_new)
-    }
-
     pub fn number_what_came(&mut self, ledger: &Ledger) {
         let asked = self.asked(&ledger.replies);
         let mut there: Vec<String> = asked
@@ -492,7 +445,7 @@ impl Others {
         let (person, answer) = self.answer_to(work)?;
         let who = match work.is_for_anyone() {
             true => self.at_it(&self.me, &work.id, work.began).join(" and "),
-            false => person.called(),
+            false => person.state.name.clone(),
         };
         (answer.stage == Progress::Taken).then_some((who, answer.at))
     }
@@ -537,7 +490,7 @@ impl Others {
             let held = person.state.work.iter().filter(names_me);
             held.map(move |work| Held {
                 key: format!("held up {id} {}", work.began),
-                name: person.called(),
+                name: person.state.name.clone(),
                 work,
             })
         });
@@ -555,9 +508,8 @@ impl Others {
         let all = self.people.iter().flat_map(|(id, person)| {
             let work = person.state.work.iter();
             work.map(move |work| Theirs {
-                mark: &self.mark,
                 person: id,
-                name: person.called(),
+                name: person.state.name.clone(),
                 work,
             })
         });
@@ -721,24 +673,17 @@ fn key_of_answer(work: &Work) -> String {
 }
 
 pub fn desk_asked(number: &str) -> Result<Desk, Outcome> {
-    let mut found: Vec<Desk> = Vec::new();
-    for desk in Desk::all() {
-        if let Some(others) = Others::of(&desk) {
-            let asked = others.all_asked().filter(|asked| asked.number() == number);
-            found.extend(asked.map(|_| desk.clone()));
-        }
-    }
-    match found.len() {
-        1 => Ok(found.remove(0)),
-        0 => Err(cannot(
+    let is_asked_in = |desk: &Desk| {
+        let others = Others::of(desk);
+        others.is_some_and(|others| others.all_asked().any(|asked| asked.number() == number))
+    };
+    let found = Desk::all().into_iter().find(is_asked_in);
+    found.ok_or_else(|| {
+        cannot(
             &format!("nothing here goes by {number}"),
             "pelta status all",
-        )),
-        _ => Err(cannot(
-            "two requests go by that id, so nothing was sent. One of them may be made to be taken for the other",
-            "tell your person",
-        )),
-    }
+        )
+    })
 }
 
 #[cfg(test)]
@@ -828,38 +773,5 @@ mod tests {
         for not_named in ["", "jaewoos.rs", "a test", "xkim", "수박"] {
             assert!(!all.is_one_named_in(not_named), "{not_named}");
         }
-    }
-
-    #[test]
-    fn the_more_people_there_are_the_less_a_hook_reads_of_each() {
-        let names: Vec<(String, String)> = (0..50)
-            .map(|at| (at.to_string(), format!("x{at}")))
-            .collect();
-        let names: Vec<(&str, &str)> = names
-            .iter()
-            .map(|(id, name)| (id.as_str(), name.as_str()))
-            .collect();
-        let mut all = others(&names);
-        for person in all.people.values_mut() {
-            let files = (0..60).map(|at| (format!("{at}"), 1)).collect();
-            let work = Shared {
-                files,
-                ..Shared::default()
-            };
-            person.state.work = vec![work; 10];
-            let ask = Ask {
-                to: vec!["me".into()],
-                ..Ask::default()
-            };
-            person.state.asks = vec![ask; 20];
-        }
-        all.trim();
-        let files = all
-            .under_way()
-            .iter()
-            .map(|theirs| theirs.work.files.len())
-            .sum::<usize>();
-        assert_eq!(files, MOST_FILES);
-        assert_eq!(all.all_asked().count(), MOST_ASKED);
     }
 }

@@ -8,11 +8,6 @@ const AGENTS = {
 const nameOf = (agent, model) => model || (agent ? own(AGENTS, agent)?.[0] || agent : T.me);
 const PEOPLE = ['light-dark(#8347d8,#a97bf0)', 'light-dark(#0a86b8,#3fb2df)', 'light-dark(#c23f86,#e573ad)', 'light-dark(#8a6d00,#c9a62b)', 'light-dark(#c2410c,#f0935f)', 'light-dark(#0f8a5f,#4cc496)'];
 const mates = () => [...new Set(D.projects.flatMap((project) => project.told.mates.map((mate) => mate.name)))].sort();
-/** A name that came from another computer than before may be someone else, so it says so. */
-const called = (person) => {
-  const mate = D.projects.flatMap((project) => project.told.mates).find((one) => one.name === person);
-  return mate && mate.known !== person ? T.elsewhere(mate.known) : person;
-};
 const isTogether = () => state.together && mates().length > 0;
 const ownerOf = (task) => (isTogether() ? task.tone : task.model ? `${task.agent} ${task.model}` : task.agent);
 const nameOfOwner = (owner) => nameOf(...(owner || '').split(/ (.*)/));
@@ -101,7 +96,7 @@ function icon(name, color) {
   el.append(s('path', { d: ICONS[name] }));
   return el;
 }
-const nameOfPerson = (person) => called(person) || T.me;
+const nameOfPerson = (person) => person || T.me;
 function face(person) {
   const picture = pictureOf(person);
   return h('span', { class: 'face', style: `--own:${colorOf(`person ${person}`)}`, 'aria-hidden': 'true' }, picture ? h('img', { src: picture.src, alt: '' }) : [...(person || T.me)][0]);
@@ -446,7 +441,7 @@ const chief = (row) => row.tasks.find((task) => task.works && !task.branch) || r
 const NAMES = 5;
 /** A face says who I am, so only the others are named beside it. */
 const namesOf = (all, people = all.filter(Boolean)) => people.length > 0 && T.people(people.slice(0, NAMES).map(nameOfPerson).join(', '), Math.max(0, people.length - NAMES));
-const titleOf = (group) => group.project?.name || (isTogether() ? called(group.owner.slice(7)) || T.me : nameOfOwner(group.owner));
+const titleOf = (group) => group.project?.name || (isTogether() ? group.owner.slice(7) || T.me : nameOfOwner(group.owner));
 function labelOf({ row, group, two, task: beside, isRest }) {
   if (isRest) return { title: row.left ? T.fold(row.left) : T.less };
   const task = beside || chief(row), isByTask = isTogether() && group.by === 'project';
@@ -630,7 +625,7 @@ function header() {
   $('team').hidden = !some.length;
   $('together').setAttribute('aria-checked', String(state.together));
   $('together').textContent = T.together;
-  keep($('mates'), state.together ? shown.map((name) => ({ key: name })) : [], ({ key }) => h('button', { 'data-key': key, title: called(key), 'aria-label': called(key) }), (el, { key }) => { el.replaceChildren(face(key)); el.setAttribute('aria-pressed', String(key === state.who)); });
+  keep($('mates'), state.together ? shown.map((name) => ({ key: name })) : [], ({ key }) => h('button', { 'data-key': key, title: key, 'aria-label': key }), (el, { key }) => { el.replaceChildren(face(key)); el.setAttribute('aria-pressed', String(key === state.who)); });
   $('mates').dataset.more = shown.length < some.length ? `+${some.length - shown.length}` : '';
   $('mates').classList.toggle('one', Boolean(state.who));
   keep($('bys'), ['project', 'agent'].map((key) => ({ key, name: T.by[key === 'agent' && isTogether() ? 'person' : key] })), ({ key, name }) => h('button', { 'data-key': key, 'data-name': name }, name), (el, { key, name }) => { el.textContent = el.dataset.name = name; el.setAttribute('aria-pressed', String(key === state.by)); });

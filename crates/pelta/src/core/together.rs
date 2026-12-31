@@ -121,18 +121,6 @@ pub fn status(desk: &Desk, ledger: &Ledger) -> Vec<String> {
         lines.push("asked of teammates, no answer yet:".to_string());
         lines.extend(open.into_iter().take(MOST));
     }
-    if others.left_out > 0 {
-        lines.push(format!(
-            "{} more share it than Pelta reads",
-            others.left_out
-        ));
-    }
-    if at - others.restored < DAY {
-        lines.push(
-            "someone else had changed what your person shares here, and it was put back"
-                .to_string(),
-        );
-    }
     if let Some(trouble) = &others.trouble {
         lines.push(format!("last try failed: {trouble}"));
     }
@@ -285,7 +273,7 @@ fn open(others: &Others, ledger: &Ledger, at: i64) -> Vec<String> {
                     format!("{who}, {when}, taken on {}", ago(at - since))
                 }
                 _ if work.is_for_anyone() => format!("{to}, {when}, nobody has taken it on yet"),
-                (_, Some((person, _))) => format!("{}, {when}, seen", person.called()),
+                (_, Some((person, _))) => format!("{}, {when}, seen", person.state.name),
                 (_, None) => format!("{to}, {when}, not seen yet"),
             };
             let (_, why) = turn(work.priority, ledger.waiting_for(&work.id));

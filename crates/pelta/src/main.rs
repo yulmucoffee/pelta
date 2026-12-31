@@ -2,7 +2,7 @@ mod agents;
 mod core;
 mod screen;
 
-use crate::core::{cannot, commands, desk, done, hook, init, share, tend, wait, Outcome};
+use crate::core::{cannot, commands, desk, done, failed, hook, init, share, tend, wait, Outcome};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -127,11 +127,7 @@ fn command_init(args: &[&str]) -> Outcome {
     };
     match connected {
         Ok(text) => done(text),
-        Err(error) if error.contains("\nnext: ") => Outcome {
-            text: format!("error: {error}"),
-            code: 2,
-        },
-        Err(error) => cannot(&error, "pelta --help"),
+        Err(error) => failed(&error, "pelta --help"),
     }
 }
 

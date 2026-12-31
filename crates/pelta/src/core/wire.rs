@@ -167,7 +167,7 @@ impl Shared {
         self
     }
 
-    pub fn keep_files(&mut self, most: usize) {
+    fn keep_files(&mut self, most: usize) {
         let left_out = self.files.len().saturating_sub(most);
         self.more = self.more.saturating_add(left_out).min(UNCOUNTED);
         while self.files.len() > most {

@@ -844,13 +844,8 @@ fn take_back(tasks: &mut Vec<Task>) {
 /// the branch they say they are on. Both are guesses, so a name that is someone's is not given to
 /// another by a branch.
 fn name<'a>(tasks: &mut Vec<Task>, mates: &'a [Mate]) -> HashMap<String, &'a str> {
-    let mut names: HashMap<String, &str> = HashMap::new();
-    for mate in mates {
-        let name = names.entry(mate.signs_as.clone()).or_insert(&mate.name);
-        if mate.name == mate.signs_as {
-            *name = &mate.name;
-        }
-    }
+    let own = mates.iter().map(|mate| (mate.name.clone(), &*mate.name));
+    let mut names: HashMap<String, &str> = own.collect();
     for mate in mates {
         for job in &mate.records.work {
             let is_theirs =
@@ -1382,7 +1377,6 @@ mod tests {
         }
         let mate = Mate {
             name: "Minseo".to_string(),
-            signs_as: "Minseo".to_string(),
             records: Records {
                 work: vec![Job {
                     agent: "codex".to_string(),
@@ -1425,7 +1419,6 @@ mod tests {
         repo.git(0, &["checkout", "-q", "main"]);
         let mate = Mate {
             name: "Minseo".to_string(),
-            signs_as: "Minseo".to_string(),
             records: Records::default(),
         };
         let work = repo.read_with(Told {
@@ -1461,7 +1454,6 @@ mod tests {
         };
         let mate = |name: &str, work: Vec<Job>| Mate {
             name: name.to_string(),
-            signs_as: name.to_string(),
             records: Records {
                 work,
                 ..Records::default()
