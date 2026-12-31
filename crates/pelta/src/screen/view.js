@@ -636,8 +636,25 @@ function header() {
   $('today').disabled = still || !(state.end || state.head);
 }
 
+function tell(text) {
+  $('gone').textContent = text;
+  $('gone').hidden = !text;
+}
+/** A project that cannot be drawn is left out and named, so that the others still show. */
 function render(ms = 0) {
   if (!D) return;
+  try { return paint(ms); } catch (error) { console.error(error); }
+  const were = { ...state }, all = D.projects;
+  const isDrawn = (projects) => {
+    Object.assign(state, were);
+    D.projects = projects;
+    try { paint(0); return true; } catch { return false; }
+  };
+  const sound = all.filter((project) => isDrawn([project]));
+  isDrawn(sound);
+  tell(T.undrawn(all.filter((project) => !sound.includes(project)).map((project) => project.name).join(', ')));
+}
+function paint(ms) {
   scene = place();
   header();
   notes();
@@ -924,7 +941,7 @@ addEventListener('resize', () => render());
 document.documentElement.lang = locale;
 Object.assign(state, history.state);
 const events = new EventSource('events');
-events.onmessage = ({ data }) => { const before = D; D = JSON.parse(data); if (before && before.version !== D.version) return location.reload(); render(before ? 320 : 0); };
-events.onerror = () => setTimeout(() => { if (events.readyState !== EventSource.OPEN) { $('gone').textContent = T.gone; $('gone').hidden = false; } }, 8000);
-events.onopen = () => { $('gone').hidden = true; };
+events.onmessage = ({ data }) => { const before = D; D = JSON.parse(data); if (before && before.version !== D.version) return location.reload(); tell(''); render(before ? 320 : 0); };
+events.onerror = () => setTimeout(() => { if (events.readyState !== EventSource.OPEN) tell(T.gone); }, 8000);
+events.onopen = () => tell('');
 setInterval(() => { if (!course || performance.now() > course.start + course.ms) render(); }, 15000);
