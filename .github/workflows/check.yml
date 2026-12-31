@@ -30,6 +30,9 @@ jobs:
         run: |
           cargo build --release -p pelta-cli
           cargo run --release -p pelta-probe -- "target/release/pelta${{ runner.os == 'Windows' && '.exe' || '' }}" 300
+      - name: The installer puts this build in place, and the hooks it wrote run
+        shell: bash
+        run: sh measure/install.sh
       - name: Every crate built into pelta has a licence notice to ship
         shell: bash
         run: sh notices.sh > /dev/null

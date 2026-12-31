@@ -73,7 +73,7 @@ Tell the agent you already use:
 That is all. It works from there on, in Claude Code in that same conversation. Where others work in the project
 too, you are asked once whether to see each other's progress. A teammate joins with the same line.
 
-Or do it yourself, on macOS or Linux:
+Or do it yourself, on macOS or Linux, or on Windows in Git Bash, where Claude Code runs its commands:
 
 ```sh
 curl -fsSL https://github.com/yulmucoffee/pelta/releases/latest/download/install.sh | sh
