@@ -21,7 +21,8 @@ case "$(uname -s)" in
     ;;
 esac
 cd "$work/release"
-if command -v sha256sum > /dev/null 2>&1; then sha256sum pelta-* > checksums.txt; else shasum -a 256 pelta-* > checksums.txt; fi
+# Git Bash marks a file read as it is with a star before its name, and a release has none.
+if command -v sha256sum > /dev/null 2>&1; then sha256sum pelta-*; else shasum -a 256 pelta-*; fi | sed 's/ \*/  /' > checksums.txt
 
 export HOME="$work/home"
 unset PELTA_HOME USERPROFILE
