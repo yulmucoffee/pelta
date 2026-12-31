@@ -100,6 +100,7 @@ function face(person) {
   return h('span', { class: 'face', style: `--own:${colorOf(`person ${person}`)}`, 'aria-hidden': 'true' }, picture ? h('img', { src: picture.src, alt: '' }) : [...(person || T.me)][0]);
 }
 const FACES = 2, MOST_SHOWN = 8;
+const others = (people) => people.filter(Boolean);
 const faces = (people) => h('span', { class: 'faces' }, ...people.slice(0, FACES).map(face), people.length > FACES && h('small', {}, people.length - FACES > 99 ? '99+' : `+${people.length - FACES}`));
 const pill = (person, agents) => h('span', { class: `pill${person ? '' : ' mine'}`, title: nameOfPerson(person) }, face(person), agents.length > 0 && h('span', { class: 'logos' }, ...agents.map((agent) => h('span', {}, logo(agent)))));
 /** What is drawn once and kept is drawn again when a picture came. */
@@ -280,7 +281,7 @@ const isPointing = () => lineAt() < scene.now;
 function under(row) {
   const x = headX(), far = (one) => Math.max((seen.joins.get(one.id)?.from ?? X(one.start)) - x, x - X(one.end), 0);
   const nearest = row?.items?.reduce((best, one) => (best && far(best) < far(one) ? best : one), null);
-  return nearest && far(nearest) <= BESIDE ? nearest : null;
+  return nearest && far(nearest) <= BESIDE && (isPointing() || nearest.end === scene.now) ? nearest : null;
 }
 const isSeen = (x) => x >= -1 && x <= widthOf() + 1;
 const canMove = () => state.span !== YEAR;
@@ -322,12 +323,14 @@ function pathsOf(one) {
 }
 
 const RANK = { ship: 3, done: 2, drop: 1, fail: 0 };
-/** Of marks in one place, one stands for them: that of what is named, or else the one that says the most. */
-function marksOf(items, named) {
+/** A topic goes on for days, and between marks side by side its line would not be seen. */
+const CLEAR = 22, CLEAR_BY_TOPIC = 64;
+/** Where a line reaches now, how it stands says more than any mark. Of marks in one place, one stands for them: that of what is named, or else the one that says the most. */
+function marksOf(items, named, heads) {
   const kept = [];
   const all = items.flatMap((one) => one.marks.map((mark) => ({ ...mark, one, x: X(mark.at), y: seen.at.get(one.id).y })));
   for (const mark of all.sort((a, b) => named.has(b.one) - named.has(a.one) || RANK[b.kind] - RANK[a.kind] || b.at - a.at)) {
-    if (isSeen(mark.x) && !kept.some((other) => Math.abs(other.x - mark.x) < 22 && Math.abs(other.y - mark.y) < 12)) kept.push(mark);
+    if (isSeen(mark.x) && ![...heads, ...kept].some((other) => Math.abs(other.x - mark.x) < (mark.one.tasks && other.kind ? CLEAR_BY_TOPIC : CLEAR) && Math.abs(other.y - mark.y) < 12)) kept.push(mark);
   }
   return kept;
 }
@@ -353,11 +356,11 @@ function draw() {
     el.style.stroke = toneOf(one, colorOf(one.tone));
     el.style.opacity = at.get(one.id).o * dim(one);
   });
-  keep($('marks'), marksOf(items, named).map((mark) => ({ ...mark, key: `${mark.one.id} ${mark.kind} ${mark.at}` })), (mark) => h('div', { class: 'mark' }, icon(mark.kind)), (el, { one, kind, x, y }) => {
+  const isNow = !isPointing(), open = items.filter((one) => !one.year && one.end === scene.now), heads = roomFor(0) ? open.map(({ id }) => ({ x: nowLine, y: at.get(id).y })) : [];
+  keep($('marks'), marksOf(items, named, heads).map((mark) => ({ ...mark, key: `${mark.one.id} ${mark.kind} ${mark.at}` })), (mark) => h('div', { class: 'mark' }, icon(mark.kind)), (el, { one, kind, x, y }) => {
     el.style.cssText = `left:${x}px;top:${y}px;opacity:${at.get(one.id).o};color:${toneOf(one, TONES[kind])}`;
     el.firstChild.style.opacity = dim(one);
   });
-  const isNow = !isPointing(), open = items.filter((one) => !one.year && one.end === scene.now);
   keep($('heads'), open.map((one) => ({ one, key: one.id, next: isNow ? nextOf(one) : '' })), () => h('div', {}, h('i'), h('b'), h('span', { class: 'cut' })), (el, { one, next }) => {
     const { y, o } = at.get(one.id), kind = one.live ? 'live' : one.asks ? 'asks' : 'idle';
     if (el.kind !== kind) { el.className = el.kind = kind; el.firstChild.replaceChildren(...(kind === 'asks' ? [icon('ask')] : [])); }
@@ -366,6 +369,9 @@ function draw() {
     el.lastChild.style.cssText = `opacity:${roomFor(NEXT + 40)};max-width:${widthOf() - nowLine - NEXT - 8}px`;
     el.lastChild.textContent = next;
   });
+  const most = isTogether() ? Math.max(...scene.items.map(({ people }) => others(people).length), 0) : 0;
+  $('names').style.setProperty('--faces', `${[0, 26, 38][most] ?? 66}px`);
+  $('names').classList.toggle('alone', !most);
   keep($('names'), [...seen.rows.values()].filter(({ key }) => at.has(key)), ({ key }) => h('div', { class: 'row', 'data-key': key }), (el, row) => {
     const { y, o } = at.get(row.key), one = row.year || row.topic || under(row);
     const isOn = Boolean(one) && state.row === one.id, isLit = Boolean(row.topic ? under(row) : one?.live || one?.asks || (one && isPointing()));
@@ -380,7 +386,7 @@ function draw() {
     if (row.title) return el.replaceChildren(h('button', { class: 'what', 'data-unfold': row.unfolds }, row.title));
     if (!one) return el.replaceChildren();
     const words = row.year ? [one.project.name, one.since ? T.since(monthDay(one.since)) : T.until(monthDay(one.last))] : row.topic ? [one.title] : [one.topic, one.title];
-    el.replaceChildren(h('button', { class: 'what', 'aria-pressed': String(isOn) }, logo(one.agent), ...words.map((text) => h('span', { class: 'cut' }, text))), ...(isTogether() && !row.year ? [faces(one.people)] : []));
+    el.replaceChildren(h('button', { class: 'what', 'aria-pressed': String(isOn) }, logo(one.agent), ...words.slice(0, -1).map((text) => h('span', { class: 'cut' }, text)), faces(others(one.people)), h('span', { class: 'cut' }, words.at(-1))));
   });
   keep($('gaps'), scene.gaps.map((gap) => ({ key: gap.from, x: X(gap.from), wide: X(gap.to) - X(gap.from) })).filter(({ x, wide }) => x < widthOf() && x + wide > 0), () => h('i', {}), (el, { x, wide }) => {
     el.className = wide < 8 ? 'thin' : '';
@@ -400,8 +406,7 @@ const headX = () => (state.head ? X(state.head) : nowX());
 
 const isCurrent = (task) => task.live || task.state === 'open';
 const NAMES = 5;
-/** A face says who I am, so only the others are named beside it. */
-const namesOf = (all, people = all.filter(Boolean)) => people.length > 0 && T.people(people.slice(0, NAMES).map(nameOfPerson).join(', '), Math.max(0, people.length - NAMES));
+const namesOf = (all, people = others(all)) => people.length > 0 && T.people(people.slice(0, NAMES).join(', '), Math.max(0, people.length - NAMES));
 
 function axis(hasNext) {
   const labels = [], wide = widthOf(), end = Math.min(X(scene.now), Math.max(nowX(), wide - 48));
@@ -474,7 +479,7 @@ function logOf(project, task) {
   return entries.sort((a, b) => b.at - a.at);
 }
 
-const byline = ({ agent, model, person }) => (isTogether() || person ? h('span', { title: nameOfPerson(person || '') }, face(person || '')) : h('span', { title: nameOf(agent, model) }, logo(agent)));
+const byline = ({ agent, model, person }) => (person ? h('span', { title: person }, face(person)) : h('span', { title: nameOf(agent, model) }, logo(agent)));
 const unfolded = new Set();
 /** An older day is said once, where it begins. */
 function list(place, rest, key, all, most, title) {
@@ -619,6 +624,7 @@ function paint(ms) {
   scene = gather();
   seen.end ??= endNow(scene.now);
   $('time').hidden = isPanel() || !D.all.length;
+  $('time').classList.toggle('brief', isByTopic(state.span));
   measured = $('axis').clientWidth || measured;
   arrange();
   header();
@@ -665,7 +671,7 @@ function hoverAt(event) {
   const one = near.find((some) => x >= X(some.start) && x <= X(some.end)) || near[0];
   if (!one) return null;
   if (one.year) return { id: one.id, x, y, one, text: `${monthDay(one.start)}–${monthDay(one.last)}`, time: '' };
-  const some = one.tasks ? one.tasks.filter((task) => x >= X(task.start) - 8 && x <= X(task.end) + 8) : [one], marks = one.marks.filter((mark) => Math.abs(X(mark.at) - x) <= 13);
+  const some = one.tasks ? one.tasks.filter((task) => x >= X(task.start) - 8 && x <= X(task.end) + 8) : near.filter((other) => other === one || isWith(other, one)), marks = one.marks.filter((mark) => Math.abs(X(mark.at) - x) <= 13);
   const titles = some.slice(0, MANY).map((task) => task.title), more = some.length > MANY ? T.fold(some.length - MANY) : '';
   return { id: one.id, x, y, one, text: [...titles, more, ...(one.tasks ? [] : [troublesOf(one.works || [one]), ...marks.map(({ text }) => text)])].filter(Boolean).join('\n'), time: some.length ? (some.some((task) => task.end === scene.now) ? T.since(when(Math.min(...some.map((task) => task.start)))) : range(Math.min(...some.map((task) => task.start)), Math.max(...some.map((task) => task.end)))) : '' };
 }
@@ -676,7 +682,7 @@ function hover(found) {
   $('tip').hidden = !found?.text;
   if (found?.text) {
     const { one } = found, isByTask = isTogether() && !one.year, name = isByTask ? namesOf(one.people) : nameOf(one.agent, one.model);
-    $('tip').replaceChildren(h('span', { class: 'who' }, isByTask ? faces(one.people) : logo(one.agent), name || ''), h('span', { class: 'text' }, found.text), ...(found.time ? [h('small', {}, found.time)] : []));
+    $('tip').replaceChildren(h('span', { class: 'who' }, isByTask && name ? faces(others(one.people)) : logo(one.agent), name || ''), h('span', { class: 'text' }, found.text), ...(found.time ? [h('small', {}, found.time)] : []));
     const left = $('lines').offsetLeft, wide = $('area').clientWidth - seen.covered;
     $('tip').style.left = `${clamp(left + found.x + 12, 0, wide - $('tip').offsetWidth - 8)}px`;
     $('tip').style.top = `${found.y + 18}px`;

@@ -57,6 +57,9 @@ impl Agent for ClaudeCode {
     fn begins_branches_with(&self) -> Option<&'static str> {
         Some("claude/")
     }
+    fn signs_pulls_with(&self) -> Option<&'static str> {
+        Some("[Claude Code](https://claude.")
+    }
     fn names_its_session(&self) -> &'static str {
         "CLAUDE_CODE_SESSION_ID"
     }

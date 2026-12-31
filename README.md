@@ -135,7 +135,8 @@ an agent works, and when you ask. It is told nothing by that but which repositor
 their files is kept in `~/.pelta` until they are over. Anyone can open a pull request in a public repository, so
 your agent hears only of those by the project's owners, members and collaborators, by number and name. Of anyone
 else's it is told at most that you are asked to review it. While the page is open, that is asked for every project on
-it, and how your pull requests and your teammates' stand: reviews, checks, or over. For a project you share it is also
+it, and how your pull requests and your teammates' stand: reviews, checks, or over. Of yours that are over, it is asked
+when they were worked on, so that what was done elsewhere has its line before you fetch it. For a project you share it is also
 asked for people's GitHub pictures, which are fetched with `curl` and kept in `~/.pelta/faces`.
 `pelta issues off` stops all of it for a project.
 

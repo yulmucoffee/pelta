@@ -76,16 +76,19 @@ function allTasks(projects, now) {
   });
 }
 
+/** What only landed then, with the rest of what landed with it, was not under way beside it. */
+const isWith = (one, other) => one.start === one.end && one.start === other.start && one.end === other.end;
 /** As many lines as there were tasks at once, with what took a moment taken for the while it surely took. One that is over leaves its line to the next: to what was begun from it, or is about the same. */
 function lanesOf(project, tasks) {
   const lanes = [];
   for (const task of tasks.toSorted((a, b) => a.start - b.start || a.end - b.end)) {
-    const free = lanes.filter((lane) => Math.max(lane.at(-1).end, lane.at(-1).start + LIVE) <= task.start), isSame = (lane) => task.topic && lane.at(-1).topic === task.topic, isFrom = (lane) => lane.at(-1) === task.from;
-    const lane = free.find((one) => isFrom(one) && isSame(one)) || free.find(isSame) || free.find(isFrom) || free[0];
+    const free = lanes.filter((lane) => Math.max(lane.at(-1).end, lane.at(-1).start + LIVE) <= task.start || isWith(task, lane.at(-1))), isSame = (lane) => task.topic && lane.at(-1).topic === task.topic, isFrom = (lane) => lane.at(-1) === task.from;
+    const lane = free.find(isFrom) || free.find(isSame) || free[0];
     if (lane) lane.push(task); else lanes.push([task]);
   }
-  const topics = lanes.map((lane) => lane.at(-1).topic);
-  return lanes.map((items, i) => ({ items, by: topics.indexOf(topics[i]), i })).sort((a, b) => a.by - b.by || a.i - b.i).map(({ items }, i) => ({ key: `line ${project.folder}|${i}`, items }));
+  const waits = ({ live, place }) => (live ? 0 : place === 'done' ? 2 : 1);
+  const sorted = lanes.toSorted((a, b) => waits(a.at(-1)) - waits(b.at(-1))), topics = sorted.map((lane) => lane.at(-1).topic);
+  return sorted.map((items, i) => ({ items, by: topics.indexOf(topics[i]), i })).sort((a, b) => (waits(a.items.at(-1)) === 2) - (waits(b.items.at(-1)) === 2) || a.by - b.by || a.i - b.i).map(({ items }, i) => ({ key: `line ${project.folder}|${i}`, items }));
 }
 
 const most = (names) => [...Map.groupBy(names, (name) => name)].sort((a, b) => b[1].length - a[1].length)[0][0];

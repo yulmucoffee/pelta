@@ -757,6 +757,12 @@ fn my_pull_request_is_on_the_page_without_its_branch_or_any_record_here() {
     mine["head"]["ref"] = json!("claude/coupon");
     mine["created_at"] = json!(now.trim());
     mine["updated_at"] = json!(now.trim());
+    let mut merged = mine.clone();
+    merged["head"] = json!({"sha": "a6", "ref": "claude/card"});
+    merged["merge_commit_sha"] = json!("f00d");
+    merged["merged_at"] = json!(now.trim());
+    merged["closed_at"] = json!(now.trim());
+    world.on_github("closed", json!([merged]));
     world.has_open(vec![mine, an_open_pull(8, "jaewoo", "MEMBER")]);
     world.on_github("pull-7", json!({"mergeable_state": "clean"}));
     world.on_github("pull-7-reviews", json!([]));
@@ -780,7 +786,7 @@ fn my_pull_request_is_on_the_page_without_its_branch_or_any_record_here() {
 }
 
 #[test]
-fn what_was_merged_and_not_fetched_is_on_the_page_once() {
+fn what_was_done_elsewhere_and_not_fetched_is_on_the_page_once() {
     let world = World::new();
     std::fs::create_dir_all(world.root.join(".pelta")).unwrap();
     let folders = world.root.join(".pelta/folders.json");
@@ -796,26 +802,42 @@ fn what_was_merged_and_not_fetched_is_on_the_page_once() {
         pull["head"]["ref"] = json!(format!("claude/{number}"));
         pull["head"]["sha"] = json!(format!("a{number}"));
         pull["merge_commit_sha"] = json!(landed);
-        for at in ["created_at", "updated_at", "merged_at"] {
+        for at in ["created_at", "closed_at", "merged_at"] {
             pull[at] = json!(head("--format=%cd"));
         }
         pull
     };
     let fetched = merged(6, "Start", &head("--format=%H"));
     let elsewhere = merged(7, "Take a coupon", "f00d");
+    let mut next = merged(9, "Pay with points", "cafe");
+    next["base"] = json!({"sha": "f00d"});
+    next["head"]["ref"] = json!("points");
+    next["body"] = json!("Generated with [Claude Code](https://claude.com/claude-code)");
     let mut declined = merged(8, "Take a card", "beef");
     declined["merged_at"] = json!(null);
-    world.on_github("closed", json!([fetched, elsewhere, declined]));
+    declined["created_at"] = json!("2020-01-01T00:00:00Z");
+    let made = json!({"commit": {"committer": {"date": head("--format=%cd")}}});
+    world.on_github("pull-8-commits", json!([made]));
+    world.on_github("closed", json!([fetched, elsewhere, next, declined]));
 
     let mut page = tasks_on_the_page(world.command(&["show", "--print"]));
     let is_told = |tasks: &Vec<Value>| tasks.iter().any(|task| task["title"] == "Take a coupon");
     let tasks = page.find(is_told).expect("what was merged is told");
-    let titles = |state: &str| -> Vec<&Value> {
-        let is_so = tasks.iter().filter(|task| task["state"] == state);
-        is_so.map(|task| &task["title"]).collect()
-    };
-    assert_eq!(titles("merged"), ["Take a coupon"]);
-    assert_eq!(tasks.len(), 2, "{tasks:?}");
+    let titles: Vec<_> = tasks.iter().map(|task| &task["title"]).collect();
+    assert_eq!(
+        titles,
+        ["Start", "Take a coupon", "Pay with points", "Take a card"]
+    );
+    assert_eq!(
+        [&tasks[2]["from"], &tasks[2]["agent"]],
+        [&json!(1), &json!("claude")]
+    );
+    let (landed, declined) = (&tasks[1], &tasks[3]);
+    assert_eq!(
+        [&landed["state"], &declined["state"]],
+        ["merged", "dropped"]
+    );
+    assert_eq!(declined["parts"], landed["parts"]);
 }
 
 #[test]

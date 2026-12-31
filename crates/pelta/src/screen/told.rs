@@ -1,6 +1,6 @@
 use crate::core::checkout::Checkout;
 use crate::core::desk::Desk;
-use crate::core::open::{Merged, Open, Pull};
+use crate::core::open::{Ended, Open, Pull};
 use crate::core::team::Others;
 use crate::core::wire::{known_as, Shared, Stage as Progress};
 use crate::core::work::{id_of, Kind, Note};
@@ -17,7 +17,7 @@ pub struct Told {
     pub mates: Vec<Mate>,
     /// The open pull requests of whoever is signed in to GitHub, from wherever they came.
     pub pulls: Vec<Pull>,
-    pub merged: Vec<Pull>,
+    pub ended: Vec<Pull>,
     pub desk: String,
     pub beside: Vec<String>,
 }
@@ -48,7 +48,7 @@ pub fn written(desk: &Desk) -> Written {
         desk.ledger_file(),
         Others::file(desk),
         Open::file(desk),
-        Merged::file(desk),
+        Ended::file(desk),
     ];
     files.map(|file| file.metadata().and_then(|meta| meta.modified()).ok())
 }
@@ -77,7 +77,7 @@ impl Told {
             },
             mates: mates(desk),
             pulls,
-            merged: Merged::of(desk).pulls,
+            ended: Ended::of(desk).pulls,
             desk: desk.name(),
             beside,
         }

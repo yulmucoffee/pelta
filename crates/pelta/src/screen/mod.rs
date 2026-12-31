@@ -243,7 +243,7 @@ fn watch(server: &Server) {
         let is_wanted = had_a_page && is_chosen();
         let is_more = repositories.hear()
             | (is_wanted && asking.goes_on(&mut repositories, &hidden))
-            | (is_wanted && sort(&mut sorting, &mut repositories, &hidden));
+            | (is_wanted && asking.is_settled && sort(&mut sorting, &mut repositories, &hidden));
         let acted = server.acted.swap(false, Ordering::SeqCst);
         // It is changed in the terminal too.
         let before = std::mem::replace(&mut hidden, Hidden::kept());
@@ -264,6 +264,9 @@ fn watch(server: &Server) {
 struct Asking {
     under_way: Option<JoinHandle<(Pulls, Faces, bool)>>,
     not_before: Option<Instant>,
+    has_heard: bool,
+    /// What GitHub told of has been asked about too, or nobody answers. It is sorted once, so all of it.
+    is_settled: bool,
 }
 
 impl Asking {
@@ -272,6 +275,8 @@ impl Asking {
             let Ok((pulls, faces, was_answered)) = asked.join() else {
                 return false;
             };
+            self.has_heard = true;
+            self.is_settled |= !was_answered;
             self.not_before = (!was_answered).then(|| Instant::now() + WITHOUT_AN_ANSWER);
             repositories.learn(pulls, faces);
             return true;
@@ -280,6 +285,7 @@ impl Asking {
         if is_time && self.under_way.is_none() {
             self.not_before = Some(Instant::now() + REPOSITORIES_FOR);
             let (mut pulls, waiting) = repositories.to_ask(hidden, now());
+            self.is_settled |= self.has_heard && waiting.is_empty();
             let (mut faces, unseen) = (repositories.faces.clone(), repositories.unseen(hidden));
             let places = repositories.places(hidden);
             self.under_way = Some(std::thread::spawn(move || {

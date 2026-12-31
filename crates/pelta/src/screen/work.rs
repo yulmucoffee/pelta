@@ -83,7 +83,7 @@ pub struct Work {
     pub untold: Vec<Untold>,
     pub log: Vec<Entry>,
     pub releases: Vec<Release>,
-    pub hours: Vec<(i64, Option<&'static str>, usize)>,
+    pub hours: Vec<(i64, Option<String>, usize)>,
     pub weeks: Vec<(i64, String, usize)>,
     pub last: i64,
 }
@@ -330,18 +330,6 @@ impl History {
                 tasks.push(Task::of(pull));
             }
         }
-        let is_here = |pull: &&open::Pull| {
-            let has = |id| self.commits.contains_key(id);
-            let tip = self.branches.shared.get(&pull.branch);
-            let fate = tip.map(|tip| pulls.fate(&waiting(&pull.branch, tip)));
-            let is_its = matches!(fate, Some(Fate::Merged { number, .. }) if number == pull.number);
-            has(&pull.landed) || has(&pull.tip) || is_its
-        };
-        let merged = told.merged.iter().filter(|pull| !is_here(pull));
-        tasks.extend(merged.map(|pull| Task {
-            state: State::Merged,
-            ..Task::of(pull)
-        }));
         for task in tasks.iter_mut().filter(|task| task.state == State::Open) {
             let tip = task.tip.clone().unwrap_or_default();
             if let Some(branch) = self.branches.at(&tip) {
@@ -366,6 +354,22 @@ impl History {
                 task.failures.push((failure.at, failure.names.clone()));
             }
         }
+        let is_here = |pull: &&open::Pull| {
+            let has = |id| self.commits.contains_key(id);
+            let tip = self.branches.shared.get(&pull.branch);
+            let fate = tip.map(|tip| pulls.fate(&waiting(&pull.branch, tip)));
+            let is_its = matches!(fate, Some(Fate::Merged { number, .. }) if number == pull.number);
+            has(&pull.landed) || has(&pull.tip) || is_its
+        };
+        let ended = told.ended.iter().filter(|pull| !is_here(pull));
+        tasks.extend(ended.map(|pull| Task {
+            state: match pull.landed.is_empty() {
+                true => State::Dropped,
+                false => State::Merged,
+            },
+            landed: Some(pull.landed.clone()).filter(|landed| !landed.is_empty()),
+            ..Task::of(pull)
+        }));
         join(&mut tasks);
         for task in tasks.iter_mut().filter(|task| task.topic.is_empty()) {
             let known_by = task.landed.iter().chain(&task.commits).chain([&task.title]);
@@ -373,12 +377,16 @@ impl History {
                 task.topic.clone_from(topic);
             }
         }
+        let mut hours = self.year.hours.clone();
+        for task in tasks.iter().filter(|task| task.is_only_a_pull()) {
+            hours.extend(task.at.iter().map(|at| (at / HOUR, task.agent.clone(), 1)));
+        }
         let mut work = done(tasks, &self.commits, &names, self.since);
         let ends = work.tasks.iter().filter_map(|task| task.parts.last());
         let last = ends.map(|(_, to)| *to).fold(self.year.last, i64::max);
         work.releases = releases(&work, &self.commits, &self.branches, self.since);
         Work {
-            hours: self.year.hours.clone(),
+            hours,
             weeks: self.year.weeks.clone(),
             last,
             ..work
@@ -417,25 +425,27 @@ fn parse(text: &str, me: &Me) -> Commits {
 }
 
 impl Task {
+    fn is_only_a_pull(&self) -> bool {
+        self.commits.is_empty() && self.job.is_none()
+    }
+
     /// One of which only its pull request is known here.
     fn of(pull: &open::Pull) -> Task {
-        let agent = maker(&pull.branch).map(str::to_string);
+        let mut at = pull.worked.clone();
+        if at.is_empty() {
+            at.push(pull.began);
+        }
+        at.push(pull.at);
+        at.sort_unstable();
         Task {
             title: pull.title.clone(),
-            agent: agent.clone(),
-            agents: agent.into_iter().collect(),
-            at: vec![pull.began, pull.at],
+            agent: pull.agent.clone(),
+            agents: pull.agent.iter().cloned().collect(),
+            at,
             branch: pull.branch.clone(),
             ..Task::default()
         }
     }
-}
-
-fn maker(branch: &str) -> Option<&'static str> {
-    let is_its = |start: Option<&str>| start.is_some_and(|start| branch.starts_with(start));
-    let mut agents = agent::all().iter();
-    let maker = agents.find(|agent| is_its(agent.begins_branches_with()));
-    maker.map(|agent| agent.name())
 }
 
 fn signer(signatures: &str) -> Option<&'static str> {
@@ -819,7 +829,7 @@ fn done(
     let begun_from = begun_from(&tasks, commits);
     for task in tasks.iter().rev() {
         let last = task.landed.as_ref().or(task.commits.last());
-        let is_known_by_its_pull = task.pull.is_some() || task.state == State::Merged;
+        let is_known_by_its_pull = task.pull.is_some() || task.is_only_a_pull();
         let last = last.or(is_known_by_its_pull.then_some(&task.title));
         if let Some(known_by) = last.filter(|_| task.topic.is_empty()) {
             work.untold.push(Untold {
@@ -884,7 +894,19 @@ fn begun_from(tasks: &[Task], commits: &Commits) -> Vec<Option<usize>> {
         of_commit.extend(own.map(|id| (id.as_str(), at)));
     }
     let parent = |id: &str| commits.get(id)?.parents.first().map(String::as_str);
+    let landed_before = |at: usize, task: &Task| {
+        // Of two that took the same moment, only the later one is on the other.
+        let landed = tasks.iter().enumerate().take(at);
+        let landed = landed.filter(|(_, other)| other.landed.is_some());
+        let before = landed.filter(|(_, other)| other.at.last() <= task.at.first());
+        before
+            .max_by_key(|(_, other)| other.at.last())
+            .map(|(at, _)| at)
+    };
     let from = |(at, task): (usize, &Task)| {
+        if task.is_only_a_pull() {
+            return landed_before(at, task);
+        }
         let first = task.commits.iter().min_by_key(|id| commits[*id].committed);
         let base = match first {
             Some(first) => parent(first),
@@ -1135,7 +1157,7 @@ fn over_the_year(commits: &Commits) -> Work {
     }
     work.hours = hours
         .into_iter()
-        .map(|((hour, agent), n)| (hour, agent, n))
+        .map(|((hour, agent), n)| (hour, agent.map(str::to_string), n))
         .collect();
     work.weeks = weeks
         .into_values()
