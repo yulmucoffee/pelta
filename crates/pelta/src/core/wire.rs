@@ -2,7 +2,7 @@
 //! which something from another computer comes in.
 
 use super::text::one_line;
-use super::work::{id_of, Priority, GOAL, LINE, TOPIC};
+use super::work::{id_of, Kind, Priority, GOAL, LINE, TOPIC};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -10,6 +10,9 @@ pub const VERSION: u32 = 1;
 pub const MOST_WORK: usize = 10;
 pub const NAME: usize = 40;
 pub const MOST_ASKS: usize = 20;
+const MOST_LEARNED: usize = 60;
+const MOST_DROPPED: usize = 200;
+const MOST_FILES_OF_A_LESSON: usize = 4;
 const MOST_FILES: usize = 60;
 const BRANCH: usize = 80;
 const FILE: usize = 160;
@@ -29,6 +32,29 @@ pub struct State {
     pub work: Vec<Shared>,
     pub asks: Vec<Ask>,
     pub answers: Vec<Answer>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub learned: Vec<Lesson>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dropped: Vec<Dropped>,
+}
+
+/// A line that one person's agent took out, so that it goes from the others too.
+#[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct Dropped {
+    pub id: String,
+    pub at: i64,
+}
+
+/// A line that one person's agent kept, for the agents of the others.
+#[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct Lesson {
+    pub id: String,
+    pub kind: Kind,
+    pub line: String,
+    pub at: i64,
+    pub files: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
@@ -228,6 +254,27 @@ impl State {
             answer.what = one_line(&answer.what, LINE);
             answer.at = answer.at.clamp(0, now);
         }
+        for lesson in &mut self.learned {
+            lesson.line = one_line(&lesson.line, LINE);
+            lesson.at = lesson.at.clamp(0, now);
+            lesson.files.truncate(MOST_FILES_OF_A_LESSON);
+            for file in &mut lesson.files {
+                *file = one_line(file, FILE);
+            }
+        }
+        self.learned
+            .retain(|lesson| is_id(&lesson.id, ID_OF_WORK) && !lesson.line.is_empty());
+        self.learned
+            .sort_by_key(|lesson| std::cmp::Reverse(lesson.at));
+        self.learned.truncate(MOST_LEARNED);
+        for dropped in &mut self.dropped {
+            dropped.at = dropped.at.clamp(0, now);
+        }
+        self.dropped
+            .retain(|dropped| is_id(&dropped.id, ID_OF_WORK));
+        self.dropped
+            .sort_by_key(|dropped| std::cmp::Reverse(dropped.at));
+        self.dropped.truncate(MOST_DROPPED);
         self
     }
 
@@ -235,6 +282,8 @@ impl State {
         self.name != other.name
             || self.asks != other.asks
             || self.answers != other.answers
+            || self.learned != other.learned
+            || self.dropped != other.dropped
             || self.work.len() != other.work.len()
             || self.work.iter().zip(&other.work).any(|(new, old)| {
                 let same_but_later = Shared {

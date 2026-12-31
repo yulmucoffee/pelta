@@ -9,7 +9,9 @@ use super::person::{self, Tongue};
 use super::scrub::Secrets;
 use super::team::{Others, Person, UNANSWERED};
 use super::text::one_line;
-use super::wire::{Ask, HandedOver, Progress, Shared, Stage, State, MOST_WORK, VERSION};
+use super::wire::{
+    Ask, Dropped, HandedOver, Lesson, Progress, Shared, Stage, State, MOST_WORK, VERSION,
+};
 use super::work::{State as Of, Work, MERGED};
 use super::{cannot, commands, done, git, nearby, notes, tend, Outcome};
 use serde::{Deserialize, Serialize};
@@ -30,7 +32,7 @@ const FILE: Duration = Duration::from_secs(5);
 
 const ANYONE: &str = "--even-if-public";
 pub const AGREED: &str = "--agreed";
-const WHAT_THEY_SEE: &str = "They see your name, which agent works on which branch, what the change is for, which files are changed and since when, what you ask, answer or hand over to them, and whether you saw what they asked and are at it. They never see what you type, what the agent answers you, or what is in the files.";
+const WHAT_THEY_SEE: &str = "They see your name, which agent works on which branch, what the change is for, which files are changed and since when, what your agents keep from now on as learned here, what you ask, answer or hand over to them, and whether you saw what they asked and are at it. They never see what you type, what the agent answers you, or what is in the files.";
 
 const NOT_SENT_YET: &str =
     "What a change is for was not sent where it was said before now. The next `pelta goal` is.";
@@ -43,6 +45,8 @@ struct Sharing {
     address: String,
     folder: PathBuf,
     since: i64,
+    /// What was kept before teammates could read such lines was kept for this computer alone.
+    learned_since: i64,
     even_if_public: bool,
     looked: i64,
     tried: i64,
@@ -349,6 +353,7 @@ fn turn_on_one(
         let since = before.as_ref().filter(|before| before.is_on());
         *sharing = Some(Sharing {
             since: since.map_or(now(), |before| before.since),
+            learned_since: since.map_or(0, |before| before.learned_since),
             id: before.map_or(id, |before| before.id),
             address: courier.address.clone(),
             folder: checkout.folder.clone(),
@@ -651,6 +656,16 @@ fn send(
     let Some(sharing) = Sharing::of(desk).filter(Sharing::is_on) else {
         return Ok(());
     };
+    let sharing = match sharing.learned_since {
+        0 => {
+            keep(desk, |sharing| sharing.learned_since = at)?;
+            Sharing {
+                learned_since: at,
+                ..sharing
+            }
+        }
+        _ => sharing,
+    };
     let (name, _) = git::signature(&checkout.folder);
     others.my_name.clone_from(&name);
     let ledger = desk.ledger();
@@ -741,6 +756,11 @@ fn mine(
         Of::Done => at - work.ended < DAY && work.to.is_empty() && work.said > sharing.since,
         _ => false,
     };
+    // A file that git is told to ignore is named to nobody, whatever was learned at it.
+    let is_seen = |file: &&String| {
+        let mut seen = ledger.work.iter().flat_map(Work::seen_files);
+        seen.any(|(known, _)| known == *file)
+    };
     let mut work: Vec<&Work> = ledger.work.iter().filter(is_for_them).collect();
     work.sort_by_key(|work| std::cmp::Reverse(work.at));
     let asks = ledger
@@ -776,6 +796,26 @@ fn mine(
             })
             .collect(),
         answers,
+        learned: ledger
+            .notes
+            .iter()
+            .filter(|note| note.at > sharing.learned_since && !elsewhere.are_in(&note.line))
+            .map(|note| Lesson {
+                id: note.id.clone(),
+                kind: note.kind,
+                line: here.hide(&note.line),
+                at: note.at,
+                files: note.files.iter().filter(is_seen).cloned().collect(),
+            })
+            .collect(),
+        dropped: ledger
+            .dropped
+            .iter()
+            .map(|(id, at)| Dropped {
+                id: id.clone(),
+                at: *at,
+            })
+            .collect(),
     }
 }
 
@@ -889,6 +929,13 @@ fn take_in(desk: &Desk, others: &mut Others) -> Result<(), String> {
                 ..Line::default()
             })?;
         }
+    }
+    // Kept as of when it was taken out there: the same line kept again since stays.
+    for (id, at) in others.taken_out(&ledger) {
+        desk.add(&Line {
+            at,
+            ..joined::line(What::Unlearned(id))
+        })?;
     }
     others.number_what_came(&desk.ledger());
     Ok(())

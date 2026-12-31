@@ -22,6 +22,7 @@ pub mod issues;
 pub mod joined;
 pub mod journal;
 pub mod ledger;
+pub mod near;
 pub mod nearby;
 pub mod newest;
 pub mod notes;

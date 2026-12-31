@@ -190,7 +190,7 @@ impl<'a> Hook<'a> {
             if let Some(work) = ledger.left_off(&line, &names) {
                 words.push(say::card(work, self.agent.name(), now()));
             }
-            words.extend(self.notes(&ledger, |note| {
+            words.extend(self.notes(&desk, &ledger, |note| {
                 note.files.iter().any(|file| names.contains(file)) || has_a_name_in(note, text)
             }));
             words.extend(self.rules_beside(&ledger, text));
@@ -290,7 +290,8 @@ impl<'a> Hook<'a> {
 
     /// An agent settles how to do its task before it opens the files, and judges better than any match of
     /// words what bears on it. So at its first look it gets all that is kept here, if that is short.
-    fn notes(&self, ledger: &Ledger, fits: impl Fn(&Note) -> bool) -> Vec<Word> {
+    fn notes(&self, desk: &Desk, ledger: &Ledger, fits: impl Fn(&Note) -> bool) -> Vec<Word> {
+        let theirs = Others::of(desk).map_or(Vec::new(), |others| others.learned(ledger));
         let mine = ledger.work_of(self.session).map(|work| &work.id);
         let told = ledger
             .sessions
@@ -300,7 +301,8 @@ impl<'a> Hook<'a> {
         let mut found: Vec<&Note> = ledger
             .notes
             .iter()
-            .filter(|note| Some(&note.work) != mine)
+            .chain(&theirs)
+            .filter(|note| !note.by.is_empty() || Some(&note.work) != mine)
             .filter(|note| !told.contains(&say::key_of(note)))
             .collect();
         let all = found.len();
@@ -358,7 +360,7 @@ impl<'a> Hook<'a> {
         let ledger = desk.ledger();
         let mut line = self.line(Some(&checkout), What::Told);
         let mut words = self.begun_by_teammates(&desk, &ledger);
-        words.extend(self.about(&ledger, &line, &files, ""));
+        words.extend(self.about(&desk, &ledger, &line, &files, ""));
         let words = self.new_to_it(&ledger, words);
         line.told = keys(&words);
         if !words.is_empty() {
@@ -367,13 +369,20 @@ impl<'a> Hook<'a> {
         Some(words)
     }
 
-    fn about(&self, ledger: &Ledger, line: &Line, files: &[String], text: &str) -> Vec<Word> {
+    fn about(
+        &self,
+        desk: &Desk,
+        ledger: &Ledger,
+        line: &Line,
+        files: &[String],
+        text: &str,
+    ) -> Vec<Word> {
         let left_off = ledger.left_off(line, files);
         let mut words: Vec<Word> = left_off
             .map(|work| say::card(work, self.agent.name(), now()))
             .into_iter()
             .collect();
-        words.extend(self.notes(ledger, |note| {
+        words.extend(self.notes(desk, ledger, |note| {
             note.files.iter().any(|file| files.contains(file)) || has_a_name_in(note, text)
         }));
         for word in &mut words {
@@ -423,7 +432,7 @@ impl<'a> Hook<'a> {
         }
         let (files, _) = named_in(command, took, self.cwd, &checkout);
         let mut line = self.line(Some(&checkout), What::Told);
-        words.extend(self.about(&ledger, &line, &files, command));
+        words.extend(self.about(&desk, &ledger, &line, &files, command));
         line.what = checked(command, failed, output, &checkout.folder);
         if let What::Ran {
             command,
@@ -438,7 +447,7 @@ impl<'a> Hook<'a> {
                     .iter()
                     .filter(|note| is_of_it(note) && self.is_told(&ledger, &say::key_of(note)));
                 words.extend(known.map(say::came_back));
-                words.extend(self.notes(&ledger, is_of_it));
+                words.extend(self.notes(&desk, &ledger, is_of_it));
             }
             let failed = session.map(|session| session.failed.iter());
             let before = failed

@@ -5,7 +5,7 @@ use super::check::known_by;
 use super::issues;
 use super::joined::Beside;
 use super::journal::{Line, What};
-use super::say::{ALL_NOTES, NOTE};
+use super::say::NOTE;
 use super::team::is_number;
 use super::wire::{HandedOver, Progress};
 use super::work::{code_names, id_of, is_id, Check, Kind, Note, State, Work, MERGED};
@@ -30,6 +30,8 @@ pub struct Ledger {
     pub read_to: u64,
     pub work: Vec<Work>,
     pub notes: Vec<Note>,
+    /// What was taken out, and when: a teammate's agent may still keep the same line.
+    pub dropped: BTreeMap<String, i64>,
     pub sessions: BTreeMap<String, Session>,
     pub replies: BTreeMap<String, Reply>,
     pub beside: BTreeMap<String, Standing>,
@@ -194,8 +196,7 @@ impl Ledger {
             session.told.drain(..old);
         }
         for told in &line.told {
-            let of_it =
-                |note: &&mut Note| told == ALL_NOTES || told.strip_prefix(NOTE) == Some(&note.id);
+            let of_it = |note: &&mut Note| told.strip_prefix(NOTE) == Some(&note.id);
             for note in self.notes.iter_mut().filter(of_it) {
                 note.used = line.at;
             }
@@ -291,14 +292,19 @@ impl Ledger {
                     files: touched.into_iter().take(FILES_OF_NOTE).collect(),
                     names: code_names(words),
                     error,
+                    by: String::new(),
                 };
                 self.notes.retain(|old| {
                     let is_about_the_same = !note.names.is_empty() && old.names == note.names;
                     old.id != note.id && !(old.kind == note.kind && is_about_the_same)
                 });
+                self.dropped.remove(id);
                 self.notes.push(note);
             }
-            What::Unlearned(id) => self.notes.retain(|note| note.id != *id),
+            What::Unlearned(id) => {
+                self.notes.retain(|note| note.id != *id);
+                self.dropped.insert(id.clone(), line.at);
+            }
             What::Kept {
                 id,
                 goal,
