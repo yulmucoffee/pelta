@@ -360,6 +360,7 @@ pub fn clean(what: What, folder: &Path) -> What {
         | What::Moved(_)
         | What::Joined(_)
         | What::Parted(_)
+        | What::Sorted(_)
         | What::Linked { .. }
         | What::Crossed(_) => what,
     }

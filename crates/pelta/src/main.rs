@@ -36,6 +36,8 @@ pelta: what your agents work on in a project, where each left off, and what they
                                    Where the project is shared they are read already. `off` stops
                                    the reading of open pull requests too
   pelta show                       open the screen in the browser, for your person
+  pelta settings                   which projects that screen shows, and which agents are connected
+  pelta settings hide <project>    keep a project off the screen. `show <project>` brings it back
   pelta init [<agent>] [--remove]  connect your agents (run once)
   pelta init AGENTS.md [--remove]  tell agents without hooks, in this project's file";
 
@@ -79,6 +81,7 @@ fn main() -> ExitCode {
         ["issues", "on"] => in_folder(|cwd| commands::issues(&cwd, true)),
         ["issues", "off"] => in_folder(|cwd| commands::issues(&cwd, false)),
         ["init", rest @ ..] => command_init(rest),
+        ["settings", rest @ ..] => screen::settings(rest),
         ["show"] => command_show(false),
         ["show", "--print"] => command_show(true),
         [other, ..] => cannot(&format!("no command `{other}`"), "pelta --help"),

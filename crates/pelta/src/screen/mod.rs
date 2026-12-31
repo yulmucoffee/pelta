@@ -6,16 +6,21 @@
 //! The page can change settings, so the address carries a secret. Another website cannot know
 //! it, and cannot reach the server under another name. The address is made once and stays the same.
 
+mod hidden;
 mod repositories;
+mod settings;
 mod told;
 mod topics;
 mod work;
 
 use crate::core::desk::{self, now};
 use crate::core::faces::{self, Faces};
+use crate::core::open;
+use crate::core::person::Tongue;
 use crate::core::pulls::Pulls;
 use crate::core::{agent, apart, init};
-use repositories::Repositories;
+use hidden::Hidden;
+use repositories::{Repositories, Sorted};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -26,6 +31,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use told::Did;
+
+pub use settings::command as settings;
 
 const PAGE: &str = include_str!("view.html");
 const PARTS: [(&str, &str); 4] = [
@@ -47,6 +55,7 @@ const LOGOS: [(&str, &str); 5] = [
         include_str!("logos/antigravity.svg"),
     ),
 ];
+const AT_ONCE: usize = 8;
 const LOOK: Duration = Duration::from_millis(500);
 /// Commits are not in the records, so the repositories are looked at this often too.
 const REPOSITORIES_FOR: Duration = Duration::from_secs(15);
@@ -167,6 +176,7 @@ struct Server {
     pages: AtomicUsize,
     /// Set when the person did something here: what it changed may be in neither git nor the records.
     acted: AtomicBool,
+    is_in_korean: AtomicBool,
     shown: Mutex<(u64, Arc<String>)>,
     changed: Condvar,
 }
@@ -186,6 +196,7 @@ pub fn serve() {
         secret: address.secret,
         pages: AtomicUsize::new(0),
         acted: AtomicBool::new(false),
+        is_in_korean: AtomicBool::new(false),
         shown: Mutex::new((0, Arc::new(String::from("{}")))),
         changed: Condvar::new(),
     });
@@ -206,9 +217,11 @@ fn watch(server: &Server) {
     let mut repositories = Repositories::default();
     repositories.learn(Pulls::known(), Faces::known());
     let mut asking = Asking::default();
+    let mut sorting = None;
     let mut looked: Option<Instant> = None;
     let mut alone_since = Instant::now();
     let mut had_a_page = false;
+    let mut hidden = Hidden::kept();
     loop {
         if server.pages.load(Ordering::SeqCst) > 0 {
             had_a_page = true;
@@ -219,7 +232,8 @@ fn watch(server: &Server) {
         } else {
             BEFORE_FIRST_PAGE
         };
-        if alone_since.elapsed() > patience {
+        // What the person's agent was asked is worth waiting for, also when the page was only glanced at.
+        if alone_since.elapsed() > patience && sorting.is_none() {
             std::process::exit(0);
         }
 
@@ -228,10 +242,23 @@ fn watch(server: &Server) {
             repositories.look(&desk::folders(), now());
             looked = Some(Instant::now());
         }
-        let is_more = repositories.hear() | (had_a_page && asking.goes_on(&mut repositories));
+        // Until the person chose what to look at, there is nothing on the page to ask for.
+        let is_chosen = || hidden.was_asked() || repositories.shown().len() < 2;
+        let is_wanted = had_a_page && is_chosen();
+        let tongue = match server.is_in_korean.load(Ordering::SeqCst) {
+            true => Tongue::Korean,
+            false => Tongue::English,
+        };
+        let is_more = repositories.hear()
+            | (is_wanted && asking.goes_on(&mut repositories, &hidden))
+            | (is_wanted
+                && asking.is_settled
+                && sort(&mut sorting, &mut repositories, &hidden, tongue));
         let acted = server.acted.swap(false, Ordering::SeqCst);
-        if is_old || is_more || acted {
-            let text = data(&repositories).to_string();
+        // It is changed in the terminal too.
+        let before = std::mem::replace(&mut hidden, Hidden::kept());
+        if is_old || is_more || acted || before != hidden {
+            let text = data(&repositories, &hidden).to_string();
             if let Ok(mut shown) = server.shown.lock() {
                 if *shown.1 != text {
                     *shown = (shown.0 + 1, Arc::new(text));
@@ -247,14 +274,19 @@ fn watch(server: &Server) {
 struct Asking {
     under_way: Option<JoinHandle<(Pulls, Faces, bool)>>,
     not_before: Option<Instant>,
+    has_heard: bool,
+    /// What GitHub told of has been asked about too, or nobody answers. It is sorted once, so all of it.
+    is_settled: bool,
 }
 
 impl Asking {
-    fn goes_on(&mut self, repositories: &mut Repositories) -> bool {
+    fn goes_on(&mut self, repositories: &mut Repositories, hidden: &Hidden) -> bool {
         if let Some(asked) = self.under_way.take_if(|asked| asked.is_finished()) {
             let Ok((pulls, faces, was_answered)) = asked.join() else {
                 return false;
             };
+            self.has_heard = true;
+            self.is_settled |= !was_answered;
             self.not_before = (!was_answered).then(|| Instant::now() + WITHOUT_AN_ANSWER);
             repositories.learn(pulls, faces);
             return true;
@@ -262,21 +294,42 @@ impl Asking {
         let is_time = self.not_before.is_none_or(|at| Instant::now() >= at);
         if is_time && self.under_way.is_none() {
             self.not_before = Some(Instant::now() + REPOSITORIES_FOR);
-            let (mut pulls, waiting) = repositories.to_ask(now());
-            let (mut faces, unseen) = (repositories.faces.clone(), repositories.unseen());
-            if !waiting.is_empty() || !unseen.is_empty() {
-                self.under_way = Some(std::thread::spawn(move || {
-                    let was_answered = pulls.ask(&waiting).is_ok();
-                    // How work stands is not kept back for a picture.
-                    if waiting.is_empty() {
-                        faces.ask(&unseen);
-                    }
-                    (pulls, faces, was_answered)
-                }));
-            }
+            let (mut pulls, waiting) = repositories.to_ask(hidden, now());
+            self.is_settled |= self.has_heard && waiting.is_empty();
+            let (mut faces, unseen) = (repositories.faces.clone(), repositories.unseen(hidden));
+            let places = repositories.places(hidden);
+            self.under_way = Some(std::thread::spawn(move || {
+                places.chunks(AT_ONCE).for_each(open::at);
+                let was_answered = pulls.ask(&waiting).is_ok();
+                // How work stands is not kept back for a picture.
+                if waiting.is_empty() {
+                    faces.ask(&unseen);
+                }
+                (pulls, faces, was_answered)
+            }));
         }
         false
     }
+}
+
+/// One project after the other, since each starts an agent.
+fn sort(
+    under_way: &mut Option<JoinHandle<Sorted>>,
+    repositories: &mut Repositories,
+    hidden: &Hidden,
+    tongue: Tongue,
+) -> bool {
+    if under_way.as_ref().is_some_and(|one| !one.is_finished()) {
+        return false;
+    }
+    let sorted = under_way.take().and_then(|one| one.join().ok());
+    let is_new = sorted.is_some();
+    if let Some(one) = sorted {
+        repositories.sorted(one);
+    }
+    let next = repositories.next_to_sort(hidden, tongue);
+    *under_way = next.map(|one| std::thread::spawn(move || one.sort()));
+    is_new || under_way.is_some()
 }
 
 struct Request {
@@ -284,6 +337,7 @@ struct Request {
     path: String,
     host: String,
     origin: String,
+    language: String,
     body: String,
 }
 
@@ -293,7 +347,7 @@ fn read_request(stream: &TcpStream) -> Option<Request> {
     reader.read_line(&mut first).ok()?;
     let mut parts = first.split_whitespace();
     let (method, path) = (parts.next()?.to_string(), parts.next()?.to_string());
-    let (mut host, mut origin, mut length) = (String::new(), String::new(), 0usize);
+    let (mut host, mut origin, mut language, mut length) = Default::default();
     loop {
         let mut line = String::new();
         if reader.read_line(&mut line).ok()? == 0 || line.trim().is_empty() {
@@ -304,7 +358,8 @@ fn read_request(stream: &TcpStream) -> Option<Request> {
         match name.to_ascii_lowercase().as_str() {
             "host" => host = value.to_string(),
             "origin" => origin = value.to_string(),
-            "content-length" => length = value.parse().ok()?,
+            "accept-language" => language = value.to_string(),
+            "content-length" => length = value.parse::<usize>().ok()?,
             _ => {}
         }
     }
@@ -315,6 +370,7 @@ fn read_request(stream: &TcpStream) -> Option<Request> {
         path,
         host,
         origin,
+        language,
         body: String::from_utf8(body).ok()?,
     })
 }
@@ -373,7 +429,11 @@ fn answer(server: &Server, stream: TcpStream) -> std::io::Result<()> {
     };
     match (request.method.as_str(), what) {
         ("GET", "") => reply(&stream, "200 OK", "text/html; charset=utf-8", page()),
-        ("GET", "events") => events(server, &stream),
+        ("GET", "events") => {
+            let is_in_korean = request.language.starts_with("ko");
+            server.is_in_korean.store(is_in_korean, Ordering::SeqCst);
+            events(server, &stream)
+        }
         ("GET", what) if what.starts_with("faces/") => match faces::picture(&what[6..]) {
             Some((kind, picture)) => reply(&stream, "200 OK", kind, picture),
             None => reply(&stream, "404 Not Found", "text/plain", ""),
@@ -451,20 +511,34 @@ fn act(action: &str, body: &str) -> Result<String, String> {
     match action {
         "connect" => init::init(choice(false)),
         "disconnect" => init::init(choice(true)),
+        "hide" | "show" => {
+            let keys: Vec<String> = serde_json::from_str(body).map_err(|e| e.to_string())?;
+            Hidden::change(keys, action == "hide").map(|()| String::new())
+        }
         _ => Err("no such action".to_string()),
     }
 }
 
-fn data(repositories: &Repositories) -> Value {
-    let shown = repositories.shown();
-    let projects = shown.iter().map(|repository| {
+fn data(repositories: &Repositories, hidden: &Hidden) -> Value {
+    let mut all = repositories.shown();
+    all.sort_by_key(|repository| std::cmp::Reverse(repository.work.last));
+    let listed = all.iter().map(|repository| {
         json!({
-            "name": repository.name, "folder": repository.folder.to_string_lossy(),
+            "key": repository.key, "name": repository.name,
+            "hidden": hidden.has(&repository.key), "last": repository.work.last,
+        })
+    });
+    let shown = all.iter().filter(|repository| !hidden.has(&repository.key));
+    let projects = shown.map(|repository| {
+        json!({
+            "key": repository.key, "name": repository.name, "folder": repository.folder.to_string_lossy(),
+            "place": repository.place, "sorting": repository.is_being_sorted,
             "work": drawn(repository.work), "told": repository.told.drawn(|name| repositories.faces.of(repository.place, name)),
         })
     });
     json!({
         "version": env!("CARGO_PKG_VERSION"), "projects": projects.collect::<Vec<_>>(), "links": links(),
+        "all": listed.collect::<Vec<_>>(), "asked": hidden.was_asked(),
         "face": repositories.faces.of("", ""),
     })
 }
@@ -475,14 +549,18 @@ fn drawn(work: &work::Work) -> Value {
         work::State::Merged => "merged",
         work::State::Direct => "direct",
         work::State::Dropped => "dropped",
+        work::State::Reverted => "reverted",
     };
     json!({
         "tasks": work.tasks.iter().map(|task| json!({
-            "agent": task.agent, "model": task.model, "person": task.person, "title": task.title, "topic": task.topic, "state": state(task.state),
+            "agent": task.agent, "model": task.model, "person": task.person, "title": task.title, "name": task.name, "topic": task.topic, "from": task.from, "state": state(task.state),
             "working": task.is_working, "parts": task.parts, "why": task.why, "of": task.job,
             "agents": task.agents, "same": task.same, "failures": task.failures,
+            "steps": task.steps.iter().map(|step| json!([step.at, match step.did {
+                Did::Edit => "edit", Did::Commit => "commit", Did::Pass => "pass", Did::Fail => "fail",
+            }, step.what])).collect::<Vec<_>>(),
             "pull": task.pull.as_ref().map(|pull| json!({
-                "draft": pull.is_draft, "toMe": pull.is_put_to_me,
+                "number": pull.number, "draft": pull.is_draft, "toMe": pull.is_put_to_me,
                 "review": pull.waits_for_review, "title": pull.issue_title,
                 "checked": pull.stands.is_checked, "conflicts": pull.stands.conflicts,
                 "failed": pull.stands.failed, "failedAt": pull.stands.failed_at,

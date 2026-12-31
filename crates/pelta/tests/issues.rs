@@ -27,8 +27,11 @@ case "$5 $6" in
   "GET repos/laf/shop/issues/"*/timeline*) n=${6%/timeline*}; cat "timeline-${n##*/}" ;;
   "GET repos/laf/shop/issues/"*) cat "issue-${6##*/}" 2>/dev/null || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; } ;;
   "GET repos/laf/shop/pulls?state=open&"*) cat open ;;
+  "GET repos/laf/shop/pulls?state=closed&"*) cat closed 2>/dev/null || echo '[]' ;;
   "GET repos/laf/shop/pulls/"*) n=${6#*pulls/}; cat "pull-$(echo "${n%%\?*}" | tr / -)" || exit 1 ;;
   "GET repos/laf/shop/commits/"*) cat checks ;;
+  "GET repos/laf/shop/compare/"*...0003*) echo '{"status":"diverged"}' ;;
+  "GET repos/laf/shop/compare/"*...0005*) echo '{"status":"ahead"}' ;;
   "GET repos/laf/shop/pulls?state=all&head=laf:"*) n=${6#*laf:}; cat "pulls-$(echo "${n%%&*}" | tr / -)" || exit 1 ;;
   "GET orgs/laf/issue-fields") cat fields 2>/dev/null || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; } ;;
   "POST repos/laf/shop/issues") echo '{"number":12}' ;;
@@ -51,6 +54,8 @@ impl World {
             std::fs::create_dir_all(root.join(folder)).unwrap();
         }
         program(&root.join("bin/gh"), GH);
+        // The page asks one to sort what was done, and here none is to be asked.
+        program(&root.join("bin/claude"), "#!/bin/sh\nexit 1");
         let world = World {
             root,
             shop,
@@ -710,42 +715,174 @@ fn a_pull_request_that_is_over_does_not_wait_on_the_page() {
     world.on_github("pulls-receipt", over(2, &replaced, Value::Null));
     world.on_github("timeline-2", mention("laf/shop"));
     commit("moved", "Count the stock");
-    world.on_github("pulls-moved", over(3, "0000", Value::Null));
+    world.on_github("pulls-moved", over(3, "0003", Value::Null));
+    commit("caught-up", "Weigh a parcel");
+    world.on_github(
+        "pulls-caught-up",
+        over(5, "0005", json!("2026-01-02T03:04:05Z")),
+    );
     commit("open", "Print a label");
     world.on_github("pulls-open", json!([{"number": 4, "state": "open"}]));
     world.git(&["checkout", "-q", "main"]);
 
-    let address = world.says(&["show", "--print"]);
+    let mut shown = tasks_on_the_page(world.command(&["show", "--print"])).map(|tasks| {
+        let state = |title: &str| {
+            let task = tasks.iter().find(|task| task["title"] == title);
+            task.map(|task| task["state"].as_str().unwrap().to_string())
+        };
+        [
+            "Change the logo",
+            "Send receipts",
+            "Count the stock",
+            "Print a label",
+            "Weigh a parcel",
+        ]
+        .map(state)
+    });
+    let states = |of: [&str; 5]| of.map(|state| Some(state.to_string()));
+    assert_eq!(shown.next(), Some(states(["open"; 5])));
+    let known = states(["dropped", "merged", "open", "open", "merged"]);
+    assert!(shown.any(|now| now == known));
+}
+
+#[test]
+fn my_pull_request_is_on_the_page_without_its_branch_or_any_record_here() {
+    let world = World::new();
+    std::fs::create_dir_all(world.root.join(".pelta")).unwrap();
+    let folders = world.root.join(".pelta/folders.json");
+    std::fs::write(folders, json!([world.shop]).to_string()).unwrap();
+    let mut mine = an_open_pull(7, "kim", "OWNER");
+    let date = "--date=format-local:%Y-%m-%dT%H:%M:%SZ";
+    let now = git(&world.shop, &["log", "-1", "--format=%cd", date]);
+    mine["head"]["ref"] = json!("claude/coupon");
+    mine["created_at"] = json!(now.trim());
+    mine["updated_at"] = json!(now.trim());
+    let mut merged = mine.clone();
+    merged["head"] = json!({"sha": "a6", "ref": "claude/card"});
+    merged["merge_commit_sha"] = json!("f00d");
+    merged["merged_at"] = json!(now.trim());
+    merged["closed_at"] = json!(now.trim());
+    world.on_github("closed", json!([merged]));
+    world.has_open(vec![mine, an_open_pull(8, "jaewoo", "MEMBER")]);
+    world.on_github("pull-7", json!({"mergeable_state": "clean"}));
+    world.on_github("pull-7-reviews", json!([]));
+    let mine = json!({"number": 7, "state": "open", "head": {"sha": "a1"}});
+    world.on_github("pulls-claude-coupon", json!([mine]));
+
+    let sorts = "#!/bin/sh\ncat > /dev/null; echo 'Money: 1-9'";
+    program(&world.root.join("bin/claude"), sorts);
+    let mut elsewhere = world.command(&["show", "--print"]);
+    elsewhere.current_dir(&world.root);
+    let titles = |tasks: Vec<Value>| -> Vec<String> {
+        let open = tasks.iter().filter(|task| task["state"] == "open");
+        open.map(|task| format!("{} {} {}", task["agent"], task["topic"], task["title"]))
+            .collect()
+    };
+    let open = tasks_on_the_page(elsewhere).map(titles);
+    let mut open = open.skip_while(Vec::is_empty);
+    let of = |topic: &str| Some(vec![format!(r#""claude" "{topic}" "Take a coupon""#)]);
+    assert_eq!(open.next(), of(""));
+    assert_eq!(open.find(|open| Some(open) != of("").as_ref()), of("Money"));
+}
+
+#[test]
+fn what_was_done_elsewhere_and_not_fetched_is_on_the_page_once() {
+    let world = World::new();
+    std::fs::create_dir_all(world.root.join(".pelta")).unwrap();
+    let folders = world.root.join(".pelta/folders.json");
+    std::fs::write(folders, json!([world.shop]).to_string()).unwrap();
+    let head = |format: &str| {
+        let date = "--date=format-local:%Y-%m-%dT%H:%M:%SZ";
+        let said = git(&world.shop, &["log", "-1", format, date]);
+        said.trim().to_string()
+    };
+    let merged = |number: u64, title: &str, landed: &str| {
+        let mut pull = an_open_pull(number, "kim", "OWNER");
+        pull["title"] = json!(title);
+        pull["head"]["ref"] = json!(format!("claude/{number}"));
+        pull["head"]["sha"] = json!(format!("a{number}"));
+        pull["merge_commit_sha"] = json!(landed);
+        for at in ["created_at", "closed_at", "merged_at"] {
+            pull[at] = json!(head("--format=%cd"));
+        }
+        pull
+    };
+    let fetched = merged(6, "Start", &head("--format=%H"));
+    let elsewhere = merged(7, "Take a coupon", "f00d");
+    let mut next = merged(9, "Pay with points", "cafe");
+    next["base"] = json!({"sha": "f00d"});
+    next["head"]["ref"] = json!("points");
+    next["body"] = json!("Generated with [Claude Code](https://claude.com/claude-code)");
+    let mut declined = merged(8, "Take a card", "beef");
+    declined["merged_at"] = json!(null);
+    declined["created_at"] = json!("2020-01-01T00:00:00Z");
+    let made = json!({"commit": {"committer": {"date": head("--format=%cd")}}});
+    world.on_github("pull-8-commits", json!([made]));
+    world.on_github("closed", json!([fetched, elsewhere, next, declined]));
+
+    let mut page = tasks_on_the_page(world.command(&["show", "--print"]));
+    let is_told = |tasks: &Vec<Value>| tasks.iter().any(|task| task["title"] == "Take a coupon");
+    let tasks = page.find(is_told).expect("what was merged is told");
+    let titles: Vec<_> = tasks.iter().map(|task| &task["title"]).collect();
+    assert_eq!(
+        titles,
+        ["Start", "Take a coupon", "Pay with points", "Take a card"]
+    );
+    assert_eq!(
+        [&tasks[2]["from"], &tasks[2]["agent"]],
+        [&json!(1), &json!("claude")]
+    );
+    let (landed, declined) = (&tasks[1], &tasks[3]);
+    assert_eq!(
+        [&landed["state"], &declined["state"]],
+        ["merged", "dropped"]
+    );
+    assert_eq!(declined["parts"], landed["parts"]);
+}
+
+#[test]
+fn nothing_is_asked_about_a_project_that_is_kept_off_the_page() {
+    let world = World::new();
+    let till = world.root.join("till");
+    git(&world.root, &["clone", "-q", "shop", "till"]);
+    let origin = "https://github.com/laf/till.git";
+    git(&till, &["remote", "set-url", "origin", origin]);
+    let home = world.root.join(".pelta");
+    std::fs::create_dir_all(&home).unwrap();
+    let folders = json!([world.shop, till]).to_string();
+    std::fs::write(home.join("folders.json"), folders).unwrap();
+    std::fs::write(home.join("hidden.json"), r#"["laf/shop"]"#).unwrap();
+
+    let _page = tasks_on_the_page(world.command(&["show", "--print"]));
+    let asked = || std::fs::read_to_string(world.root.join("hub/asked")).unwrap_or_default();
+    for _ in 0..100 {
+        if asked().contains("laf/till/pulls") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let asked = asked();
+    assert!(
+        asked.contains("laf/till/pulls") && !asked.contains("laf/shop"),
+        "{asked}"
+    );
+}
+
+fn tasks_on_the_page(mut show: Command) -> impl Iterator<Item = Vec<Value>> {
+    let address = ran(show.output().unwrap()).out;
     let (host, path) = address.trim()["http://".len()..].split_once('/').unwrap();
     let mut events = TcpStream::connect(host).unwrap();
     write!(events, "GET /{path}events HTTP/1.1\r\nHost: {host}\r\n\r\n").unwrap();
-    let mut shown = BufReader::new(events)
+    BufReader::new(events)
         .lines()
+        // A page with nothing new to say is sent a line each second.
+        .take(60)
         .map_while(Result::ok)
         .filter_map(|line| serde_json::from_str::<Value>(line.strip_prefix("data: ")?).ok())
         .map(|page| {
-            let tasks = page["projects"][0]["work"]["tasks"]
-                .as_array()
-                .unwrap()
-                .clone();
-            let state = |title: &str| {
-                let task = tasks.iter().find(|task| task["title"] == title);
-                task.map(|task| task["state"].as_str().unwrap().to_string())
-            };
-            [
-                "Change the logo",
-                "Send receipts",
-                "Count the stock",
-                "Print a label",
-            ]
-            .map(state)
-        });
-    let states = |of: [&str; 4]| of.map(|state| Some(state.to_string()));
-    assert_eq!(shown.next(), Some(states(["open"; 4])));
-    assert_eq!(
-        shown.next(),
-        Some(states(["dropped", "merged", "open", "open"]))
-    );
+            let tasks = page["projects"][0]["work"]["tasks"].as_array();
+            tasks.unwrap().clone()
+        })
 }
 
 fn an_open_pull(number: u64, by: &str, who: &str) -> Value {

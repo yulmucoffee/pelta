@@ -30,6 +30,7 @@ it is told stays on this computer, unless your person shares the project with th
 | another repository to count as the same project, such as the backend of this front end | `pelta learned --together <repository>`. The name of its folder is enough, so do not look for it |
 | one to count as a separate project | `pelta learned --apart <repository>` |
 | to see it | `pelta show` |
+| a project kept off that page, or back on it | `pelta settings hide <project>`, `pelta settings show <project>` |
 | anything else | `pelta --help` |
 
 Run each just as it stands in the table, as a command of its own: joined to anything else, even to a

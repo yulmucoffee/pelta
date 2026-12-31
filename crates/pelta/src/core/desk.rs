@@ -79,6 +79,11 @@ impl Desk {
         self.at.join("journal")
     }
 
+    /// The one before, which only the page still reads, to show what was done and when.
+    pub fn journal_before(&self) -> PathBuf {
+        self.at.join("journal.before")
+    }
+
     pub fn ledger_file(&self) -> PathBuf {
         self.at.join("ledger.json")
     }

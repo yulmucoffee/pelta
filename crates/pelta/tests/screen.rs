@@ -1,5 +1,7 @@
 #![cfg(unix)]
 
+mod common;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::process::{Command, Stdio};
@@ -117,6 +119,25 @@ fn it_serves_one_page_to_this_computer_and_ends_when_that_closes() {
     let data = lines.find(|line| line.starts_with("data: ")).unwrap();
     assert!(data.contains("\"title\":\"pay.rs\""), "{data}");
     assert!(data.contains("\"working\":true"), "{data}");
+    assert!(data.contains("\"edit\",[\"pay.rs\"]]"), "{data}");
+
+    assert!(data.contains("\"asked\":false"), "{data}");
+    let key = data
+        .split("\"key\":\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap();
+    let body = format!("[{key:?}]");
+    let answer = http(
+        host,
+        &format!("POST /{secret}/hide HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\nContent-Length: {}\r\n\r\n{body}", body.len()),
+    );
+    assert!(answer.starts_with("HTTP/1.1 200 OK"), "{answer}");
+    let data = lines.find(|line| line.starts_with("data: ")).unwrap();
+    assert!(data.contains("\"projects\":[]"), "{data}");
+    assert!(data.contains("\"asked\":true"), "{data}");
 
     drop(lines);
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -182,6 +203,62 @@ fn a_browser_draws_work_on_two_branches_that_are_still_open() {
         .find(|page| page.contains("class=\"row"))
         .expect("a page with a row on it");
     assert!(page.contains("id=\"gone\" hidden"), "{page}");
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+/// What was done before Pelta came is sorted by an agent once, which also says its titles in the
+/// language of the page, and the agents after it use its names for the parts.
+#[test]
+fn an_agent_sorts_old_work_once_and_the_next_ones_are_told_the_parts() {
+    let home = common::new_folder("sorted");
+    let (shop, bin) = (home.join("shop"), home.join("bin"));
+    std::fs::create_dir_all(&shop).unwrap();
+    std::fs::create_dir_all(&bin).unwrap();
+    common::program(
+        &bin.join("claude"),
+        "#!/bin/sh\necho asked >> \"$HOME/asked\"; cat > /dev/null; echo 'Money: 1-3'; for n in 4 5 6; do echo \"$n = 할 일 $n\"; done",
+    );
+    common::git(&shop, &["init", "-qb", "main"]);
+    common::git(&shop, &["config", "user.name", "Kim"]);
+    common::git(&shop, &["config", "user.email", "kim@example.com"]);
+    common::git(&shop, &["commit", "-q", "--allow-empty", "-m", "Start"]);
+    for title in ["prices", "refunds"] {
+        common::git(&shop, &["checkout", "-qb", title, "main"]);
+        std::fs::write(shop.join(title), "").unwrap();
+        common::git(&shop, &["add", "."]);
+        common::git(&shop, &["commit", "-qm", title]);
+    }
+    let run = |args: &[&str]| {
+        let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+        let mut pelta = common::pelta(&home, &shop, common::clock(), args);
+        pelta.env("PATH", path).env("HOME", &home);
+        let ran = common::give(pelta, "");
+        assert_eq!((ran.code, ran.err.as_str()), (0, ""));
+        ran.out
+    };
+    let address = run(&["show", "--print"]);
+    let (host, secret) = address.trim()["http://".len()..].split_once('/').unwrap();
+    let mut stream = TcpStream::connect(host).unwrap();
+    let request =
+        format!("GET /{secret}events HTTP/1.1\r\nHost: {host}\r\nAccept-Language: ko-KR\r\n\r\n");
+    stream.write_all(request.as_bytes()).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    let lines = BufReader::new(stream).lines().map_while(Result::ok);
+    let is_sorted = |line: &String| {
+        let has_all = |word| line.matches(word).count() == 3;
+        has_all(r#""topic":"Money""#) && has_all(r#""name":"할 일 "#)
+    };
+    assert!(
+        // A page with nothing new to say is sent a line now and then.
+        lines.take(60).any(|line| is_sorted(&line)),
+        "all of it is about one part, and has a name"
+    );
+    let said = run(&["goal", "Pay later", "--topic", "checkout"]);
+    assert_eq!(said, "noted: Pay later\nother topics here: Money\n");
+    let asked = std::fs::read_to_string(home.join("asked")).unwrap();
+    assert_eq!(asked, "asked\n");
     std::fs::remove_dir_all(home).unwrap();
 }
 

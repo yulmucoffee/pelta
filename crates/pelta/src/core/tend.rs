@@ -94,7 +94,7 @@ fn tend(desk: &Desk, patience: Duration, session: &str) -> Result<(), String> {
         && std::fs::metadata(desk.journal()).is_ok_and(|meta| meta.len() == ledger.read_to);
     if is_long {
         // Whoever still has the old one open adds to it after this. What git can see is found anyway.
-        if std::fs::remove_file(desk.journal()).is_ok() {
+        if std::fs::rename(desk.journal(), desk.journal_before()).is_ok() {
             ledger.read_to = 0;
         }
     }

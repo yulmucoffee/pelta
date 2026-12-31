@@ -341,12 +341,17 @@ pub(super) struct Hub {
 
 impl Hub {
     pub(super) fn of(desk: &Desk) -> Result<Hub, String> {
-        desk::make_folder(&desk.at)?;
         let checkout = checkout_of(desk).ok_or("the project's folder is gone")?;
         let address =
             git::shared_address(&checkout.folder).ok_or("this repository has no remote")?;
+        let place = on_github(&address).ok_or("this repository is not on GitHub")?;
+        Hub::at(desk, place)
+    }
+
+    pub(super) fn at(desk: &Desk, place: String) -> Result<Hub, String> {
+        desk::make_folder(&desk.at)?;
         Ok(Hub {
-            place: on_github(&address).ok_or("this repository is not on GitHub")?,
+            place,
             nowhere: desk.at.clone(),
         })
     }

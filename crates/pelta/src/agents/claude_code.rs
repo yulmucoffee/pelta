@@ -54,6 +54,12 @@ impl Agent for ClaudeCode {
     fn signs_as(&self) -> Option<&'static str> {
         Some("noreply@anthropic.com")
     }
+    fn begins_branches_with(&self) -> Option<&'static str> {
+        Some("claude/")
+    }
+    fn signs_pulls_with(&self) -> Option<&'static str> {
+        Some("[Claude Code](https://claude.")
+    }
     fn names_its_session(&self) -> &'static str {
         "CLAUDE_CODE_SESSION_ID"
     }
@@ -67,6 +73,14 @@ impl Agent for ClaudeCode {
     }
     fn shuts_its_commands_in(&self) -> bool {
         false
+    }
+    fn answers(&self) -> Option<Command> {
+        let mut command = Command::new("claude");
+        command
+            .args(["-p", "--model", "haiku", "--effort", "low", "--tools", ""])
+            .args(["--safe-mode", "--no-session-persistence"])
+            .args(["--system-prompt", "You sort lists."]);
+        Some(command)
     }
     /// One that was started for a single answer would not end while something waits beside it.
     fn can_be_woken(&self) -> bool {

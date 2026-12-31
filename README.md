@@ -4,7 +4,7 @@ Your coding agents work in the same project and know nothing of each other. Pelt
 memory: what each is working on, where it left off, and what it learned.
 
 You keep using Claude Code, Codex, Grok and OpenCode as you do now. There is no account, no server, nothing
-running in the background, and no model that Pelta calls. It is one program of 2.1 MB.
+running in the background, and no model that Pelta calls. It is one program of 2.2 MB.
 
 ## What changes for you
 
@@ -111,20 +111,34 @@ only when you agree. Codex runs a hook only after you allowed it: type
 | "Show me my GitHub issues there too" | `pelta issues on` |
 | "Whoever has time should do this" | `pelta ask team "<what>"`, in a project you share. All see it until someone takes it on |
 | "Show me Pelta" | `pelta show`, a page in your browser |
+| "Keep the blog off that page" | `pelta settings hide blog`, and `pelta settings show blog` to have it back. `pelta settings` in your terminal lets you choose from a list. What is written down stays the same |
 
-![The page: each project with a line for each topic over three days, and how it stands at its end](docs/screen.png)
+![The page: under each project the parts of it that were worked on, with a line for each task, solid where it was worked on and dotted where it waited, and what is next after now](docs/screen.png)
+
+The page begins with the last three hours, and goes from one hour to a year. A task has its line while the time you
+look at has work on it, so lines come and go as you move along. Time in which nobody worked is folded into a band
+that says how long it was. With more tasks in a day than fit, those that are over are one line for each part of the
+project, which opens when pressed. From a week on there are only the parts.
+
+Agents name the part they work on. What was done before that is sorted once, when you first open the page, by your
+Claude Code with its smallest model: it is given the titles and nothing else. Later it is asked again only when five
+or more pieces of work have come that no agent named, and at most once a day. In the same question it is asked for a
+short name for each title that is not in the language of your browser, of the newest hundred. For titles that come
+later it is asked at most once an hour, while the page is open.
 
 ## What it writes down, and where
 
 Everything is in `~/.pelta`, readable by your account only. None of it leaves this computer unless you share a
-project, or have a task put on GitHub, which goes there through the `gh` you are signed in with.
+project, or have a task put on GitHub, which goes there through the `gh` you are signed in with. The titles that
+the page has sorted go to the model of your Claude Code, as what you work on with it does.
 
 That `gh` is also asked which pull requests are open in the project you work in: at most every ten minutes while
 an agent works, and when you ask. It is told nothing by that but which repository is meant. How they change
 their files is kept in `~/.pelta` until they are over. Anyone can open a pull request in a public repository, so
 your agent hears only of those by the project's owners, members and collaborators, by number and name. Of anyone
-else's it is told at most that you are asked to review it. While the page is open, `gh` is asked too how the pull
-requests of your branches and your teammates' stand: reviews, checks, or over. For a project you share it is also
+else's it is told at most that you are asked to review it. While the page is open, that is asked for every project on
+it, and how your pull requests and your teammates' stand: reviews, checks, or over. Of yours that are over, it is asked
+when they were worked on, so that what was done elsewhere has its line before you fetch it. For a project you share it is also
 asked for people's GitHub pictures, which are fetched with `curl` and kept in `~/.pelta/faces`.
 `pelta issues off` stops all of it for a project.
 

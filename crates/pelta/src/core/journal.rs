@@ -87,6 +87,8 @@ pub enum What {
     Moved(String),
     Joined(Vec<Beside>),
     Parted(Vec<Beside>),
+    /// The parts of the project that work from before was sorted into, the largest first.
+    Sorted(Vec<String>),
     Linked {
         id: String,
         issue: u64,

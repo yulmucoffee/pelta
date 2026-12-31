@@ -1,5 +1,7 @@
 use crate::core::checkout::Checkout;
 use crate::core::desk::Desk;
+use crate::core::journal::{self, What};
+use crate::core::open::{Ended, Open, Pull};
 use crate::core::team::Others;
 use crate::core::wire::{known_as, Shared, Stage as Progress};
 use crate::core::work::{id_of, Kind, Note};
@@ -14,6 +16,9 @@ pub use crate::core::work::{State as Stage, Work as Job};
 pub struct Told {
     pub mine: Records,
     pub mates: Vec<Mate>,
+    /// The open pull requests of whoever is signed in to GitHub, from wherever they came.
+    pub pulls: Vec<Pull>,
+    pub ended: Vec<Pull>,
     pub desk: String,
     pub beside: Vec<String>,
 }
@@ -30,17 +35,45 @@ pub struct Records {
     pub notes: Vec<Note>,
     /// By the id of the work: what it is known as, and what it is for.
     pub is_for: BTreeMap<String, [String; 2]>,
+    /// By the id of the work.
+    pub steps: BTreeMap<String, Vec<Step>>,
 }
 
-pub type Written = [Option<SystemTime>; 3];
+/// Something that was done in the course of a piece of work.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Step {
+    pub at: i64,
+    pub did: Did,
+    /// The files, the command, or the title.
+    pub what: Vec<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Did {
+    Edit,
+    Commit,
+    Pass,
+    Fail,
+}
+
+/// Edits this close to each other are one step.
+const AT_ONCE: i64 = 5 * 60;
+
+pub type Written = [Option<SystemTime>; 5];
 
 pub fn desk(folder: &Path) -> Option<Desk> {
     Desk::of(&Checkout::around(folder)?).filter(|desk| desk.at.is_dir())
 }
 
 pub fn written(desk: &Desk) -> Written {
-    [desk.journal(), desk.ledger_file(), Others::file(desk)]
-        .map(|file| file.metadata().and_then(|meta| meta.modified()).ok())
+    let files = [
+        desk.journal(),
+        desk.ledger_file(),
+        Others::file(desk),
+        Open::file(desk),
+        Ended::file(desk),
+    ];
+    files.map(|file| file.metadata().and_then(|meta| meta.modified()).ok())
 }
 
 impl Told {
@@ -57,13 +90,19 @@ impl Told {
         });
         let mut work = desk.past();
         work.extend(ledger.work);
+        let steps = steps(desk, &work);
+        let mut pulls = Open::of(desk).pulls;
+        pulls.retain(|pull| pull.is_mine);
         Told {
             mine: Records {
                 work,
                 notes: ledger.notes,
                 is_for: is_for.unwrap_or_default(),
+                steps,
             },
             mates: mates(desk),
+            pulls,
+            ended: Ended::of(desk).pulls,
             desk: desk.name(),
             beside,
         }
@@ -82,6 +121,46 @@ impl Told {
         drawn["beside"] = json!(self.beside);
         drawn
     }
+}
+
+fn steps(desk: &Desk, work: &[Job]) -> BTreeMap<String, Vec<Step>> {
+    let mut steps: BTreeMap<String, Vec<Step>> = BTreeMap::new();
+    let files = [desk.journal_before(), desk.journal()];
+    for line in files.iter().flat_map(|file| journal::read(file, 0, true).0) {
+        let (did, what) = match line.what {
+            What::Touching(files) => (Did::Edit, files),
+            What::Ran {
+                command, passed, ..
+            } => match passed {
+                true => (Did::Pass, vec![command]),
+                false => (Did::Fail, vec![command]),
+            },
+            _ => continue,
+        };
+        // A session goes from one piece of work to the next, and work from one session to another.
+        let is_then = |job: &&Job| job.began <= line.at && line.at <= job.at.max(job.ended);
+        let is_its = |job: &&Job| job.session == line.session;
+        let is_there = |job: &&Job| !line.branch.is_empty() && job.branch == line.branch;
+        let then = || work.iter().filter(is_then);
+        let job = then().filter(is_its).max_by_key(|job| job.began);
+        let Some(job) = job.or_else(|| then().filter(is_there).max_by_key(|job| job.began)) else {
+            continue;
+        };
+        let of_it = steps.entry(job.id.clone()).or_default();
+        match of_it.last_mut() {
+            Some(last) if did == Did::Edit && last.did == did && line.at - last.at < AT_ONCE => {
+                let new = what.into_iter().filter(|file| !last.what.contains(file));
+                let new: Vec<String> = new.collect();
+                last.what.extend(new);
+            }
+            _ => of_it.push(Step {
+                at: line.at,
+                did,
+                what,
+            }),
+        }
+    }
+    steps
 }
 
 /// Several computers of one person are one.

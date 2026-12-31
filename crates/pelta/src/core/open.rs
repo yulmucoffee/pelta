@@ -2,6 +2,7 @@
 //! person is signed in with. It is what everyone there is at, whether they have Pelta or not. It
 //! only reads, and no hook an agent waits for comes through here to GitHub.
 
+use super::agent::{self, Agent};
 use super::altered::{self, Altered};
 use super::checkout::Checkout;
 use super::desk::{self, now, Desk};
@@ -23,6 +24,9 @@ const DAY: i64 = 24 * 60 * 60;
 const EVERY: i64 = 10 * 60;
 const FRESH: i64 = 60;
 const MOST: usize = 50;
+const MOST_ENDED: usize = 100;
+/// Before that, a line is too short to tell when it was worked on.
+const LATELY: i64 = 7 * DAY;
 const MOST_LOOKED_INTO: usize = 10;
 const MOST_ALTERED: usize = 50;
 pub const PATCH: usize = 4_000;
@@ -39,6 +43,14 @@ pub struct Open {
     pub pulls: Vec<Pull>,
 }
 
+/// Mine that were merged or closed. What is done in the cloud is over before anyone fetches it here.
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Ended {
+    tried: i64,
+    pub pulls: Vec<Pull>,
+}
+
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
 #[serde(default)]
 pub struct Pull {
@@ -51,12 +63,26 @@ pub struct Pull {
     pub is_put_to_me: bool,
     is_draft: bool,
     pub branch: String,
-    tip: String,
+    pub tip: String,
+    pub agent: Option<String>,
+    /// What it became in the main branch. Empty if it was not merged.
+    pub landed: String,
+    pub began: i64,
+    /// When its commits were made. It is opened only once there is something to show.
+    pub worked: Vec<Made>,
+    /// When the checks of what it ended with had all passed.
+    pub passed_at: i64,
     pub at: i64,
     pub files: Vec<String>,
     pub altered: Vec<Altered>,
     looked_into: String,
     pub stands: Stands,
+}
+
+#[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
+pub struct Made {
+    pub at: i64,
+    pub title: String,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
@@ -76,9 +102,13 @@ pub fn name(number: u64) -> String {
 }
 
 impl Open {
+    pub fn file(desk: &Desk) -> PathBuf {
+        desk.at.join("open.json")
+    }
+
     pub fn of(desk: &Desk) -> Open {
         match is_wanted(desk) {
-            true => desk::read(&desk.at.join("open.json")),
+            true => desk::read(&Open::file(desk)),
             false => Open::default(),
         }
     }
@@ -92,6 +122,61 @@ impl Open {
         let login = email.strip_suffix("@users.noreply.github.com");
         let login = login.map(|login| login.split_once('+').map_or(login, |(_, login)| login));
         login.is_some_and(|login| !self.me.is_empty() && login.eq_ignore_ascii_case(&self.me))
+    }
+}
+
+impl Ended {
+    pub fn file(desk: &Desk) -> PathBuf {
+        desk.at.join("ended.json")
+    }
+
+    pub fn of(desk: &Desk) -> Ended {
+        match is_wanted(desk) {
+            true => desk::read(&Ended::file(desk)),
+            false => Ended::default(),
+        }
+    }
+
+    fn look(desk: &Desk, hub: &Hub) -> Option<()> {
+        let me = Open::of(desk).me;
+        let mut ended = Ended::of(desk);
+        if me.is_empty() || (0..EVERY).contains(&(now() - ended.tried)) {
+            return None;
+        }
+        ended.tried = now();
+        let path = format!("/pulls?state=closed&sort=updated&direction=desc&per_page={MOST_ENDED}");
+        if let Ok(found) = hub.asks("GET", &hub.path(&path), None) {
+            let before = std::mem::take(&mut ended.pulls);
+            let found = found.as_array().into_iter().flatten();
+            let found = found.filter_map(|pull| {
+                let landed = pull["merge_commit_sha"].as_str().unwrap_or_default();
+                let is_landed = pull["merged_at"].is_string();
+                let mut read = read(pull, &me, &hub.place)?;
+                read.at = time(&pull["closed_at"])?;
+                read.landed = landed.chars().filter(|_| is_landed).collect();
+                let known = before.iter().find(|known| known.number == read.number);
+                if let Some(known) = known {
+                    read.worked.clone_from(&known.worked);
+                    read.passed_at = known.passed_at;
+                }
+                Some(read)
+            });
+            ended.pulls = found.filter(|pull| pull.is_mine).collect();
+            let is_unread = |pull: &&mut Pull| pull.worked.is_empty() && now() - pull.at < LATELY;
+            let mut unread: Vec<_> = ended.pulls.iter_mut().filter(is_unread).collect();
+            for some in unread.chunks_mut(MOST_LOOKED_INTO) {
+                std::thread::scope(|scope| {
+                    for pull in some {
+                        scope.spawn(|| {
+                            pull.worked = hub.worked(pull.number);
+                            let checks = hub.checks(&pull.tip).unwrap_or_default();
+                            pull.passed_at = checks.passed_at;
+                        });
+                    }
+                });
+            }
+        }
+        desk::write(&Ended::file(desk), &ended).ok()
     }
 }
 
@@ -138,7 +223,8 @@ fn patches(desk: &Desk, number: u64) -> PathBuf {
 }
 
 pub fn forget(desk: &Desk) {
-    let _ = std::fs::remove_file(desk.at.join("open.json"));
+    let _ = std::fs::remove_file(Open::file(desk));
+    let _ = std::fs::remove_file(Ended::file(desk));
     let _ = std::fs::remove_dir_all(desk.at.join("open"));
 }
 
@@ -158,6 +244,19 @@ pub fn beside(desks: &[Desk]) {
     exchange_where_due(desks, EVERY, false);
 }
 
+/// For whoever knows where each project is on GitHub, though nothing was recorded in it.
+pub fn at(places: &[(Desk, String)]) {
+    std::thread::scope(|scope| {
+        for (desk, place) in places.iter().filter(|(desk, _)| is_wanted(desk)) {
+            scope.spawn(move || {
+                let hub = || Hub::at(desk, place.clone());
+                exchange(desk, hub, EVERY, false);
+                Ended::look(desk, &hub().ok()?)
+            });
+        }
+    });
+}
+
 pub fn refresh(desks: &[Desk]) {
     exchange_where_due(desks, FRESH, true);
 }
@@ -165,19 +264,24 @@ pub fn refresh(desks: &[Desk]) {
 fn exchange_where_due(desks: &[Desk], every: i64, is_all_wanted: bool) {
     std::thread::scope(|scope| {
         for desk in desks.iter().filter(|desk| is_wanted(desk)) {
-            scope.spawn(move || exchange(desk, every, is_all_wanted));
+            scope.spawn(move || exchange(desk, || Hub::of(desk), every, is_all_wanted));
         }
     });
 }
 
-fn exchange(desk: &Desk, every: i64, is_all_wanted: bool) -> Option<()> {
+fn exchange(
+    desk: &Desk,
+    hub: impl FnOnce() -> Result<Hub, String>,
+    every: i64,
+    is_all_wanted: bool,
+) -> Option<()> {
     let is_due = |open: &Open| !(0..every).contains(&(now() - open.tried));
     if !is_due(&Open::of(desk)) && !is_all_wanted {
         return None;
     }
     let _alone = desk.alone("pulls", Duration::ZERO).ok()?;
     let mut open = Open::of(desk);
-    let hub = Hub::of(desk);
+    let hub = hub();
     if is_due(&open) {
         open.tried = now();
         // Whoever is not signed in has never asked for this, and is not told that it is missing.
@@ -196,7 +300,7 @@ fn exchange(desk: &Desk, every: i64, is_all_wanted: bool) -> Option<()> {
             }
         });
     }
-    let written = desk::write(&desk.at.join("open.json"), &open).ok();
+    let written = desk::write(&Open::file(desk), &open).ok();
     // The person may have turned it off while GitHub was asked.
     if !is_wanted(desk) {
         forget(desk);
@@ -231,6 +335,7 @@ impl Open {
                     pull.files = known.files.clone();
                     pull.altered = known.altered.clone();
                     pull.looked_into = known.looked_into.clone();
+                    pull.worked = known.worked.clone();
                     if known.tip == pull.tip {
                         pull.stands = known.stands.clone();
                     }
@@ -248,7 +353,10 @@ impl Open {
         let to_look_into = self
             .pulls
             .iter_mut()
-            .filter(|pull| pull.is_of_the_project && pull.looked_into != pull.tip);
+            .filter(|pull| pull.is_of_the_project)
+            .filter(|pull| {
+                pull.looked_into != pull.tip || (pull.is_mine && pull.worked.is_empty())
+            });
         std::thread::scope(|scope| {
             for pull in to_look_into.take(MOST_LOOKED_INTO) {
                 scope.spawn(|| hub.look_into(desk, pull));
@@ -287,12 +395,27 @@ fn read(pull: &Value, me: &str, place: &str) -> Option<Pull> {
             String::new()
         },
         tip: head["sha"].as_str()?.to_string(),
+        agent: maker(pull),
+        began: time(&pull["created_at"]).unwrap_or_default(),
         at: time(&pull["updated_at"]).unwrap_or_default(),
         by,
         is_mine,
         is_of_the_project,
         ..Pull::default()
     })
+}
+
+fn maker(pull: &Value) -> Option<String> {
+    let branch = pull["head"]["ref"].as_str().unwrap_or_default();
+    let body = pull["body"].as_str().unwrap_or_default();
+    let made = |agent: &&&dyn Agent| {
+        let by_branch = agent.begins_branches_with();
+        let by_body = agent.signs_pulls_with();
+        by_branch.is_some_and(|start| branch.starts_with(start))
+            || by_body.is_some_and(|mark| body.contains(mark))
+    };
+    let made = agent::all().iter().find(made);
+    made.map(|agent| agent.name().to_string())
 }
 
 impl Hub {
@@ -321,6 +444,24 @@ impl Hub {
             pull.altered = altered;
             pull.looked_into = pull.tip.clone();
         }
+        if pull.is_mine {
+            pull.worked = self.worked(pull.number);
+        }
+    }
+
+    fn worked(&self, number: u64) -> Vec<Made> {
+        let path = format!("/pulls/{number}/commits?per_page=100");
+        let found = self.asks("GET", &self.path(&path), None);
+        let found = found.unwrap_or_default();
+        let made = found.as_array().into_iter().flatten();
+        let made = made.filter_map(|one| {
+            let subject = one["commit"]["message"].as_str().unwrap_or_default();
+            Some(Made {
+                at: time(&one["commit"]["committer"]["date"])?,
+                title: one_line(subject.lines().next().unwrap_or_default(), GOAL),
+            })
+        });
+        made.collect()
     }
 
     fn how_stands(&self, pull: &Pull) -> Result<Stands, String> {

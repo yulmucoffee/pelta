@@ -1,5 +1,6 @@
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::Duration;
 
 /// An agent runs `pelta hook <id> <event>` at its own events and waits for it, and
@@ -9,6 +10,13 @@ pub trait Agent: Sync {
     fn title(&self) -> &'static str;
     fn id(&self) -> &'static str;
     fn signs_as(&self) -> Option<&'static str>;
+    /// Of work done elsewhere only this and the next are known: how the names of its branches begin.
+    fn begins_branches_with(&self) -> Option<&'static str> {
+        None
+    }
+    fn signs_pulls_with(&self) -> Option<&'static str> {
+        None
+    }
     fn names_its_session(&self) -> &'static str;
     fn file(&self) -> Option<PathBuf>;
     fn folder(&self) -> Option<PathBuf> {
@@ -21,6 +29,11 @@ pub trait Agent: Sync {
     /// meanwhile is told at the first tool it uses.
     fn hears_at_a_prompt(&self) -> bool {
         true
+    }
+    /// Starts it for the one question it is sent on its input, with its cheapest model, no tools and
+    /// nothing of this left among its conversations.
+    fn answers(&self) -> Option<Command> {
+        None
     }
     fn can_be_woken(&self) -> bool {
         false

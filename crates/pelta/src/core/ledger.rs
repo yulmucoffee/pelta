@@ -33,6 +33,7 @@ pub struct Ledger {
     pub sessions: BTreeMap<String, Session>,
     pub replies: BTreeMap<String, Reply>,
     pub beside: BTreeMap<String, Standing>,
+    pub parts: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
@@ -136,9 +137,10 @@ impl Ledger {
 
     pub fn topics(&self) -> Vec<&str> {
         let mut topics: Vec<&str> = Vec::new();
-        for work in self.work.iter().rev() {
-            if !work.topic.is_empty() && !topics.contains(&work.topic.as_str()) {
-                topics.push(&work.topic);
+        let said = self.work.iter().rev().map(|work| &work.topic);
+        for topic in said.chain(&self.parts) {
+            if !topic.is_empty() && !topics.contains(&topic.as_str()) {
+                topics.push(topic);
             }
         }
         topics
@@ -390,6 +392,7 @@ impl Ledger {
             What::Moved(id) => self.work.retain(|work| work.id != *id || !work.is_kept()),
             What::Joined(others) => self.stand(others, true),
             What::Parted(others) => self.stand(others, false),
+            What::Sorted(parts) => self.parts.clone_from(parts),
             What::Linked { id, issue, place } => {
                 if let Some(work) = self.work.iter_mut().find(|work| work.id == *id) {
                     work.issue = *issue;
