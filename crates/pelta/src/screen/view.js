@@ -528,11 +528,11 @@ function logOf(group, tasks) {
       // One piece of work is often committed under the same words again and again.
       if (!mine(task, id) || said.has(`${id} ${entry.title}`)) return;
       said.add(`${id} ${entry.title}`);
-      entries.push({ key: `${project.folder} ${i} ${entry.at}`, of: id, at: entry.at, agent: entry.agent, model: entry.agent && task.model, person: task.person, name, icon: { merged: 'done', dropped: 'drop' }[entry.state], text: entry.title });
+      entries.push({ key: `${project.folder} ${i} ${entry.at}`, at: entry.at, agent: entry.agent, model: entry.agent && task.model, person: task.person, name, icon: { merged: 'done', dropped: 'drop' }[entry.state], text: entry.title });
     });
     (project.work?.releases || []).forEach((release) => {
       const task = project.work.tasks[release.task], id = `${project.folder}|${release.task}`;
-      if (task && mine(task, id)) entries.push({ key: `${project.folder} ${release.name}`, of: id, at: release.at, agent: task.agent, model: task.model, person: task.person, name, icon: 'ship', text: T.release(release.name) });
+      if (task && mine(task, id)) entries.push({ key: `${project.folder} ${release.name}`, at: release.at, agent: task.agent, model: task.model, person: task.person, name, icon: 'ship', text: T.release(release.name) });
     });
   }
   return entries.sort((a, b) => b.at - a.at);
