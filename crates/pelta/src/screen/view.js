@@ -369,11 +369,12 @@ function marksOf(items, named, heads) {
   }
   return isClose(seen.span) ? labelled(kept) : kept;
 }
-/** What is written stands under the middle of its mark, where that does not run into what is written of a later one. */
+/** What is written stands under the middle of its mark, or beside the upright line where that would cross it, unless it runs into what is written of a later one. */
 function labelled(marks) {
-  const taken = [], end = Math.min(X(scene.now), widthOf());
+  const taken = [], end = Math.min(X(scene.now), widthOf()), line = isPointing() ? headX() : null;
   return marks.toSorted((a, b) => b.x - a.x).map((mark) => {
-    const wide = Math.min(lengthOf(mark.label), SAID), left = clamp(mark.x - wide / 2, -20, end - wide - 8), right = left + wide;
+    const wide = Math.min(lengthOf(mark.label), SAID), middle = clamp(mark.x - wide / 2, -20, end - wide - 8), isCrossed = line !== null && middle < line + 8 && middle + wide > line - 8;
+    const left = isCrossed ? (mark.x < line ? line - 8 - wide : line + 8) : middle, right = left + wide;
     if (!wide || taken.some((other) => other.y === mark.y && other.left < right + 12 && other.right > left - 12)) return mark;
     taken.push({ y: mark.y, left, right });
     return { ...mark, said: { wide, by: left + wide / 2 - mark.x } };

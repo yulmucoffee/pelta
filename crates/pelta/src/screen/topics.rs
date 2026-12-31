@@ -177,7 +177,7 @@ fn question(untold: &[Untold], names: &[&str], unsaid: &Unsaid, tongue: Tongue) 
     let works = untold.len() + unsaid.titles.len() + unsaid.commits.len();
     if works > untold.len() {
         question.push_str(&format!(
-            "\nGive {} to {} a name each in {language}, for the owner, who does not read code: plain everyday words, and never longer than {letters} letters with spaces, for more is cut off. A name is no translation. Of a long title it keeps the one thing that matters most and leaves the rest out: \"Round refunds down to 100 won, and say so on the receipt and in the mail\" is \"{example}\". It ends the way a task on a list does. Names of products, versions and commands stay as they are, and so do PR and the like, in the words that people who make software use in {language}.\n\
+            "\nGive {} to {} a name each in {language}, for the owner, who does not read code: plain everyday words, and never longer than {letters} letters with spaces, for more is cut off. A name is no translation. Of a long title it keeps the one thing that matters most and leaves the rest out: \"Round refunds down to 100 won, and say so on the receipt and in the mail\" is \"{example}\". What it says is true of the title: it may say less, but nothing else, and a term whose meaning here you are not sure of stays as it is written. It ends the way a task on a list does. Names of products, versions and commands stay as they are, and so do PR and the like, in the words that people who make software use in {language}.\n\
              One line for each: its number, \"=\", and the words.\n",
             untold.len() + 1,
             works

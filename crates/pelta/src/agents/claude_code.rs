@@ -77,7 +77,7 @@ impl Agent for ClaudeCode {
     fn answers(&self) -> Option<Command> {
         let mut command = Command::new("claude");
         command
-            .args(["-p", "--model", "haiku", "--effort", "low", "--tools", ""])
+            .args(["-p", "--model", "sonnet", "--effort", "low", "--tools", ""])
             .args(["--safe-mode", "--no-session-persistence"])
             .args(["--system-prompt", "You sort lists."]);
         Some(command)
