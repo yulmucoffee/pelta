@@ -261,7 +261,7 @@ fn turn_on(cwd: &Path, args: &[&str]) -> Outcome {
                 let is_the_first =
                     Others::of(&desks[0]).is_none_or(|others| others.people.is_empty());
                 if is_the_first && !notes::exist(&checkout.folder) {
-                    lines.push("next: ask your person whether to add a few lines about this to AGENTS.md, which also have a teammate's agent offer to install Pelta, and a file for shared notes, PELTA.md. If yes: `pelta share notes`".to_string());
+                    lines.push("next: ask your person whether the agent of a teammate who opens this project without Pelta should offer it to them, once. It takes a few lines in AGENTS.md, and in CLAUDE.md if there is one, and adds a file for shared notes, PELTA.md. If yes: `pelta share notes`".to_string());
                 }
                 done(lines.join("\n"))
             }

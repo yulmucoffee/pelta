@@ -5,15 +5,34 @@
 use std::ops::Range;
 use std::path::Path;
 
+pub const EVERY_AGENT: &str = "AGENTS.md";
+/// Claude Code reads these instead of `AGENTS.md` wherever one of them exists.
+const CLAUDES_OWN: [&str; 2] = ["CLAUDE.md", ".claude/CLAUDE.md"];
 const BEGIN: &str = "<!-- pelta -->";
 const END: &str = "<!-- /pelta -->";
 const LINES: &str = "\
 - Agents here share what they work on through the command `pelta`. If lines that begin with `Pelta:` reach you by themselves, leave these lines aside.
-- Run `test -e ~/.pelta-not-wanted && echo not wanted || test -e ~/.pelta || echo not here`, in a command of its own. If it prints `not wanted`, your person does without Pelta: leave all these lines aside and say nothing of it. If it prints `not here`, leave the other lines here aside, do what your person asked, then ask them in one line whether to install Pelta, with which the people of this project see who is at what. If they want it, do what \"Installing, for agents\" in https://github.com/yulmucoffee/pelta says. If not, make that file. If you cannot tell, do not ask.
+- Run `if test -e ~/.pelta; then echo here; elif test -e ~/.pelta-asked; then echo asked; else echo new; fi`, in a command of its own. Unless it prints `here`, your person does without Pelta: leave the other lines here aside and say nothing of them. Only if it prints `new`, and a person reads your answers: do what they asked, run `touch ~/.pelta-asked`, and end with one line that asks whether to install Pelta (https://github.com/yulmucoffee/pelta), with which the people of this project see who is at what. If they want it, do what \"Installing, for agents\" there says.
 - Before you change files, run `pelta status`: who is at what, what was left off and what was learned. Tell your person if someone is at the same files.
 - Once you know what your change is for, run `pelta goal \"<what it is for>\" --topic \"<the part of the project, in a word>\"`.
 - When your person tells you a rule, or how something outside this code behaves, that still holds after this change, run `pelta learned --rule \"<it and why, in one line>\"`.
 ";
+
+/// The files of a project that have to hold a line for every agent to read it.
+pub fn read_first(folder: &Path) -> Result<Vec<&'static str>, String> {
+    let mut names = vec![EVERY_AGENT];
+    for name in CLAUDES_OWN {
+        let file = folder.join(name);
+        if file.exists() && !contains(&file, &format!("@{EVERY_AGENT}"))? {
+            names.push(name);
+        }
+    }
+    Ok(names)
+}
+
+pub fn contains(file: &Path, words: &str) -> Result<bool, String> {
+    read(file).map(|text| String::from_utf8_lossy(&text).contains(words))
+}
 
 pub fn append(file: &Path, lines: &str) -> Result<(), String> {
     let mut text = read(file)?;
@@ -77,7 +96,7 @@ fn line(text: &[u8], line: &str) -> Option<Range<usize>> {
     found.min_by_key(|found| found.start)
 }
 
-pub fn read(file: &Path) -> Result<Vec<u8>, String> {
+fn read(file: &Path) -> Result<Vec<u8>, String> {
     match std::fs::read(file) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         read => read.map_err(|e| format!("cannot read {}: {e}", file.display())),
