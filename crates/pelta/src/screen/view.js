@@ -366,13 +366,13 @@ function draw() {
   });
   keep($('names'), [...seen.rows.values()].filter(({ key }) => at.has(key)), ({ key }) => h('div', { class: 'row', 'data-key': key }), (el, row) => {
     const { y, o } = at.get(row.key), one = row.year || row.topic || under(row);
-    const isOn = Boolean(one) && state.row === one.id, isLit = Boolean(row.topic && under(row));
+    const isOn = Boolean(one) && state.row === one.id, isLit = Boolean(row.topic ? under(row) : one?.live || one?.asks || (one && isPointing()));
     el.style.cssText = `top:${y}px;opacity:${o * (lit && one && !row.items.some(({ id }) => id === lit) ? 0.5 : 1)}`;
     el.inert = !scene.at.has(row.key);
-    const sign = signOf(row.head?.name, row.title, one?.id, one?.title, one?.topic, one?.people, one?.agent, one?.live, one?.since, isLit, isOn, Boolean(scene.opened));
+    const sign = signOf(row.head?.name, row.title, one?.id, one?.title, one?.topic, one?.people, one?.agent, one?.since, isLit, isOn, Boolean(scene.opened));
     if (el.sign === sign) return;
     el.sign = sign;
-    el.className = `row${one ? ' task' : ''}${isOn ? ' on' : ''}${one?.live || one?.asks || isLit || isPointing() ? ' lit' : ''}`;
+    el.className = `row${one ? ' task' : ''}${isOn ? ' on' : ''}${isLit ? ' lit' : ''}`;
     el.title = one && !row.year ? [one.title, isTogether() && namesOf(one.people)].filter(Boolean).join('\n') : '';
     if (row.head) return el.replaceChildren(h('button', { class: 'project cut', 'data-open': row.head.folder }, row.head.name));
     if (row.title) return el.replaceChildren(h('button', { class: 'what', 'data-unfold': row.unfolds }, row.title));
@@ -442,17 +442,19 @@ function axis(hasNext) {
   });
 }
 
-/** What was done for a task, or in all of a project. */
+const STATES = { merged: 'done', dropped: 'drop', reverted: 'drop' };
+/** What was done for a task, or in all of a project. Of a part of it, that is its tasks. */
 function logOf(project, task) {
+  if (task?.tasks) return task.tasks.map((one) => ({ key: one.id, at: one.last, agent: one.agent, model: one.model, person: one.person, icon: STATES[one.state], text: one.title })).sort((a, b) => b.at - a.at);
   if (state.span === YEAR) return (project.work?.weeks || []).map(([at, title, n]) => ({ key: `week ${at}`, at, plain: true, text: title + (n > 1 ? T.others(n - 1) : '') }));
-  const of = task && new Set((task.tasks || [task]).flatMap((one) => one.works || [one]).map(({ id }) => id)), entries = [], said = new Set(), { tasks, log, releases } = project.work || { tasks: [], log: [], releases: [] };
+  const of = task && new Set((task.works || [task]).map(({ id }) => id)), entries = [], said = new Set(), { tasks, log, releases } = project.work || { tasks: [], log: [], releases: [] };
   const isIts = (one, person) => (isTogether() || !person) && (!of || of.has(one.id));
   log.forEach((entry, i) => {
     const one = tasks[entry.task], words = `${one.id} ${entry.title}`;
     // One piece of work is often committed under the same words again and again.
     if (!isIts(one, entry.person) || said.has(words)) return;
     said.add(words);
-    entries.push({ key: `${i} ${entry.at}`, at: entry.at, agent: entry.agent, model: entry.agent && one.model, person: entry.person, icon: { merged: 'done', dropped: 'drop', reverted: 'drop' }[entry.state], text: entry.title });
+    entries.push({ key: `${i} ${entry.at}`, at: entry.at, agent: entry.agent, model: entry.agent && one.model, person: entry.person, icon: STATES[entry.state], text: entry.title });
   });
   for (const { task: at, name, at: when } of releases) {
     const one = tasks[at];
