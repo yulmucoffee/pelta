@@ -5,10 +5,10 @@ use super::check::known_by;
 use super::issues;
 use super::joined::Beside;
 use super::journal::{Line, What};
-use super::say::NOTE;
+use super::say::{ALL_NOTES, NOTE};
 use super::team::is_number;
 use super::wire::{HandedOver, Progress};
-use super::work::{code_names, id_of, is_id, Check, Note, State, Work, MERGED};
+use super::work::{code_names, id_of, is_id, Check, Kind, Note, State, Work, MERGED};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -189,8 +189,9 @@ impl Ledger {
             session.told.drain(..old);
         }
         for told in &line.told {
-            let of_it = |note: &&mut Note| told.strip_prefix(NOTE) == Some(&note.id);
-            if let Some(note) = self.notes.iter_mut().find(of_it) {
+            let of_it =
+                |note: &&mut Note| told == ALL_NOTES || told.strip_prefix(NOTE) == Some(&note.id);
+            for note in self.notes.iter_mut().filter(of_it) {
                 note.used = line.at;
             }
         }
@@ -202,6 +203,9 @@ impl Ledger {
                 }
             }
             What::Prompted => {
+                if let Some(session) = self.sessions.get_mut(&line.session) {
+                    session.got_over.clear();
+                }
                 if let Some(work) = self.own(line) {
                     work.goes_on(line.at);
                 }
@@ -260,7 +264,10 @@ impl Ledger {
                 line: words,
             } => {
                 let session = self.sessions.get(&line.session);
-                let error = session.map_or(String::new(), |session| session.got_over.clone());
+                // A rule may be said right after a failure that has nothing to do with it.
+                let error = session
+                    .filter(|_| *kind == Kind::Fix)
+                    .map_or(String::new(), |session| session.got_over.clone());
                 let undone = self.undone_by(&line.session);
                 // A rule is often said before anything is changed. What it bears on comes after.
                 let work = self.begin(line);
@@ -661,7 +668,6 @@ pub fn is_a_test(file: &str) -> bool {
 mod tests {
     use super::super::work::Priority;
     use super::*;
-    use crate::core::work::Kind;
 
     fn line(session: &str, at: i64, what: What) -> Line {
         Line {

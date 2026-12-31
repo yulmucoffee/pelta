@@ -22,6 +22,7 @@ const BRIEF: usize = 160;
 pub const NEWS: &str = "news ";
 /// How the key of what was learned begins.
 pub const NOTE: &str = "note ";
+pub const ALL_NOTES: &str = "all notes";
 /// How the key of what a teammate has begun begins.
 pub const BEGUN: &str = "begun ";
 
@@ -150,6 +151,17 @@ pub fn more_notes(more: usize) -> Word {
     Word {
         key: format!("{NOTE}list"),
         agent: format!("Pelta: {are} learned in earlier work here, such as what went wrong when it was tried. Before you settle how to do what your person asked, run `pelta learned`, in a command of its own, and see whether one of them holds there too."),
+        person: Vec::new(),
+    }
+}
+
+pub fn came_back(note: &Note) -> Word {
+    Word {
+        key: format!("came back {}", note.id),
+        agent: format!(
+            "Pelta: it fails the way it did when \"{}\" was kept, though you were told of that. If the line is wrong or leaves something out, then once this passes run `pelta learned \"<what makes it work and why, in one line>\"`, and `pelta learned drop {}` for the old one.",
+            note.line, note.id
+        ),
         person: Vec::new(),
     }
 }

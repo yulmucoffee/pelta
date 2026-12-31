@@ -28,7 +28,7 @@ account blocked, and it took its change back. The next one, asked to speed up an
 begins. In [our runs](docs/measurements.md#a-failure-that-was-reported-once) the same failure came back in 6 of
 12 tasks without Pelta, and in none of 12 with it. When a command failed and then passes, the agent is asked
 whether the reason was something the code does not show. If so it keeps one line, and another agent that
-meets the same error is told.
+meets the same error is told. If it fails that way again all the same, the agent is asked to correct the line.
 
 **Two agents do not undo each other's work.** The second to come to a file hears who is at it and
 why, before it changes it.
@@ -135,7 +135,8 @@ What you type is not kept. Values from the project's `.env` files, and what look
 password, are taken out of a line before it is written.
 
 Whether work is finished is read from git: its change is in the main branch, or it is gone. Finished
-work is kept for 90 days, and so is a note that nobody needed.
+work is kept for 90 days. A rule you gave stays until you take it out, and what an agent found out goes
+once nobody has read it for 90 days.
 
 ## One project in several repositories
 
