@@ -72,6 +72,17 @@ pub fn short_name(text: &str) -> String {
     format!("{hash:016x}")
 }
 
+pub fn is_a_word_in(word: &str, text: &str) -> bool {
+    text.match_indices(word).any(|(at, _)| {
+        !text[..at].ends_with(is_part_of_a_word)
+            && !text[at + word.len()..].starts_with(is_part_of_a_word)
+    })
+}
+
+pub fn is_part_of_a_word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

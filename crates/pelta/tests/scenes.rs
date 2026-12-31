@@ -535,6 +535,27 @@ fn a_rule_stays_and_what_an_agent_found_out_goes_once_nobody_reads_it() {
 }
 
 #[test]
+fn a_note_is_doubted_once_the_code_it_names_is_gone() {
+    let world = World::new();
+    let claude = world.claude("c1");
+    claude.writes("src/pay.ts", "function round_refund() {}");
+    let id = id_in(&claude.says(&["learned", "round_refund goes down to 10"]));
+    claude.ends("");
+    world.git(&["commit", "-qam", "Round refunds"]);
+    world.person(&["status"]);
+    let kept = format!("{KEPT}\n- round_refund goes down to 10 (Claude Code found out, just now)");
+    assert_eq!(world.codex("x1").reads("src/pay.ts"), kept);
+
+    std::fs::write(world.shop.join("src/pay.ts"), "function refund() {}\n").unwrap();
+    let doubted = format!("{kept}. What it names, `round_refund`, is no longer in src/pay.ts: see whether it still holds, and if not, run `pelta learned drop {id}`");
+    assert_eq!(world.codex("x2").reads("src/pay.ts"), doubted);
+    assert_eq!(
+        world.person(&["learned"]).out,
+        format!("{id} round_refund goes down to 10 (Claude Code found out, just now). What it names, `round_refund`, is no longer in src/pay.ts: see whether it still holds, and if not, run `pelta learned drop {id}`\n")
+    );
+}
+
+#[test]
 fn a_line_that_did_not_keep_the_failure_away_is_to_be_corrected() {
     let world = World::new();
     let output = "Error: connect ECONNREFUSED 127.0.0.1:5432\nmake: *** [test] Error 1";

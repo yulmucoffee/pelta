@@ -190,7 +190,7 @@ impl<'a> Hook<'a> {
             if let Some(work) = ledger.left_off(&line, &names) {
                 words.push(say::card(work, self.agent.name(), now()));
             }
-            words.extend(self.notes(&ledger, |note| {
+            words.extend(self.notes(&ledger, &checkout.folder, |note| {
                 note.files.iter().any(|file| names.contains(file)) || has_a_name_in(note, text)
             }));
             words.extend(self.rules_beside(&ledger, text));
@@ -290,7 +290,7 @@ impl<'a> Hook<'a> {
 
     /// An agent settles how to do its task before it opens the files, and judges better than any match of
     /// words what bears on it. So at its first look it gets all that is kept here, if that is short.
-    fn notes(&self, ledger: &Ledger, fits: impl Fn(&Note) -> bool) -> Vec<Word> {
+    fn notes(&self, ledger: &Ledger, folder: &Path, fits: impl Fn(&Note) -> bool) -> Vec<Word> {
         let mine = ledger.work_of(self.session).map(|work| &work.id);
         let told = ledger
             .sessions
@@ -313,7 +313,7 @@ impl<'a> Hook<'a> {
         if !is_all_told {
             found.truncate(MOST_NOTES);
         }
-        let mut words = say::notes(&found, now());
+        let mut words = say::notes(&found, folder, now());
         // Its person hears only of what is about the same thing.
         for (word, note) in words.iter_mut().zip(&found) {
             if !fits(note) {
@@ -373,7 +373,7 @@ impl<'a> Hook<'a> {
             .map(|work| say::card(work, self.agent.name(), now()))
             .into_iter()
             .collect();
-        words.extend(self.notes(ledger, |note| {
+        words.extend(self.notes(ledger, &line.folder, |note| {
             note.files.iter().any(|file| files.contains(file)) || has_a_name_in(note, text)
         }));
         for word in &mut words {
@@ -438,7 +438,7 @@ impl<'a> Hook<'a> {
                     .iter()
                     .filter(|note| is_of_it(note) && self.is_told(&ledger, &say::key_of(note)));
                 words.extend(known.map(say::came_back));
-                words.extend(self.notes(&ledger, is_of_it));
+                words.extend(self.notes(&ledger, &checkout.folder, is_of_it));
             }
             let failed = session.map(|session| session.failed.iter());
             let before = failed
