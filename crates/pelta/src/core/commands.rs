@@ -81,20 +81,36 @@ fn goal(args: &[&str]) -> Result<What, Outcome> {
 }
 
 fn learned(args: &[&str]) -> Result<What, Outcome> {
-    let (kind, words) = match args {
-        ["drop", id] if is_id(id) => return Ok(What::Unlearned(id.to_string())),
-        ["--together", names @ ..] => return named(names).map(What::Joined),
-        ["--apart", names @ ..] => return named(names).map(What::Parted),
-        ["--rule", words @ ..] => (Kind::Rule, words),
-        ["--dead-end", words @ ..] => (Kind::DeadEnd, words),
-        words => (Kind::Fix, words),
-    };
-    let line = one_line(&words.join(" "), WHOLE);
-    if line.is_empty() || line.starts_with("--") {
-        return Err(cannot(
+    let wrong = || {
+        cannot(
             "learned takes one line",
             "pelta learned [--rule | --dead-end] \"<what, and why>\"",
-        ));
+        )
+    };
+    match args {
+        ["drop", id] if is_id(id) => return Ok(What::Unlearned(id.to_string())),
+        // Kept as something learned, it would look as if it had been taken out.
+        ["drop", id] if !id.contains(char::is_whitespace) => {
+            return Err(no_such(&one_line(id, NAME)))
+        }
+        ["drop"] => return Err(wrong()),
+        ["--together", names @ ..] => return named(names).map(What::Joined),
+        ["--apart", names @ ..] => return named(names).map(What::Parted),
+        _ => {}
+    }
+    let mut kind = Kind::Fix;
+    let mut words = Vec::new();
+    for arg in args {
+        match *arg {
+            "--rule" => kind = Kind::Rule,
+            "--dead-end" => kind = Kind::DeadEnd,
+            flag if flag.starts_with("--") => return Err(wrong()),
+            word => words.push(word),
+        }
+    }
+    let line = one_line(&words.join(" "), WHOLE);
+    if line.is_empty() {
+        return Err(wrong());
     }
     Ok(What::Learned {
         id: id_of(&["learned", &line]),
@@ -151,6 +167,12 @@ fn priority_of(priority: Option<&str>, issue: Option<&str>) -> Option<Priority> 
 }
 
 fn later(args: &[&str]) -> Result<What, Outcome> {
+    let wrong = || {
+        cannot(
+            "later takes what your person wants kept for later",
+            "pelta later \"<what>\" [--after <id>] [--priority urgent|low] [--issue new|<number>], or `pelta later start <id>`, or `pelta later drop <id>`",
+        )
+    };
     match args {
         ["start", name] if issues::number(name).is_some() => {
             let issue = issues::number(name).unwrap_or_default();
@@ -167,14 +189,9 @@ fn later(args: &[&str]) -> Result<What, Outcome> {
         ["start" | "drop", id] if !id.contains(char::is_whitespace) => {
             return Err(no_such(&one_line(id, NAME)))
         }
+        ["start" | "drop"] => return Err(wrong()),
         _ => {}
     }
-    let wrong = || {
-        cannot(
-            "later takes what your person wants kept for later",
-            "pelta later \"<what>\" [--after <id>] [--priority urgent|low] [--issue new|<number>], or `pelta later start <id>`, or `pelta later drop <id>`",
-        )
-    };
     match parts(args, ["--after", "--priority", ISSUE]) {
         Some((what, [after, priority, issue])) if !what.is_empty() && after.is_none_or(is_id) => {
             let priority = priority_of(priority, issue).ok_or_else(wrong)?;

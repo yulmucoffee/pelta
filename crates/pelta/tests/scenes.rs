@@ -519,6 +519,21 @@ fn a_rule_said_to_one_agent_reaches_the_other_when_it_matters() {
 }
 
 #[test]
+fn a_rule_is_one_wherever_the_agent_puts_the_word_for_it() {
+    let world = World::new();
+    let said = world
+        .claude("c1")
+        .says(&["learned", "Never log a card number", "--rule"]);
+    assert_eq!(
+        world.person(&["learned"]).out,
+        format!(
+            "{} Never log a card number (your person told Claude Code, just now)\n",
+            id_in(&said)
+        )
+    );
+}
+
+#[test]
 fn a_failure_that_was_got_over_is_asked_about_and_known_by_its_error() {
     let world = World::new();
     let failure = "Error: connect ECONNREFUSED 127.0.0.1:5432";
@@ -1020,10 +1035,13 @@ fn every_error_says_what_to_run_next() {
         (&["what"][..], "error: no command `what`\nnext: pelta --help\n"),
         (&["goal"], "error: goal takes what the change is for\nnext: pelta goal \"<what it is for>\" --topic \"<a word>\"\n"),
         (&["learned", "--rule"], "error: learned takes one line\nnext: pelta learned [--rule | --dead-end] \"<what, and why>\"\n"),
+        (&["learned", "drop"], "error: learned takes one line\nnext: pelta learned [--rule | --dead-end] \"<what, and why>\"\n"),
+        (&["learned", "drop", "refunds"], "error: nothing here goes by refunds\nnext: pelta status\n"),
         (&["later", "drop", "e757142a"], "error: nothing here goes by e757142a\nnext: pelta status\n"),
         (&["later", "start", "refunds"], "error: nothing here goes by refunds\nnext: pelta status\n"),
         (&["later"], "error: later takes what your person wants kept for later\nnext: pelta later \"<what>\" [--after <id>] [--priority urgent|low] [--issue new|<number>], or `pelta later start <id>`, or `pelta later drop <id>`\n"),
         (&["later", "start", "abcdef"], "error: nothing here goes by abcdef\nnext: pelta status\n"),
+        (&["later", "start"], "error: later takes what your person wants kept for later\nnext: pelta later \"<what>\" [--after <id>] [--priority urgent|low] [--issue new|<number>], or `pelta later start <id>`, or `pelta later drop <id>`\n"),
         (&["ask", "gpt", "hi"], "error: no agent `gpt`. There is: claude, codex, grok, opencode\nnext: pelta ask <agent> \"<what, and how it can tell that it is done>\"\n"),
         (&["answer", "abcdef", "fine"], "error: nothing here goes by abcdef\nnext: pelta status\n"),
         (&["init", "gpt"], "error: Pelta cannot connect `gpt`\nnext: pelta init\n"),
