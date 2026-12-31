@@ -49,6 +49,9 @@ pub trait Agent: Sync {
     fn connected(&self) -> &'static str {
         "connected from its next session"
     }
+    /// Whether its maker made this model too. Any other is one its person chose, such as one they
+    /// serve themselves.
+    fn comes_with(&self, model: &str) -> bool;
     fn read<'a>(&self, event: &str, input: &'a Value) -> Option<Event<'a>>;
     /// `None` where the agent has no way to be told this.
     fn say(&self, event: &str, reply: Reply) -> Option<Value>;
@@ -57,6 +60,8 @@ pub trait Agent: Sync {
 pub struct Event<'a> {
     pub session: &'a str,
     pub cwd: &'a str,
+    /// The model it runs on, where that can be known by now.
+    pub model: Option<String>,
     pub moment: Moment<'a>,
 }
 

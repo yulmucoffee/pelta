@@ -3,6 +3,8 @@
 
 use crate::core::agent::{Event, Moment, Reply};
 use serde_json::{json, Map, Value};
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::time::Duration;
 
@@ -15,6 +17,9 @@ const WAKING: u32 = 8 * 60 * 60;
 
 /// How long a command is taken to have run where the agent does not say.
 const UNTOLD: Duration = Duration::from_secs(2);
+
+/// How much of a transcript is read. A long session's is many megabytes.
+const END_OF_TRANSCRIPT: u64 = 64 * 1024;
 
 /// One thing an agent runs at one of its events.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -211,7 +216,25 @@ pub fn read<'a>(event: &str, input: &'a Value) -> Option<Event<'a>> {
     Some(Event {
         session: text("session_id")?,
         cwd: text("cwd").unwrap_or(""),
+        model: text("model").map(str::to_string),
         moment,
+    })
+}
+
+/// The latest that `find` sees in the lines at the end of the session's transcript.
+pub fn last_in_transcript(input: &Value, find: impl Fn(&Value) -> Option<&str>) -> Option<String> {
+    let file = input
+        .get("transcript_path")
+        .or(input.get("transcriptPath"))?;
+    let mut file = File::open(file.as_str()?).ok()?;
+    let length = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(length.saturating_sub(END_OF_TRANSCRIPT)))
+        .ok()?;
+    let mut end = Vec::new();
+    file.take(END_OF_TRANSCRIPT).read_to_end(&mut end).ok()?;
+    end.rsplit(|b| *b == b'\n').find_map(|line| {
+        let line: Value = serde_json::from_slice(line).ok()?;
+        find(&line).map(str::to_string)
     })
 }
 
@@ -315,7 +338,8 @@ fn change(file: &Path, hooks: &Hooks, exe: Option<&str>) -> Result<(), String> {
     if *root == before {
         return Ok(());
     }
-    write_file(file, &settings)
+    let text = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())? + "\n";
+    write_file(file, &text)
 }
 
 fn read_file(path: &Path) -> Result<Value, String> {
@@ -333,13 +357,12 @@ fn read_file(path: &Path) -> Result<Value, String> {
 }
 
 /// Writes beside the file and renames over it, so a crash never leaves half a settings file.
-fn write_file(path: &Path, settings: &Value) -> Result<(), String> {
+pub fn write_file(path: &Path, text: &str) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)
             .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     }
-    let text = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())? + "\n";
-    let temp = path.with_extension(format!("json.pelta-{}", std::process::id()));
+    let temp = path.with_extension(format!("pelta-{}", std::process::id()));
     let cannot = |e: std::io::Error| format!("cannot write {}: {e}", temp.display());
     let _ = std::fs::remove_file(&temp);
     let mut new = std::fs::OpenOptions::new();
@@ -505,7 +528,11 @@ mod tests {
             let file = folder.join(format!("hooks/{}.json", hooks.id));
             let wanted = in_the_plugin(&hooks);
             if std::env::var_os("PELTA_WRITE_PLUGIN").is_some() {
-                write_file(&file, &wanted).unwrap();
+                write_file(
+                    &file,
+                    &(serde_json::to_string_pretty(&wanted).unwrap() + "\n"),
+                )
+                .unwrap();
             }
             assert_eq!(
                 read_file(&file).unwrap(),

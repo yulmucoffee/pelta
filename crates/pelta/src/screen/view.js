@@ -2,9 +2,11 @@ const AGENTS = {
   claude: ['Claude Code', '#d97757'],
   codex: ['Codex', 'light-dark(#3941ff,#6681ff)'],
   grok: ['Grok', 'light-dark(#3f3f46,#d4d4d8)'],
+  opencode: ['OpenCode', 'light-dark(#6b6660,#b7b1ac)'],
   antigravity: ['Antigravity', 'light-dark(#179f94,#2fa896)'],
 };
-const nameOf = (agent) => (agent ? own(AGENTS, agent)?.[0] || agent : T.me);
+/** A model of its person's own choice goes by its own name, beside the logo of the agent it runs in. */
+const nameOf = (agent, model) => model || (agent ? own(AGENTS, agent)?.[0] || agent : T.me);
 /** A line has the colour of its agent, or of its person where several share. I am the one in ink. */
 const PEOPLE = ['light-dark(#8347d8,#a97bf0)', 'light-dark(#0a86b8,#3fb2df)', 'light-dark(#c23f86,#e573ad)', 'light-dark(#8a6d00,#c9a62b)'];
 const mates = () => [...new Set(D.projects.flatMap((project) => project.told.mates.map((mate) => mate.name)))].sort();
@@ -14,7 +16,8 @@ const called = (person) => {
   return mate && mate.known !== person ? T.elsewhere(mate.known) : person;
 };
 const isTogether = () => state.together && mates().length > 0;
-const ownerOf = (task) => (isTogether() ? task.tone : task.agent);
+const ownerOf = (task) => (isTogether() ? task.tone : task.model ? `${task.agent} ${task.model}` : task.agent);
+const nameOfOwner = (owner) => nameOf(...(owner || '').split(/ (.*)/));
 const colorOf = (tone) => {
   if (!tone?.startsWith('person ')) return own(AGENTS, tone || '')?.[1] || 'light-dark(#8a8a8a,#8f8f8f)';
   return tone === 'person ' ? 'var(--ink)' : PEOPLE[mates().indexOf(tone.slice(7)) % PEOPLE.length];
@@ -136,12 +139,14 @@ function place() {
   const isNear = (task) => task.end >= weekFrom(now) || (scale(task.end) > left && scale(task.start) < right), has = (row) => row.tasks.some(isNear);
   const laneOf = (row) => (isYear ? 0 : LANE * Math.max(0, ...row.branches.filter(isNear).map((task) => task.lane)));
   const groups = (isYear ? year : week.map((group) => ({ ...group, rows: group.rows.filter(has), whole: group.whole.filter(has) }))).filter((group) => group.rows.length);
-  const opened = state.open && (groups.find((group) => group.key === state.open) || [...week, ...year].find((group) => group.key === state.open));
+  // The year is drawn from commits, which name the agent and not its model.
+  const agent = isYear && state.by === 'agent' && state.open?.split(' ')[0];
+  const opened = state.open && (groups.find((group) => group.key === state.open) || (agent && groups.find((group) => group.key === agent)) || [...week, ...year].find((group) => group.key === state.open));
   if (state.open && !opened) state.open = null;
   const at = new Map(), labels = [], boxes = [];
   const lineUp = narrow ? 24 : 0;
   const put = (group, row, y, two) => {
-    row.later = row.tasks[0].project.told.work.find((job) => job.after && isKept(job) && row.tasks.some((task) => task.of === job.after))?.goal;
+    row.later = row.tasks[0].project?.told.work.find((job) => job.after && isKept(job) && row.tasks.some((task) => task.of === job.after))?.goal;
     at.set(row.key, { y: y + lineUp, o: 1 });
     labels.push({ key: row.key, row, group, two });
     at.set(`label ${row.key}`, { y, o: 1 });
@@ -380,7 +385,7 @@ const isThere = (project) => !isPointing() || !project || project.work.hours.som
 const isSeen = (x) => x >= -1 && x <= widthOf() + 1;
 /** Which task a row is called by: mine that is under way, or else the newest. */
 const chief = (row) => row.tasks.find((task) => !task.person && (task.live || task.state === 'open')) || row.tasks[0];
-const titleOf = (group) => group.project?.name || (isTogether() ? called(group.owner.slice(7)) || T.me : nameOf(group.owner));
+const titleOf = (group) => group.project?.name || (isTogether() ? called(group.owner.slice(7)) || T.me : nameOfOwner(group.owner));
 function labelOf({ row, group, two }) {
   const task = chief(row);
   if (row.year) {
@@ -389,7 +394,7 @@ function labelOf({ row, group, two }) {
     return { logo: group.by === 'agent', who: titleOf(group), title };
   }
   const byAgent = group.by === 'agent';
-  const label = { logo: !byAgent, who: byAgent && !scene.opened ? task.project.name : task.topic || nameOf(task.agent), title: task.title };
+  const label = { logo: !byAgent, who: byAgent && !scene.opened ? task.project.name : task.topic || nameOf(task.agent, task.model), title: task.title };
   if (isTogether() && !byAgent) label.faces = [...new Set(row.tasks.filter((one) => one.person && one.end >= weekFrom(scene.now)).map((one) => one.person))];
   // A phone has no room after now.
   if (scene.narrow) label.wait = headsOf(row).filter((head) => head.task && head.task.person === task.person).map((head) => head.wait).find((wait) => wait === 'blocked' || wait === 'yours');
@@ -457,18 +462,18 @@ function logOf(group) {
     const mine = (task, id) => (group.project ? isTogether() || !task.person : ownerOf(task) === group.owner) && (!of || of.has(id));
     project.work?.log.forEach((entry, i) => {
       const task = project.work.tasks[entry.task];
-      if (mine(task, `${project.folder}|${entry.task}`)) entries.push({ key: `${project.folder} ${i} ${entry.at}`, at: entry.at, agent: entry.agent, person: task.person, name, icon: { merged: 'done', dropped: 'drop' }[entry.state], text: entry.title });
+      if (mine(task, `${project.folder}|${entry.task}`)) entries.push({ key: `${project.folder} ${i} ${entry.at}`, at: entry.at, agent: entry.agent, model: entry.agent && task.model, person: task.person, name, icon: { merged: 'done', dropped: 'drop' }[entry.state], text: entry.title });
     });
     (project.work?.releases || []).forEach((release) => {
       const task = project.work.tasks[release.task];
-      if (task && mine(task, `${project.folder}|${release.task}`)) entries.push({ key: `${project.folder} ${release.name}`, at: release.at, agent: task.agent, person: task.person, name, icon: 'ship', text: T.release(release.name) });
+      if (task && mine(task, `${project.folder}|${release.task}`)) entries.push({ key: `${project.folder} ${release.name}`, at: release.at, agent: task.agent, model: task.model, person: task.person, name, icon: 'ship', text: T.release(release.name) });
     });
   }
   return entries.sort((a, b) => b.at - a.at);
 }
 
 /** Who did it: a teammate by name, and my agents by theirs. */
-const byline = ({ agent, person }) => (person ? [face(person), h('span', { class: 'cut' }, called(person))] : [logo(agent), h('span', { class: 'cut' }, nameOf(agent))]);
+const byline = ({ agent, model, person }) => (person ? [face(person), h('span', { class: 'cut' }, called(person))] : [logo(agent), h('span', { class: 'cut' }, nameOf(agent, model))]);
 const unfolded = new Set();
 function log() {
   const group = scene.opened, entries = group && !state.settings ? logOf(group) : [];
@@ -609,7 +614,7 @@ function hover(found) {
   state.hover = found;
   $('tip').hidden = !found?.text;
   if (found?.text) {
-    const { task } = found, name = state.by === 'agent' || found.year ? task.project?.name || nameOf(task.agent) : called(task.person) || nameOf(task.agent);
+    const { task } = found, name = state.by === 'agent' || found.year ? task.project?.name || nameOf(task.agent) : called(task.person) || nameOf(task.agent, task.model);
     $('tip').replaceChildren(h('span', { class: 'who' }, task.person && face(task.person), logo(task.agent), name), h('span', { class: 'text' }, found.text), ...(found.time ? [h('small', {}, found.time)] : []));
     const left = $('lines').offsetLeft, wide = $('area').clientWidth;
     $('tip').style.left = `${clamp(left + found.x + 12, 0, wide - $('tip').offsetWidth - 8)}px`;

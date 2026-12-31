@@ -33,13 +33,14 @@ const PARTS: [(&str, &str); 4] = [
     (">lines.js<", include_str!("lines.js")),
     (">view.js<", include_str!("view.js")),
 ];
-const LOGOS: [(&str, &str); 4] = [
+const LOGOS: [(&str, &str); 5] = [
     (
         "logos/claude-code.svg",
         include_str!("logos/claude-code.svg"),
     ),
     ("logos/codex.svg", include_str!("logos/codex.svg")),
     ("logos/grok.svg", include_str!("logos/grok.svg")),
+    ("logos/opencode.svg", include_str!("logos/opencode.svg")),
     (
         "logos/antigravity.svg",
         include_str!("logos/antigravity.svg"),
@@ -412,7 +413,7 @@ fn drawn(work: &work::Work) -> Value {
     };
     json!({
         "tasks": work.tasks.iter().map(|task| json!({
-            "agent": task.agent, "person": task.person, "title": task.title, "topic": task.topic, "state": state(task.state),
+            "agent": task.agent, "model": task.model, "person": task.person, "title": task.title, "topic": task.topic, "state": state(task.state),
             "working": task.is_working, "parts": task.parts, "why": task.why, "of": task.job,
         })).collect::<Vec<_>>(),
         "log": work.log.iter().map(|entry| json!({

@@ -35,11 +35,7 @@ pub fn beside(id: &str, event: &str) {
         open::begin(cwd);
     }
     if let Moment::Ran { took, .. } = at.moment {
-        let hook = Hook {
-            agent,
-            session: at.session,
-            cwd,
-        };
+        let hook = Hook::of(agent, &at);
         let _ = find_changes(&hook, took);
     }
     let desks = Desk::at_hand(at.session, cwd);

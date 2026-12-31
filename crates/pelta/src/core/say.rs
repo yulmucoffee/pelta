@@ -41,8 +41,8 @@ impl Word {
 /// Another session was at this file first.
 pub fn held(work: &Work, file: &str, to: &str, is_same_folder: bool, now: i64) -> Word {
     let who = match work.agent == to {
-        true => format!("another {} session", title(&work.agent)),
-        false => title(&work.agent).to_string(),
+        true => format!("another {} session", work.who()),
+        false => work.who(),
     };
     let what = about(work, now);
     let agent = match is_same_folder {
@@ -58,7 +58,7 @@ pub fn held(work: &Work, file: &str, to: &str, is_same_folder: bool, now: i64) -
         key: format!("held {} {file}", work.id),
         agent,
         person: vec![Line::AtTheSameFile {
-            agent: title(&work.agent).to_string(),
+            agent: work.who(),
             file: file.to_string(),
             what: work.goal.clone(),
         }],
@@ -67,7 +67,7 @@ pub fn held(work: &Work, file: &str, to: &str, is_same_folder: bool, now: i64) -
 
 /// Work left off, for the session of the agent `to` that now changes or reads its files.
 pub fn card(work: &Work, to: &str, now: i64) -> Word {
-    let who = title(&work.agent);
+    let who = work.who();
     let agent = format!(
         "Pelta: this is part of work that {who} left off {}.\n{}\nIf you carry it on, start from there. If this is something else, run, in a command of its own, `pelta goal \"<what it is for>\"`.",
         ago(now - work.at),
@@ -199,7 +199,7 @@ pub fn no_goal(ledger: &Ledger, work: &Work, left_off: Option<&Work>) -> Word {
         Some(left_off) => format!(
             "if this carries on \"{}\", which {} left off, run `pelta later start {}`. If not, say once",
             named(left_off),
-            title(&left_off.agent),
+            left_off.who(),
             left_off.id
         ),
     };
@@ -240,7 +240,7 @@ pub fn dropped(work: &Work) -> Word {
 
 /// Something another agent of the same person put to this one.
 pub fn put_to_you(work: &Work) -> Word {
-    let who = title(&work.agent);
+    let who = work.who();
     Word {
         // The same may be asked again, under the same name.
         key: format!("put {} {}", work.id, work.began),

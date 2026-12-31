@@ -2,7 +2,7 @@
 //! on any problem it prints nothing and the agent carries on. It reads the ledger and the end of
 //! the journal, adds a line to the journal, and starts no other program.
 
-use super::agent::{self, Agent, Moment, Reply};
+use super::agent::{self, Agent, Event, Moment, Reply};
 use super::check::{check_in, says_it_failed};
 use super::checkout::Checkout;
 use super::commands;
@@ -20,7 +20,7 @@ use super::shell;
 use super::team::{is_number, Others};
 use super::text::one_line;
 use super::wire::ANYONE;
-use super::work::{code_names, error_in, Kind, Note, State, Work, LAST_WORDS};
+use super::work::{self, code_names, error_in, Kind, Note, State, Work, LAST_WORDS};
 use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -57,11 +57,7 @@ pub fn hook(id: &str, event: &str) {
     let Some(at) = agent.read(event, &input) else {
         return;
     };
-    let hook = Hook {
-        agent,
-        session: at.session,
-        cwd: Path::new(at.cwd),
-    };
+    let hook = Hook::of(agent, &at);
     if let Some(said) = hook.answer(at.moment, event) {
         println!("{said}");
     }
@@ -71,9 +67,23 @@ pub struct Hook<'a> {
     pub agent: &'static dyn Agent,
     pub session: &'a str,
     pub cwd: &'a Path,
+    model: Option<String>,
 }
 
-impl Hook<'_> {
+impl<'a> Hook<'a> {
+    pub fn of(agent: &'static dyn Agent, at: &Event<'a>) -> Hook<'a> {
+        let model = at.model.as_deref().map(work::name_of_model);
+        Hook {
+            agent,
+            session: at.session,
+            cwd: Path::new(at.cwd),
+            model: model.map(|model| match agent.comes_with(&model) {
+                true => String::new(),
+                false => model,
+            }),
+        }
+    }
+
     fn answer(&self, moment: Moment, event: &str) -> Option<serde_json::Value> {
         if let Some(refused) = desk::forget_question(self.session) {
             share::note_refusal(&refused);
@@ -133,6 +143,7 @@ impl Hook<'_> {
             at: now(),
             agent: self.agent.name().to_string(),
             session: self.session.to_string(),
+            model: self.model.clone(),
             folder: checkout.map_or(PathBuf::new(), |checkout| checkout.folder.clone()),
             branch: checkout.map_or(String::new(), Checkout::branch),
             what,

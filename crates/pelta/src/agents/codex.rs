@@ -52,6 +52,13 @@ impl Agent for Codex {
     fn connected(&self) -> &'static str {
         "connected once you allow Pelta's hooks: type /hooks in Codex"
     }
+    fn comes_with(&self, model: &str) -> bool {
+        let is_open = model.starts_with("gpt-oss");
+        !is_open
+            && ["gpt-", "codex-", "o1", "o3", "o4"]
+                .iter()
+                .any(|name| model.starts_with(name))
+    }
     fn read<'a>(&self, event: &str, input: &'a Value) -> Option<Event<'a>> {
         if super::is_heard_already(self) {
             return None;

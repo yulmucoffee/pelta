@@ -1,6 +1,7 @@
 //! The one kind of record Pelta keeps, a piece of work, and the notes that outlive one. A thing put
 //! off is work without a session, and a request is work with someone it is put to.
 
+use super::agent::title;
 use super::text::{one_line, short_name};
 use super::wire::{HandedOver, ANYONE};
 use serde::{Deserialize, Serialize};
@@ -12,6 +13,7 @@ pub const TOPIC: usize = 24;
 pub const LINE: usize = 300;
 /// How much of an agent's last answer goes to whoever carries the work on.
 pub const LAST_WORDS: usize = 300;
+const MODEL: usize = 40;
 const ID: usize = 6;
 
 #[derive(Serialize, Deserialize, Default, Clone, Copy, PartialEq, Eq, Debug)]
@@ -78,6 +80,8 @@ impl State {
 pub struct Work {
     pub id: String,
     pub agent: String,
+    /// The model it runs on, where that is not one of the agent's own.
+    pub model: String,
     pub session: String,
     pub folder: PathBuf,
     pub branch: String,
@@ -149,7 +153,22 @@ pub struct Check {
     pub at: i64,
 }
 
+/// What a model is called, without the folder or the account it was taken from.
+pub fn name_of_model(model: &str) -> String {
+    let name = model.rsplit(['/', '\\']).next().unwrap_or(model);
+    one_line(name.strip_suffix(".gguf").unwrap_or(name), MODEL)
+}
+
 impl Work {
+    /// What people call whoever is at it.
+    pub fn who(&self) -> String {
+        let agent = title(&self.agent);
+        match self.model.as_str() {
+            "" => agent.to_string(),
+            model => format!("{agent} ({model})"),
+        }
+    }
+
     pub fn is_on(&self, session: &str) -> bool {
         self.session == session && matches!(self.state, State::Working | State::Yours)
     }

@@ -24,6 +24,14 @@ fn was_started_to_stay() -> bool {
     })
 }
 
+/// Its hooks are not told the model, but each answer in its transcript is signed with one. An answer
+/// that no model gave, such as an error, is signed `<synthetic>`.
+fn model_of(line: &Value) -> Option<&str> {
+    let model = line.pointer("/message/model")?.as_str()?;
+    let is_its_own = line["type"] == "assistant" && line["isSidechain"] != true;
+    (is_its_own && !model.starts_with('<')).then_some(model)
+}
+
 const HOOKS: Hooks = Hooks {
     id: "claude-code",
     entries: &[EVERY_AGENT, TOLD_OF_FAILURES, WOKEN],
@@ -78,11 +86,16 @@ impl Agent for ClaudeCode {
     fn connected(&self) -> &'static str {
         "connected"
     }
+    fn comes_with(&self, model: &str) -> bool {
+        model.contains("claude")
+    }
     fn read<'a>(&self, event: &str, input: &'a Value) -> Option<Event<'a>> {
         if super::grok::is_running_this_hook() || super::is_heard_already(self) {
             return None;
         }
-        json_hooks::read(event, input)
+        let event = json_hooks::read(event, input)?;
+        let model = json_hooks::last_in_transcript(input, model_of);
+        Some(Event { model, ..event })
     }
     fn say(&self, event: &str, reply: Reply) -> Option<Value> {
         json_hooks::say(event, reply, Can::DecideOnCommands)
