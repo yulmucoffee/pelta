@@ -187,9 +187,11 @@ checks, is not in anyone's clone, and is replaced each time, so the repository d
   request itself. A rule of yours that refuses the command afterwards does not hold it back.
 - "Stop sharing" takes yours down. Someone may have read it before.
 
-`pelta share notes` adds a few lines to the project's `AGENTS.md`, and `PELTA.md` for what the team
-decided. You see the change before it is committed. The agent of a teammate who does not have Pelta reads
-there to ask them once, after their own work is done, whether to install it.
+A teammate without Pelta need not be told of it. When you begin to share, you are asked whether their agent should
+offer it: say yes and commit the change you are shown. The first time they work in the project, their agent does what
+they asked, then asks whether to install Pelta. It asks once, whatever they answer. Sonnet and Opus did so in each of
+our runs, while Haiku mostly left it out. For that `pelta share notes` adds
+a few lines to `AGENTS.md`, and to `CLAUDE.md` if there is one, and `PELTA.md` for what the team decided.
 
 ## For agents
 

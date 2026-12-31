@@ -333,7 +333,7 @@ What a change is for was not sent where it was said before now. The next `pelta 
 nothing is under way here
 teammates, through {hub}, read just now:
 nobody else shares anything here yet
-next: ask your person whether to add a few lines about this to AGENTS.md, which also have a teammate's agent offer to install Pelta, and a file for shared notes, PELTA.md. If yes: `pelta share notes`
+next: ask your person whether the agent of a teammate who opens this project without Pelta should offer it to them, once. It takes a few lines in AGENTS.md, and in CLAUDE.md if there is one, and adds a file for shared notes, PELTA.md. If yes: `pelta share notes`
 "
         )
     );
@@ -1709,18 +1709,22 @@ fn notes_are_added_to_the_end_once_and_change_nothing_else() {
         "wrote: AGENTS.md, CLAUDE.md, PELTA.md\nnext: show your person the change, and commit it when they agree\n"
     );
     let line = "- Decisions and lessons are in [PELTA.md](PELTA.md). Look there when one may bear on your work, and add a line when you learn something the code does not say.\n";
-    assert_eq!(
-        read("CLAUDE.md"),
-        [&rules[..], b"\n", line.as_bytes()].concat()
-    );
-    assert!(read("AGENTS.md").starts_with(b"<!-- pelta -->\n"));
-    assert!(read("AGENTS.md").ends_with(line.as_bytes()));
+    let added = read("AGENTS.md");
+    assert!(added.starts_with(b"<!-- pelta -->\n"));
+    assert!(added.ends_with(line.as_bytes()));
+    assert_eq!(read("CLAUDE.md"), [&rules[..], b"\n", &added].concat());
     let before = ["AGENTS.md", "CLAUDE.md", "PELTA.md"].map(read);
     assert_eq!(
         minsu.says(&["share", "notes"]),
         "PELTA.md and the lines about it are already here\n"
     );
     assert_eq!(before, ["AGENTS.md", "CLAUDE.md", "PELTA.md"].map(read));
+    minsu.says(&["init", "AGENTS.md", "--remove"]);
+    assert_eq!(read("AGENTS.md"), line.as_bytes());
+    assert_eq!(
+        read("CLAUDE.md"),
+        [&rules[..], b"\n", line.as_bytes()].concat()
+    );
 }
 
 #[test]
