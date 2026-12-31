@@ -146,28 +146,35 @@ header { display: flex; align-items: flex-start; gap: 24px; padding-bottom: 40px
 #tip .faces { width: auto; }
 #tip .who { display: flex; align-items: center; gap: 6px; color: var(--dim); }
 
-#handoff, #log, #notes { padding: 48px 0 0 8px; }
-.entry { width: 100%; min-height: 40px; padding: 10px 0; display: flex; align-items: flex-start; column-gap: 8px; text-align: left; }
-.entry .when { flex: none; width: calc(var(--who) - 8px); font-size: 13px; color: var(--dim); font-variant-numeric: tabular-nums; }
-.entry .who { flex: none; width: calc(var(--left) - var(--who) - 16px); display: flex; align-items: center; gap: 6px; color: var(--dim); white-space: nowrap; }
+#log, #notes { padding: 48px 0 0; }
+#log h2, #notes h2 { padding-left: 8px; }
+#inside { --paper: var(--ground); position: absolute; z-index: 1; left: 0; width: 100%; padding: 20px 0 12px; border-radius: 12px; background: var(--ground); }
+#inside h2 { padding-left: 8px; }
+#its-log h2 { padding-top: 16px; }
+.entry { width: 100%; min-height: 36px; padding: 8px; display: flex; align-items: flex-start; column-gap: 8px; text-align: left; border-radius: 0; }
+.entry.first:not(:first-child, h2 + .entry) { border-top: 1px solid var(--line); }
+.entry .when { flex: none; width: calc(var(--who) - 8px); color: var(--dim); font-variant-numeric: tabular-nums; }
 .entry .what { flex: 1; min-width: 0; display: flex; gap: 8px; }
+.entry .who { flex: none; width: 144px; display: flex; align-items: center; gap: 6px; color: var(--dim); white-space: nowrap; }
+.entry .at { flex: none; width: 48px; text-align: right; color: var(--dim); font-variant-numeric: tabular-nums; }
 .entry .what svg { margin-top: 2px; }
 .entry .bullet { flex: none; width: 4px; height: 4px; margin: 8px 6px; border-radius: 50%; background: var(--rest); }
 div.entry { cursor: default; }
 .entry .kind { flex: none; color: var(--dim); }
-.entry .text { white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.entry .text { max-width: 96ch; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .entry .text.whole { display: block; }
-#handoff { max-width: 80ch; color: var(--dim); }
-#handoff div + div { margin-top: 24px; }
+#handoff { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(260px, 30%), 1fr)); gap: 16px 24px; padding: 0 8px; color: var(--dim); }
+#handoff .wide { grid-column: 1 / -1; }
 #handoff .by { display: flex; align-items: center; gap: 8px; color: var(--ink); }
 #handoff .by > span:last-child { color: var(--dim); }
 #handoff .goal { color: var(--ink); }
-#handoff h2 { display: flex; align-items: center; gap: 6px; color: var(--ink); }
-#handoff p { margin: 0 0 8px; white-space: pre-line; overflow-wrap: anywhere; }
+#handoff h2 { padding: 0; margin-bottom: 4px; color: var(--ink); }
+#handoff p { max-width: 96ch; margin: 0 0 6px; white-space: pre-line; overflow-wrap: anywhere; }
 #heads .issue, #handoff .issue, .row .issue { color: var(--amber); }
 #heads .mine { font-weight: 600; }
 #heads .mine:not(.issue) { color: var(--ink); }
-#log .more, #notes .more, #handoff .more { position: static; margin-left: -8px; }
+#log .more, #notes .more, #inside .more { position: static; }
+#handoff .more { margin-left: -8px; }
 
 #settings { max-width: 640px; padding-left: 8px; }
 .setting { display: grid; grid-template-columns: 160px minmax(0, 1fr) auto; column-gap: 16px; align-items: center; min-height: 44px; }
@@ -197,8 +204,10 @@ div.entry { cursor: default; }
   .row .title > :not(.cut, .issue) { color: var(--ink); font-weight: 600; }
   .row .what small, #heads button { display: none; }
   .entry { flex-wrap: wrap; }
-  .entry .when, .entry .who { width: auto; }
-  .entry .what { flex-basis: 100%; }
+  .entry .when { width: 100%; }
+  .entry .when:empty { display: none; }
+  .entry .who { width: auto; max-width: 96px; }
+  .entry .pill + .cut { display: none; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .icon, .act, .more, .box, .row, .tabs button { transition: background 150ms ease-out; }

@@ -11,7 +11,7 @@ const T = KO ? {
   work: { merged: '병합됨', open: '병합 전', dropped: '버림' }, me: '나', tasks: (n) => `작업 ${n}개`, others: (n) => ` 외 ${n}개`,
   release: (name) => `${name} 배포`, since: (t) => `${t}부터`, until: (t) => `${t}까지`,
   rest: (n, unit) => `${n}${{ minute: '분', hour: '시간', day: '일' }[unit]} 쉼`,
-  log: '로그', more: (n) => `${n}개 더 보기`, less: '접기', nothing: '이 기간에는 작업이 없어요',
+  log: '로그', othersIn: (topic) => `${topic}의 다른 작업`, more: (n) => `${n}개 더 보기`, less: '접기', nothing: '이 기간에는 작업이 없어요',
   agents: '에이전트', hooks: (a) => `${a} 연결`, on: '연결됨', off: '연결 안 됨', connect: '연결', disconnect: '끊기',
   gone: '화면이 끝났어요. 터미널에서 pelta show를 다시 실행하세요.',
 } : {
@@ -26,7 +26,7 @@ const T = KO ? {
   work: { merged: 'Merged', open: 'Not merged', dropped: 'Dropped' }, me: 'You', tasks: (n) => `${n} ${n === 1 ? 'task' : 'tasks'}`, others: (n) => ` and ${n} more`,
   release: (name) => `Released ${name}`, since: (t) => `Since ${t}`, until: (t) => `Until ${t}`,
   rest: (n, unit) => `Idle for ${n} ${unit}${n === 1 ? '' : 's'}`,
-  log: 'Log', more: (n) => `Show ${n} more`, less: 'Show less', nothing: 'No work in this time',
+  log: 'Log', othersIn: (topic) => `Other work in ${topic}`, more: (n) => `Show ${n} more`, less: 'Show less', nothing: 'No work in this time',
   agents: 'Agents', hooks: (a) => `${a} hooks`, on: 'Connected', off: 'Not connected', connect: 'Connect', disconnect: 'Disconnect',
   gone: 'This screen has ended. Run pelta show again in your terminal.',
 };
