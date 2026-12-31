@@ -762,19 +762,20 @@ fn my_pull_request_is_on_the_page_without_its_branch_or_any_record_here() {
     let mine = json!({"number": 7, "state": "open", "head": {"sha": "a1"}});
     world.on_github("pulls-claude-coupon", json!([mine]));
 
+    let sorts = "#!/bin/sh\ncat > /dev/null; echo 'Money: 1-9'";
+    program(&world.root.join("bin/claude"), sorts);
     let mut elsewhere = world.command(&["show", "--print"]);
     elsewhere.current_dir(&world.root);
     let titles = |tasks: Vec<Value>| -> Vec<String> {
         let open = tasks.iter().filter(|task| task["state"] == "open");
-        open.map(|task| format!("{} {}", task["agent"], task["title"]))
+        open.map(|task| format!("{} {} {}", task["agent"], task["topic"], task["title"]))
             .collect()
     };
     let open = tasks_on_the_page(elsewhere).map(titles);
     let mut open = open.skip_while(Vec::is_empty);
-    assert_eq!(
-        open.next(),
-        Some(vec![r#""claude" "Take a coupon""#.to_string()])
-    );
+    let of = |topic: &str| Some(vec![format!(r#""claude" "{topic}" "Take a coupon""#)]);
+    assert_eq!(open.next(), of(""));
+    assert_eq!(open.find(|open| Some(open) != of("").as_ref()), of("Money"));
 }
 
 #[test]

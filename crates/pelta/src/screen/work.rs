@@ -70,7 +70,8 @@ pub struct Release {
 /// Work of which nobody said what part of the project it is about.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Untold {
-    pub commit: String,
+    /// Its last commit, or its title where only its pull request is known here.
+    pub known_by: String,
     pub title: String,
 }
 
@@ -362,7 +363,8 @@ impl History {
         }
         join(&mut tasks);
         for task in tasks.iter_mut().filter(|task| task.topic.is_empty()) {
-            if let Some(topic) = topics.about(task.landed.iter().chain(&task.commits)) {
+            let known_by = task.landed.iter().chain(&task.commits).chain([&task.title]);
+            if let Some(topic) = topics.about(known_by) {
                 task.topic.clone_from(topic);
             }
         }
@@ -797,9 +799,10 @@ fn done(
     let begun_from = begun_from(&tasks, commits);
     for task in tasks.iter().rev() {
         let last = task.landed.as_ref().or(task.commits.last());
-        if let Some(commit) = last.filter(|_| task.topic.is_empty()) {
+        let last = last.or(task.pull.as_ref().map(|_| &task.title));
+        if let Some(known_by) = last.filter(|_| task.topic.is_empty()) {
             work.untold.push(Untold {
-                commit: commit.clone(),
+                known_by: known_by.clone(),
                 title: task.title.clone(),
             });
         }
