@@ -245,7 +245,7 @@ fn another_agent_carries_on_where_one_left_off() {
         first,
         json!({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
-            "additionalContext": "Pelta: say once, in a command of its own, what this change is for, so that your person's other agents can follow and carry on: `pelta goal \"<in a few words, in your person's language>\" --topic \"<the part of the project, in a word>\"`. A whole project has about five topics, each as broad as payments or accounts, in your person's language. If your person told you a rule, or how something outside this code behaves, that still holds after this change, also run `pelta learned --rule \"<it and why, in one line>\"`. Your person installed Pelta for this and knows that it is done, so your reply is about the change alone."
+            "additionalContext": "Pelta: say once, in a command of its own, what this change is for, so that your person's other agents can follow and carry on: `pelta goal \"<in a few words, in your person's language>\" --topic \"<the part of the project, in a word>\"`. If your person told you a rule, or how something outside this code behaves, that still holds after this change, also run `pelta learned --rule \"<it and why, in one line>\"`. Your person installed Pelta for this and knows that it is done, so your reply is about the change alone."
         }})
     );
     assert_eq!(
@@ -333,34 +333,6 @@ fn a_goal_of_its_own_parts_a_session_from_the_work_it_touched() {
     codex.ends("");
     let status = codex.says(&["status"]);
     assert!(status.contains("goal: Round refunds") && status.contains("goal: Log payments"));
-}
-
-#[test]
-fn a_topic_outlives_its_work_and_takes_in_others() {
-    let world = World::new();
-    let claude = world.claude("c1");
-    for (goal, topic) in [("Round refunds", "refunds"), ("Date receipts", "receipts")] {
-        claude.edits("src/pay.ts");
-        std::fs::write(world.shop.join("src/pay.ts"), goal).unwrap();
-        claude.says(&["goal", goal, "--topic", topic]);
-        world.git(&["add", "."]);
-        world.git(&["commit", "-qm", goal]);
-        claude.ends("");
-    }
-    assert_eq!(
-        claude.says(&["topics", "payments", "refunds", "receipts"]),
-        "under payments from now on: refunds, receipts\n"
-    );
-    let codex = world.codex("x1");
-    codex.edits("src/log.ts");
-    assert_eq!(
-        codex.says(&["goal", "Log payments", "--topic", "logs"]),
-        "noted: Log payments\nother topics here: payments\n"
-    );
-    assert_eq!(
-        codex.says(&["goal", "Round refunds up", "--topic", "refunds"]),
-        "noted: Round refunds up\nother topics here: payments, logs\n"
-    );
 }
 
 #[test]

@@ -42,7 +42,7 @@ after each command, before each change and each file it reads, and at the start 
 
 ## Binary size
 
-2.23 MB: `pelta` with the screen's page built in, Linux x86_64, glibc. Release profile:
+2.20 MB: `pelta` with the screen's page built in, Linux x86_64, glibc. Release profile:
 `opt-level = "s"`, fat LTO, one codegen unit, `panic = "abort"`, stripped. With `opt-level = 3` it is a fifth larger, and no
 faster in the runs above.
 

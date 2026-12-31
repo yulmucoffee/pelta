@@ -1,5 +1,5 @@
 use super::told::{self, Stage, Told, Written};
-use super::work::{History, Shown, Work};
+use super::work::{History, Work};
 use crate::core::checkout::Checkout;
 use crate::core::courier::on_github;
 use crate::core::desk::{self, Desk};
@@ -212,12 +212,6 @@ pub fn known() -> Vec<(String, String)> {
         }
     }
     known
-}
-
-pub fn tasks_in(folder: &Path) -> Option<Vec<Shown>> {
-    let refs = git::refs(folder)?;
-    let read = read_one(folder, refs, &Pulls::known(), desk::now());
-    read.history.is_some().then_some(read.work.tasks)
 }
 
 impl Read {

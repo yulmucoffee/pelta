@@ -31,9 +31,6 @@ pub struct Shown {
     pub model: String,
     pub person: Option<String>,
     pub title: String,
-    pub topic: String,
-    /// The commit it is known by.
-    pub commit: String,
     pub state: State,
     pub is_working: Option<bool>,
     pub parts: Vec<(i64, i64)>,
@@ -123,7 +120,6 @@ struct Task {
     commits: Vec<String>,
     /// What others wrote on the same branch.
     beside: Vec<String>,
-    topic: String,
     is_working: Option<bool>,
     why: String,
     job: Option<String>,
@@ -135,10 +131,6 @@ struct Task {
 }
 
 impl Task {
-    fn last_commit(&self) -> Option<&String> {
-        self.landed.as_ref().or(self.commits.last())
-    }
-
     fn take_in(&mut self, branch: Task) {
         self.at.extend(branch.at);
         self.at.sort_unstable();
@@ -329,7 +321,6 @@ impl History {
                 task.failures.push((failure.at, failure.names.clone()));
             }
         }
-        file(&mut tasks, &told.mine.filed);
         join(&mut tasks);
         let mut work = done(tasks, &self.commits, &names, self.since);
         let ends = work.tasks.iter().filter_map(|task| task.parts.last());
@@ -782,8 +773,6 @@ fn done(
             model: task.model.clone(),
             person: task.person.clone(),
             title: task.title.clone(),
-            topic: task.topic.clone(),
-            commit: task.last_commit().cloned().unwrap_or_default(),
             state: task.state,
             is_working: task.is_working,
             parts: parts(&task.at),
@@ -918,46 +907,6 @@ fn tell(tasks: &mut Vec<Task>, told: &Records, person: Option<&str>, since: i64)
     }
 }
 
-fn file(tasks: &mut [Task], filed: &BTreeMap<String, String>) {
-    let mut called: HashMap<String, usize> = HashMap::new();
-    for (topic, _) in tasks.iter().filter_map(|task| own_topic(&task.title)) {
-        *called.entry(topic.to_string()).or_default() += 1;
-    }
-    for task in tasks {
-        let commits = task.landed.iter().chain(&task.commits);
-        let of_commit = |id: &String| filed.iter().find(|(name, _)| is_short_for(name, id));
-        if task.topic.is_empty() {
-            if let Some((_, topic)) = { commits }.find_map(of_commit) {
-                task.topic.clone_from(topic);
-                continue;
-            }
-            if let Some((topic, rest)) = own_topic(&task.title) {
-                if called[topic] >= OFTEN {
-                    (task.topic, task.title) = (topic.to_string(), rest.to_string());
-                }
-            }
-        }
-        if let Some(topic) = filed.get(&task.topic) {
-            task.topic.clone_from(topic);
-        }
-    }
-}
-
-/// How often a word stands before a colon until it is taken for a part of the project.
-const OFTEN: usize = 3;
-
-/// People put the part of a project first: `Checkout: take a coupon`.
-fn own_topic(title: &str) -> Option<(&str, &str)> {
-    let (topic, rest) = title.split_once(": ")?;
-    (topic.chars().count() <= 20).then_some((topic, rest))
-}
-
-pub const SHORT: usize = 8;
-
-fn is_short_for(name: &str, commit: &str) -> bool {
-    name.len() >= SHORT && commit.starts_with(name)
-}
-
 /// Open work is one task when it is for the same issue or request, when one of the two said that it
 /// is, or on the same branch. Titles say too little: two people name the same work differently, and
 /// other work alike.
@@ -996,9 +945,6 @@ fn join(tasks: &mut [Task]) {
 }
 
 fn say(task: &mut Task, job: &Job, told: &Records) {
-    if !job.topic.is_empty() {
-        task.topic.clone_from(&job.topic);
-    }
     if task.agent.is_none() && !job.agent.is_empty() {
         task.agent = Some(job.agent.clone());
     }
@@ -1200,9 +1146,8 @@ mod tests {
                     .map(|(from, to)| format!("{}-{}", ago(*from), ago(*to)))
                     .collect();
                 format!(
-                    "{}, {}, {:?}, {}, {}",
+                    "{}, {:?}, {}, {}",
                     task.title,
-                    task.topic,
                     task.state,
                     task.agent.as_deref().unwrap_or("nobody"),
                     parts.join(" "),
@@ -1224,10 +1169,10 @@ mod tests {
         assert_eq!(
             drawn(&work),
             [
-                "Empty the cart, , Merged, claude, 900-840",
-                "Show the total, , Merged, claude, 800-750",
-                "Take a coupon, , Open, codex, 600-550 300-300",
-                "Read a code, , Open, codex, 200-200",
+                "Empty the cart, Merged, claude, 900-840",
+                "Show the total, Merged, claude, 800-750",
+                "Take a coupon, Open, codex, 600-550 300-300",
+                "Read a code, Open, codex, 200-200",
             ]
         );
         assert_eq!(work.log[0].title, "Read a code");
@@ -1244,10 +1189,7 @@ mod tests {
             &["commit", "-qm", "feat(site): Search every page (#12)"],
         );
         let work = repo.read();
-        assert_eq!(
-            drawn(&work),
-            ["Search every page, , Merged, claude, 400-340"]
-        );
+        assert_eq!(drawn(&work), ["Search every page, Merged, claude, 400-340"]);
         assert_eq!(work.log.len(), 1);
     }
 
@@ -1258,34 +1200,7 @@ mod tests {
         repo.commit(200, "Revert \"Round the total (#3)\" (#4)", Some(CLAUDE));
         assert_eq!(
             drawn(&repo.read()),
-            ["Round the total, , Dropped, claude, 300-300"]
-        );
-    }
-
-    #[test]
-    fn a_part_of_the_project_that_titles_begin_with_is_their_topic() {
-        let repo = Repo::new("called");
-        for (ago, title) in [
-            (500, "Phone: hide the PIN"),
-            (400, "Phone: lock the app"),
-            (300, "Once: say it"),
-            (200, "Phone: ask again"),
-        ] {
-            repo.commit(ago, title, Some(CLAUDE));
-        }
-        let tasks = repo.read().tasks;
-        let named: Vec<_> = tasks
-            .iter()
-            .map(|task| (&*task.topic, &*task.title))
-            .collect();
-        assert_eq!(
-            named,
-            [
-                ("Phone", "hide the PIN"),
-                ("Phone", "lock the app"),
-                ("", "Once: say it"),
-                ("Phone", "ask again")
-            ]
+            ["Round the total, Dropped, claude, 300-300"]
         );
     }
 
@@ -1348,10 +1263,10 @@ mod tests {
         assert_eq!(
             drawn(&work),
             [
-                "Round refunds down, payments, Open, claude, 100-70",
-                "Sort the log, log, Open, codex, 60-1",
-                "Retry at once, payments, Dropped, codex, 50-40",
-                "a.rs, , Open, codex, 30-20",
+                "Round refunds down, Open, claude, 100-70",
+                "Sort the log, Open, codex, 60-1",
+                "Retry at once, Dropped, codex, 50-40",
+                "a.rs, Open, codex, 30-20",
             ]
         );
         assert_eq!(work.tasks[1].is_working, Some(true));
@@ -1402,7 +1317,7 @@ mod tests {
         );
         repo.git(100, &["tag", "-a", "v1", "-m", "v1"]);
         let work = repo.read();
-        assert_eq!(drawn(&work), ["Write the guide, , Direct, codex, 200-200"]);
+        assert_eq!(drawn(&work), ["Write the guide, Direct, codex, 200-200"]);
         assert_eq!(work.releases[0].name, "v1");
         assert_eq!(work.releases[0].task, 0);
         assert_eq!(work.last, NOW - 200 * MINUTE);

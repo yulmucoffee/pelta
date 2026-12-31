@@ -322,10 +322,6 @@ pub fn clean(what: What, folder: &Path) -> What {
             is_across,
             with,
         },
-        What::Filed { topic, under } => What::Filed {
-            topic: brief(topic, TOPIC),
-            under,
-        },
         What::Learned { id, kind, line } => What::Learned {
             id,
             kind,

@@ -10,7 +10,6 @@ mod hidden;
 mod repositories;
 mod settings;
 mod told;
-mod topics;
 mod work;
 
 use crate::core::desk::{self, now};
@@ -31,7 +30,6 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 pub use settings::command as settings;
-pub use topics::list as topics;
 
 const PAGE: &str = include_str!("view.html");
 const PARTS: [(&str, &str); 4] = [
@@ -500,7 +498,7 @@ fn drawn(work: &work::Work) -> Value {
     };
     json!({
         "tasks": work.tasks.iter().map(|task| json!({
-            "agent": task.agent, "model": task.model, "person": task.person, "title": task.title, "topic": task.topic, "state": state(task.state),
+            "agent": task.agent, "model": task.model, "person": task.person, "title": task.title, "state": state(task.state),
             "working": task.is_working, "parts": task.parts, "why": task.why, "of": task.job,
             "agents": task.agents, "same": task.same, "failures": task.failures,
             "pull": task.pull.as_ref().map(|pull| json!({

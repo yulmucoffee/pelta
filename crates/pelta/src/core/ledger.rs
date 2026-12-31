@@ -21,7 +21,6 @@ const MOST_FAILED: usize = 12;
 /// A note is about a few files. One from work that changed many would be told everywhere.
 const FILES_OF_NOTE: usize = 12;
 const MOST_TOLD: usize = 200;
-const MOST_TOPICS: usize = 40;
 /// What fails now and passes much later was another matter.
 const SAME_MATTER: i64 = 2 * 60 * 60;
 
@@ -34,9 +33,6 @@ pub struct Ledger {
     pub sessions: BTreeMap<String, Session>,
     pub replies: BTreeMap<String, Reply>,
     pub beside: BTreeMap<String, Standing>,
-    /// The latest last. They outlive the work they were said of.
-    pub topics: Vec<String>,
-    pub filed: BTreeMap<String, String>,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
@@ -140,43 +136,12 @@ impl Ledger {
 
     pub fn topics(&self) -> Vec<&str> {
         let mut topics: Vec<&str> = Vec::new();
-        let of_work = self.work.iter().map(|work| &work.topic);
-        for topic in self.topics.iter().rev().chain(of_work.rev()) {
-            let topic = self.filed_under(topic);
-            if !topic.is_empty() && !topics.contains(&topic) {
-                topics.push(topic);
+        for work in self.work.iter().rev() {
+            if !work.topic.is_empty() && !topics.contains(&work.topic.as_str()) {
+                topics.push(&work.topic);
             }
         }
         topics
-    }
-
-    pub fn filed_under<'a>(&'a self, topic: &'a str) -> &'a str {
-        self.filed.get(topic).map_or(topic, String::as_str)
-    }
-
-    fn say_topic(&mut self, topic: &str) {
-        self.topics.retain(|other| other != topic);
-        self.topics.push(topic.to_string());
-        let too_many = self.topics.len().saturating_sub(MOST_TOPICS);
-        self.topics.drain(..too_many);
-    }
-
-    fn file(&mut self, topic: &str, under: &[String]) {
-        self.say_topic(topic);
-        for filed in self.filed.values_mut() {
-            if under.contains(filed) {
-                *filed = topic.to_string();
-            }
-        }
-        for work in &mut self.work {
-            if under.contains(&work.topic) {
-                work.topic = topic.to_string();
-            }
-        }
-        for one in under {
-            self.filed.insert(one.clone(), topic.to_string());
-        }
-        self.filed.remove(topic);
     }
 
     pub fn left_off<'a>(&'a self, line: &Line, files: &[String]) -> Option<&'a Work> {
@@ -273,7 +238,6 @@ impl Ledger {
                 is_across,
                 with,
             } => {
-                let topic = &self.filed_under(topic).to_string();
                 self.part_ways(line, goal);
                 let work = self.begin(line);
                 work.is_across |= is_across;
@@ -293,11 +257,7 @@ impl Ledger {
                     work.blocked.clone_from(blocked);
                     work.blocked_at = line.at;
                 }
-                if !topic.is_empty() {
-                    self.say_topic(topic);
-                }
             }
-            What::Filed { topic, under } => self.file(topic, under),
             What::Learned {
                 id,
                 kind,

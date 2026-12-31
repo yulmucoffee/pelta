@@ -16,8 +16,6 @@ pelta: what your agents work on in a project, where each left off, and what they
 
   pelta goal \"<what for>\" --topic \"<a word>\" [--blocked \"<by what>\"]   say what a change is for
                                    `--with <id>` is for what is done together with a teammate
-  pelta topics                     the topics here, and the work that is under none
-  pelta topics \"<topic>\" <topic or commit>...    put those under one broad topic
   pelta learned                    all that was learned here
   pelta learned [--rule | --dead-end] \"<line>\"    keep a line for whoever works here next
   pelta learned drop <id>          take it out
@@ -76,8 +74,7 @@ fn main() -> ExitCode {
             in_folder(|cwd| commands::status_of(&cwd, file))
         }
         ["learned"] => in_folder(|cwd| commands::all_learned(&cwd)),
-        ["topics"] => in_folder(|cwd| screen::topics(&cwd)),
-        ["goal" | "topics" | "learned" | "later" | "ask" | "answer", ..] => {
+        ["goal" | "learned" | "later" | "ask" | "answer", ..] => {
             in_folder(|cwd| commands::say(&cwd, &args))
         }
         ["share", rest @ ..] => in_folder(|cwd| share::command(&cwd, rest)),

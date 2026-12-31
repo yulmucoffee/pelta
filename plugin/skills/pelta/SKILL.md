@@ -31,7 +31,6 @@ it is told stays on this computer, unless your person shares the project with th
 | one to count as a separate project | `pelta learned --apart <repository>` |
 | to see it | `pelta show` |
 | a project kept off that page, or back on it | `pelta settings hide <project>`, `pelta settings show <project>` |
-| old work sorted into topics | `pelta topics` for what has none, then `pelta topics "<topic>" <commit>...` for each |
 | anything else | `pelta --help` |
 
 Run each just as it stands in the table, as a command of its own: joined to anything else, even to a

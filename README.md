@@ -112,9 +112,8 @@ only when you agree. Codex runs a hook only after you allowed it: type
 | "Whoever has time should do this" | `pelta ask team "<what>"`, in a project you share. All see it until someone takes it on |
 | "Show me Pelta" | `pelta show`, a page in your browser |
 | "Keep the blog off that page" | `pelta settings hide blog`, and `pelta settings show blog` to have it back. `pelta settings` in your terminal lets you choose from a list. What is written down stays the same |
-| "Sort the old work into topics" | `pelta topics`, which lists the work that has none, then `pelta topics "<topic>" <commit>...` |
 
-![The page: each project with a line for each task of the last three days. When there are more than fit, a topic shares one line](docs/screen.png)
+![The page: what needs you, what is under way and what is done since last evening, each piece of work one line from its beginning to its end](docs/screen.png)
 
 ## What it writes down, and where
 

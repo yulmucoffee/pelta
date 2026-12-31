@@ -2089,12 +2089,8 @@ fn the_page_draws_a_teammate_and_nothing_they_did_not_share() {
     let project = &page["projects"][0];
     let task = &project["work"]["tasks"][0];
     assert_eq!(
-        (&task["title"], &task["person"], &task["topic"]),
-        (
-            &json!("Fix the cart total"),
-            &json!("Minsu"),
-            &json!("cart")
-        ),
+        (&task["title"], &task["person"]),
+        (&json!("Fix the cart total"), &json!("Minsu")),
         "{page}"
     );
     assert!(!data.contains("counted twice"), "{data}");
