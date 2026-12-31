@@ -55,7 +55,7 @@ export const Pelta = async ({ client, directory }) => {
       const prompt = parts.filter((part) => part.type === 'text' && !part.synthetic).map((part) => part.text).join('\n');
       const said = hook('UserPromptSubmit', sessionID, { prompt });
       beside('UserPromptSubmit', sessionID, { prompt });
-      if (said) parts.push({ id: `${parts.at(-1).id}p`, sessionID, messageID: message.id, type: 'text', text: said, synthetic: true });
+      if (said && parts.length) parts.push({ id: `${parts.at(-1).id}p`, sessionID, messageID: message.id, type: 'text', text: said, synthetic: true });
     },
     'tool.execute.before': async ({ tool, sessionID, callID }, { args }) => {
       if (!Object.hasOwn(TOOLS, tool)) return;
