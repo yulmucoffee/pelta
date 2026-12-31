@@ -3,10 +3,8 @@
 //! `pelta show` starts a small server on its own and opens the browser at it. The server pushes
 //! what git and the agents tell to the page whenever it changes, and ends by itself once the page is closed.
 //!
-//! The page can change settings, so what is asked of the server carries a secret made for this run.
-//! Another website cannot know it, and cannot reach the server under another name. The address stays
-//! the same from one run to the next, so the secret never outlives its run: another account on this
-//! computer could wait at that address while the screen is off, and would be told only a dead one.
+//! The page can change settings, so the address carries a secret. Another website cannot know
+//! it, and cannot reach the server under another name. The address is made once and stays the same.
 
 mod repositories;
 mod told;
@@ -21,8 +19,8 @@ use repositories::Repositories;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -57,12 +55,10 @@ const WITHOUT_AN_ANSWER: Duration = Duration::from_secs(10 * 60);
 const AFTER_LAST_PAGE: Duration = Duration::from_secs(6);
 const BEFORE_FIRST_PAGE: Duration = Duration::from_secs(60);
 const REQUEST_LIMIT: u64 = 16 * 1024;
-/// Below what systems hand out by themselves, so that little else comes to stand there meanwhile.
+/// Below what systems hand out by themselves, so another program rarely stands there.
 const PORTS: std::ops::Range<u16> = 20_000..32_000;
 const FOR_THE_LAST_TO_END: Duration = Duration::from_secs(2);
 
-/// The address comes back through a pipe, so Pelta never writes it down. The browser that opens it
-/// is given it, as any page's address is.
 pub fn start() -> Result<String, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut command = Command::new(exe);
@@ -114,73 +110,60 @@ pub fn open(address: &str) -> bool {
         .is_ok_and(|status| status.success())
 }
 
-/// Where the last screen was opened, and the word that ends it. The word opens nothing.
 #[derive(Default, Serialize, Deserialize)]
-struct Place {
+struct Address {
     port: u16,
-    end: String,
+    secret: String,
 }
 
-impl Place {
-    fn file() -> Option<PathBuf> {
-        Some(desk::home()?.join("screen.json"))
+impl Address {
+    fn kept() -> Result<Address, String> {
+        let home = desk::home().ok_or("no home folder")?;
+        let file = home.join("screen.json");
+        let kept: Address = desk::read(&file);
+        if !kept.secret.is_empty() {
+            return Ok(kept);
+        }
+        let any = u16::from_str_radix(&desk::random(2)?, 16).map_err(|e| e.to_string())?;
+        let new = Address {
+            port: PORTS.start + any % PORTS.len() as u16,
+            secret: desk::random(16)?,
+        };
+        desk::make_folder(&home)?;
+        desk::write(&file, &new)?;
+        Ok(new)
     }
 
-    fn last() -> Place {
-        Place::file()
-            .map(|file| desk::read(&file))
-            .unwrap_or_default()
+    /// A screen that is still open ends to make room, so the one shown is of the installed version.
+    /// Its pages connect again by themselves. If another program is there, this once it is another port.
+    fn listen(&self) -> std::io::Result<TcpListener> {
+        let start = Instant::now();
+        while start.elapsed() < FOR_THE_LAST_TO_END {
+            if let Ok(listener) = TcpListener::bind((Ipv4Addr::LOCALHOST, self.port)) {
+                return Ok(listener);
+            }
+            let _ = self.end_the_last();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
     }
 
-    fn keep(&self) -> Result<(), String> {
-        let file = Place::file().ok_or("no home folder")?;
-        desk::make_folder(file.parent().unwrap_or(&file))?;
-        desk::write(&file, self)
-    }
-
-    fn ask_to_end(&self) -> std::io::Result<()> {
-        let patience = Duration::from_millis(300);
-        let mut stream = TcpStream::connect_timeout(&at(self.port), patience)?;
-        stream.set_read_timeout(Some(patience))?;
+    fn end_the_last(&self) -> std::io::Result<()> {
+        let mut last = TcpStream::connect((Ipv4Addr::LOCALHOST, self.port))?;
+        last.set_read_timeout(Some(Duration::from_millis(300)))?;
+        let host = format!("127.0.0.1:{}", self.port);
         write!(
-            stream,
-            "POST /{}/end HTTP/1.1\r\nHost: {}\r\n\r\n",
-            self.end,
-            at(self.port)
+            last,
+            "POST /{}/end HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\n\r\n",
+            self.secret
         )?;
-        stream.read(&mut [0; 64]).map(drop)
+        last.read(&mut [0; 64]).map(drop)
     }
-}
-
-fn at(port: u16) -> SocketAddr {
-    (Ipv4Addr::LOCALHOST, port).into()
-}
-
-/// The port of the last screen, which ends to make room. If another program holds it, the screen
-/// moves for good: a page of that program may still be open there and would see what ours sees.
-fn listen() -> Option<TcpListener> {
-    let start = Instant::now();
-    while start.elapsed() < FOR_THE_LAST_TO_END {
-        let last = Place::last();
-        if last.port == 0 {
-            break;
-        }
-        let _ = last.ask_to_end();
-        if let Ok(listener) = TcpListener::bind(at(last.port)) {
-            return Some(listener);
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    (0..16).find_map(|_| {
-        let any = u16::from_str_radix(&desk::random(2).ok()?, 16).ok()?;
-        TcpListener::bind(at(PORTS.start + any % PORTS.len() as u16)).ok()
-    })
 }
 
 struct Server {
     host: String,
     secret: String,
-    end: String,
     pages: AtomicUsize,
     /// Set when the person did something here: what it changed may be in neither git nor the records.
     acted: AtomicBool,
@@ -189,27 +172,25 @@ struct Server {
 }
 
 pub fn serve() {
-    let Some(listener) = listen() else {
+    let Ok(address) = Address::kept() else {
+        return;
+    };
+    let Ok(listener) = address.listen() else {
         return;
     };
     let Ok(port) = listener.local_addr().map(|address| address.port()) else {
         return;
     };
-    let (Ok(secret), Ok(end)) = (desk::random(16), desk::random(16)) else {
-        return;
-    };
     let server = Arc::new(Server {
-        host: at(port).to_string(),
-        secret,
-        end: end.clone(),
+        host: format!("127.0.0.1:{port}"),
+        secret: address.secret,
         pages: AtomicUsize::new(0),
         acted: AtomicBool::new(false),
         shown: Mutex::new((0, Arc::new(String::from("{}")))),
         changed: Condvar::new(),
     });
-    println!("http://{}/#{}", server.host, server.secret);
+    println!("http://{}/{}/", server.host, server.secret);
     let _ = std::io::stdout().flush();
-    let _ = Place { port, end }.keep();
 
     let watcher = Arc::clone(&server);
     std::thread::spawn(move || watch(&watcher));
@@ -381,27 +362,27 @@ fn answer(server: &Server, stream: TcpStream) -> std::io::Result<()> {
     };
     // A page on another site can make the browser call this server. It cannot learn the secret,
     // and only under this exact name would the browser hand it an answer meant for our page.
-    let path = request.path.strip_prefix('/').unwrap_or_default();
-    let (given, what) = path.split_once('/').unwrap_or_default();
-    let method = request.method.as_str();
-    let is_here = request.host == server.host;
-    if is_here && method == "GET" && path.is_empty() {
-        return reply(&stream, "200 OK", "text/html; charset=utf-8", page());
-    }
-    if is_here && method == "POST" && what == "end" && same(given, &server.end) {
-        reply(&stream, "200 OK", "text/plain", "")?;
-        std::process::exit(0);
-    }
-    if !is_here || !same(given, &server.secret) {
+    let what = request
+        .path
+        .strip_prefix('/')
+        .and_then(|path| path.split_once('/'))
+        .filter(|(given, _)| same(given, &server.secret) && request.host == server.host)
+        .map(|(_, what)| what);
+    let Some(what) = what else {
         return reply(&stream, "404 Not Found", "text/plain", "");
-    }
-    match (method, what) {
+    };
+    match (request.method.as_str(), what) {
+        ("GET", "") => reply(&stream, "200 OK", "text/html; charset=utf-8", page()),
         ("GET", "events") => events(server, &stream),
         ("GET", what) if what.starts_with("faces/") => match faces::picture(&what[6..]) {
             Some((kind, picture)) => reply(&stream, "200 OK", kind, picture),
             None => reply(&stream, "404 Not Found", "text/plain", ""),
         },
         ("POST", action) if request.origin == format!("http://{}", server.host) => {
+            if action == "end" {
+                reply(&stream, "200 OK", "text/plain", "")?;
+                std::process::exit(0);
+            }
             let said = act(action, request.body.trim());
             server.acted.store(true, Ordering::SeqCst);
             let (status, text) = match &said {
