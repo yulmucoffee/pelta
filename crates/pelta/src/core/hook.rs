@@ -780,7 +780,8 @@ fn said_in(command: &str) -> Option<Option<What>> {
         Some(said) => Some(said.ok()),
         None => matches!(
             args[..],
-            [] | ["status" | "inbox" | "help" | "--help" | "-h", ..] | ["show" | "share"]
+            [] | ["status" | "inbox" | "help" | "--help" | "-h", ..]
+                | ["show" | "share" | "doctor"]
         )
         .then_some(None),
     }

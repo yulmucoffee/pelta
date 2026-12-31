@@ -39,6 +39,7 @@ pelta: what your agents work on in a project, where each left off, and what they
   pelta settings                   which projects that screen shows, and which agents are connected
   pelta settings hide <project>    keep a project off the screen. `show <project>` brings it back
   pelta init [<agent>] [--remove]  connect your agents (run once)
+  pelta doctor                     whether Pelta runs here, and whether a newer one is out
   pelta init AGENTS.md [--remove]  tell agents without hooks, in this project's file";
 
 fn main() -> ExitCode {
@@ -82,6 +83,7 @@ fn main() -> ExitCode {
         ["issues", "off"] => in_folder(|cwd| commands::issues(&cwd, false)),
         ["init", rest @ ..] => command_init(rest),
         ["settings", rest @ ..] => screen::settings(rest),
+        ["doctor"] => done(init::doctor()),
         ["show"] => command_show(false),
         ["show", "--print"] => command_show(true),
         [other, ..] => cannot(&format!("no command `{other}`"), "pelta --help"),

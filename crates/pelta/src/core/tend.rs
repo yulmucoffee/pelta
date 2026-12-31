@@ -7,6 +7,7 @@ use super::hook::{self, changed_within, Hook};
 use super::issues;
 use super::journal::What;
 use super::ledger::Ledger;
+use super::newest;
 use super::open;
 use super::settle;
 use super::share;
@@ -26,6 +27,7 @@ pub fn beside(id: &str, event: &str) {
         return;
     };
     let cwd = Path::new(at.cwd);
+    desk::hear(agent.id());
     if at.moment == Moment::Started {
         desk::add_folder(cwd);
         desk::forget_sessions(FORGOTTEN);
@@ -45,6 +47,9 @@ pub fn beside(id: &str, event: &str) {
     share::beside(&at.moment, &desks);
     issues::beside(&desks);
     open::beside(&desks);
+    if at.moment == Moment::Started {
+        newest::look();
+    }
 }
 
 /// They are this session's unless another one said that it is at them.

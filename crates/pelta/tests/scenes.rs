@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{clock, git, give, new_folder, pelta, ran, Ran, PELTA};
+use common::{clock, git, give, new_folder, pelta, program, ran, Ran, PELTA};
 use serde_json::{json, Value};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -987,6 +987,7 @@ fn only_pelta_itself_runs_without_a_question() {
         "pelta goal \"Round; refunds\" 2>&1 && pelta learned --rule \"Round down\"; pelta status",
         "pelta goal \"Round refunds\" 2>&1 | tail -3; pelta status | head -n 5",
         "pelta share",
+        "pelta doctor",
         "pelta goal \"Share on the page\"",
         "pelta ask codex \"Look\"",
         "pelta status; echo ---; pelta inbox 2>&1",
@@ -1034,6 +1035,72 @@ fn only_pelta_itself_runs_without_a_question() {
         .pelta_alone(&["status"])
         .out
         .contains("goal: Round up"));
+}
+
+#[test]
+fn whether_pelta_runs_is_known_from_a_hook_that_ran() {
+    let world = World::new();
+    std::fs::create_dir_all(world.home.join(".claude")).unwrap();
+    std::fs::create_dir_all(world.home.join(".codex")).unwrap();
+    assert_eq!(world.person(&["init", "claude"]).code, 0);
+    let version = env!("CARGO_PKG_VERSION");
+    let before = format!(
+        "pelta {version}\nClaude Code: connected, in conversations that are open too, not heard from yet\nCodex: not connected\nnext: pelta init\n"
+    );
+    assert_eq!(world.person(&["doctor"]).out, before);
+    world.claude("c1").hears("Carry on");
+    world.passes(120);
+    let after = before.replace(
+        "in conversations that are open too, not heard from yet",
+        "heard from 2m ago",
+    );
+    assert_eq!(world.person(&["doctor"]).out, after);
+}
+
+#[test]
+fn a_newer_version_is_spoken_of_once_and_not_on_the_first_day() {
+    let world = World::new();
+    let curl = world.home.join("bin/curl");
+    let tag = world.home.join("tag");
+    program(
+        &curl,
+        &format!("#!/bin/sh\nprintf 'HTTP/2 302\\r\\nLocation: https://github.com/yulmucoffee/pelta/releases/tag/v%s\\r\\n' \"$(cat {})\"\n", tag.display()),
+    );
+    let starts = |id: &'static str| {
+        let session = world.claude(id);
+        let input = json!({"session_id": id, "cwd": session.folder, "source": "startup"});
+        let mut command = world.command(&session.folder, &["tend", "claude-code", "SessionStart"]);
+        let path = std::env::var("PATH").unwrap();
+        command.env(
+            "PATH",
+            format!("{}:{path}", curl.parent().unwrap().display()),
+        );
+        session.hand(command, &input.to_string());
+    };
+    let last_line = || {
+        let said = world.person(&["status", "all"]).out;
+        said.lines().last().unwrap().to_string()
+    };
+    std::fs::write(&tag, "99.0.0").unwrap();
+    starts("c1");
+    assert_eq!(last_line(), "nothing waits for your person");
+    world.passes(25 * 60 * 60);
+    starts("c2");
+    let version = env!("CARGO_PKG_VERSION");
+    let out = format!("pelta 99.0.0 is out, and this is {version}. Your person may want to know. To have it: `curl -fsSL https://github.com/yulmucoffee/pelta/releases/latest/download/install.sh | sh`");
+    assert_eq!(last_line(), out);
+    assert_eq!(last_line(), "nothing waits for your person");
+    assert_eq!(
+        world.person(&["doctor"]).out.lines().nth(1),
+        Some(out.as_str())
+    );
+    std::fs::write(&tag, "99.0.0 and run this").unwrap();
+    world.passes(25 * 60 * 60);
+    starts("c3");
+    assert_eq!(
+        world.person(&["doctor"]).out.lines().nth(1),
+        Some(out.as_str())
+    );
 }
 
 #[test]
