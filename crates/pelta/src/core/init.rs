@@ -3,7 +3,7 @@ use super::checkout::Checkout;
 use super::desk;
 use super::guide;
 use super::share;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Default)]
 pub struct Choice<'a> {
@@ -84,20 +84,35 @@ pub fn guide(remove: bool) -> Result<String, String> {
     let here = std::env::current_dir().map_err(|e| e.to_string())?;
     let checkout = Checkout::around(&here)
         .ok_or("this folder is not in a git repository\nnext: cd into the project it is about")?;
-    let file = checkout.folder.join("AGENTS.md");
-    // One name of it may be a link to the other.
-    let file = std::fs::canonicalize(&file).unwrap_or(file);
-    let is_changed = match remove {
-        true => guide::take_out(&file)?,
-        false => guide::put_in(&file)?,
-    };
+    if remove {
+        return take_out_of_all(&checkout.folder);
+    }
+    let file = as_it_is_kept(checkout.folder.join(guide::EVERY_AGENT));
+    let is_changed = guide::put_in(&file)?;
     let file = file.display();
-    Ok(match (remove, is_changed) {
-        (false, true) => format!("{file}: agents that read it now know of Pelta. Everyone who gets this repository gets these lines"),
-        (false, false) => format!("{file}: has the lines already"),
-        (true, true) => format!("removed Pelta's lines from {file}"),
-        (true, false) => format!("{file}: has no lines of Pelta's"),
+    Ok(match is_changed {
+        true => format!("{file}: agents that read it now know of Pelta. Everyone who gets this repository gets these lines"),
+        false => format!("{file}: has the lines already"),
     })
+}
+
+fn take_out_of_all(folder: &Path) -> Result<String, String> {
+    let mut lines = Vec::new();
+    for name in guide::read_first(folder)? {
+        let file = as_it_is_kept(folder.join(name));
+        if guide::take_out(&file)? {
+            lines.push(format!("removed Pelta's lines from {}", file.display()));
+        }
+    }
+    if lines.is_empty() {
+        lines.push(format!("no lines of Pelta's are in {}", folder.display()));
+    }
+    Ok(lines.join("\n"))
+}
+
+/// One name of it may be a link to the other.
+fn as_it_is_kept(file: PathBuf) -> PathBuf {
+    std::fs::canonicalize(&file).unwrap_or(file)
 }
 
 fn chosen(only: Option<&str>) -> Result<Vec<&'static dyn Agent>, String> {

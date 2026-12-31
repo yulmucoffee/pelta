@@ -4,9 +4,6 @@ use std::io::Write;
 use std::path::Path;
 
 const NOTES: &str = "PELTA.md";
-const EVERY_AGENT: &str = "AGENTS.md";
-/// Claude Code reads these instead of `AGENTS.md` wherever one of them exists.
-const CLAUDES_OWN: [&str; 2] = ["CLAUDE.md", ".claude/CLAUDE.md"];
 const WHERE: &str = "- Decisions and lessons are in [PELTA.md](PELTA.md). Look there when one may bear on your work, and add a line when you learn something the code does not say.\n";
 
 const EMPTY_NOTES: &str = "\
@@ -40,19 +37,10 @@ pub fn add(checkout: &Checkout) -> Outcome {
 
 fn write(folder: &Path) -> Result<Vec<&'static str>, String> {
     let mut wrote = Vec::new();
-    let every_agent = folder.join(EVERY_AGENT);
-    let mut is_changed = guide::put_in(&every_agent)?;
-    is_changed |= point_to_the_notes(&every_agent)?;
-    if is_changed {
-        wrote.push(EVERY_AGENT);
-    }
-    for name in CLAUDES_OWN
-        .into_iter()
-        .filter(|name| folder.join(name).exists())
-    {
+    for name in guide::read_first(folder)? {
         let file = folder.join(name);
-        let includes_it = contains(&file, &format!("@{EVERY_AGENT}"))?;
-        if !includes_it && point_to_the_notes(&file)? {
+        let has_new_lines = guide::put_in(&file)?;
+        if point_to_the_notes(&file)? || has_new_lines {
             wrote.push(name);
         }
     }
@@ -69,12 +57,8 @@ fn write(folder: &Path) -> Result<Vec<&'static str>, String> {
 }
 
 fn point_to_the_notes(file: &Path) -> Result<bool, String> {
-    if contains(file, NOTES)? {
+    if guide::contains(file, NOTES)? {
         return Ok(false);
     }
     guide::append(file, WHERE).map(|()| true)
-}
-
-fn contains(file: &Path, words: &str) -> Result<bool, String> {
-    guide::read(file).map(|text| String::from_utf8_lossy(&text).contains(words))
 }
