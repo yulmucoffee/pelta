@@ -224,6 +224,9 @@ pub struct Note {
     pub files: Vec<String>,
     pub names: Vec<String>,
     pub error: String,
+    /// The teammate whose agent kept it. It came from elsewhere and is not kept here.
+    #[serde(skip)]
+    pub by: String,
 }
 
 pub fn id_of(parts: &[&str]) -> String {

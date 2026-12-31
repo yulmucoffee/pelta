@@ -8,9 +8,10 @@ use super::issues::{self, Found};
 use super::joined::{self, Beside};
 use super::journal::{Line, What};
 use super::ledger::Ledger;
+use super::near;
 use super::newest;
 use super::open::{self, Open};
-use super::say;
+use super::say::{self, FIND, MOST_READ};
 use super::scrub;
 use super::share;
 use super::team::{self, Others};
@@ -32,6 +33,8 @@ const WHOLE: usize = usize::MAX;
 const TOPICS: usize = 6;
 const ISSUE: &str = "--issue";
 const NEW: &str = "new";
+const MOST_FOUND: usize = 30;
+const MOST_NEAR: usize = 3;
 const UNTIL_SENT: Duration = Duration::from_secs(30);
 const NAMES_A_TEAMMATE: &str = "\nnext: this names a teammate. If it waits for them, they do not know yet: run `pelta goal \"<the same>\" --blocked \"<their name>: <what it needs of them>\"`. If it does not wait, carry on";
 const APART: &str =
@@ -101,6 +104,8 @@ fn learned(args: &[&str]) -> Result<What, Outcome> {
             return Err(no_such(&one_line(id, NAME)))
         }
         ["drop"] => return Err(wrong()),
+        // An agent that wants to see a line again names it, and that is not a line to keep.
+        [id] if is_id(id) => return Err(no_such(id)),
         ["--together", names @ ..] => return named(names).map(What::Joined),
         ["--apart", names @ ..] => return named(names).map(What::Parted),
         _ => {}
@@ -452,6 +457,18 @@ pub fn say(cwd: &Path, args: &[&str]) -> Outcome {
     };
     // The hook of whoever runs this has just written, and an agent that waits for another has not.
     let before = desk.ledger();
+    if let What::Unlearned(id) = &said {
+        let theirs = Others::of(&desk).map_or(Vec::new(), |others| others.rules_of_others(&before));
+        if let Some(rule) = theirs.iter().find(|rule| rule.id == *id) {
+            return cannot(
+                &format!(
+                    "{id} is what {} told their agent, and only they take it out",
+                    rule.by
+                ),
+                "tell your person what shows that it no longer holds",
+            );
+        }
+    }
     let last_seen = |session: &str| before.sessions.get(session).map(|session| session.at);
     let running = agent::running_this().max_by_key(|(_, session)| last_seen(session));
     let (agent, session) = match running {
@@ -479,6 +496,15 @@ pub fn say(cwd: &Path, args: &[&str]) -> Outcome {
         (What::Kept { id, .. } | What::Picked { id, .. }, _, Some(found)) => link(id, &found, note),
         (What::Taken(number), ..) if team::is_number(number) => {
             link_as_asked(&desk, number, &now_known, note)
+        }
+        (What::Learned { id, kind, line }, ..) => {
+            let new = Note {
+                id: id.clone(),
+                kind: *kind,
+                line: line.clone(),
+                ..Note::default()
+            };
+            beside_what_was_kept(&desk, &before, &new, note)
         }
         (What::Goal { with, .. }, ..) if !with.is_empty() => together_with(&desk, with),
         (What::Goal { .. }, ..) if is_together(&before) && !is_together(&now_known) => {
@@ -678,9 +704,15 @@ fn report(said: &What, after: &Ledger, whom: &str) -> Outcome {
             }
             done(said)
         }
-        What::Learned { id, .. } => done(format!(
-            "kept as {id}. Your person's agents are told when it bears on what they do. `pelta learned drop {id}` takes it out"
-        )),
+        What::Learned { id, .. } => {
+            let teammates = match whom.is_empty() {
+                true => "",
+                false => ", and so are their teammates'",
+            };
+            done(format!(
+                "kept as {id}. Your person's agents are told when it bears on what they do{teammates}. `pelta learned drop {id}` takes it out"
+            ))
+        }
         What::Joined(all) => done(format!(
             "one project now: {}. A rule for one of them is told in the others too. It stays on this computer",
             names_of(all)
@@ -852,7 +884,8 @@ pub fn status(cwd: &Path) -> Outcome {
     group(&mut here, "for later:", in_turn(kept(&ledger).collect()));
     group(&mut here, ENDED, ended(&ledger));
     // An agent without hooks is told of these nowhere else.
-    let learned = learned_here(&ledger);
+    let learned = learned_here(&desk, &ledger);
+    let learned: Vec<String> = learned.into_iter().map(|(_, line)| line).collect();
     let is_cut = learned.len() > MOST;
     group(&mut here, "learned here:", learned);
     if is_cut {
@@ -923,32 +956,130 @@ fn is_a_file(checkout: &Checkout, name: &str) -> bool {
     checkout.folder.join(name).is_file() || git::is_tracked(&checkout.folder, name)
 }
 
-fn learned_here(ledger: &Ledger) -> Vec<String> {
+/// All that is told here, with the line each is shown as: what is kept here, the rules of what is
+/// one project with this, and what teammates' agents kept.
+fn learned_here(desk: &Desk, ledger: &Ledger) -> Vec<(Note, String)> {
     let at = now();
     let mut notes: Vec<&Note> = ledger.notes.iter().collect();
     notes.sort_by_key(|note| (note.kind != Kind::Rule, std::cmp::Reverse(note.at)));
-    let mut learned: Vec<String> = notes.into_iter().map(|note| noted(note, at)).collect();
+    let shown = |note: &Note, line: String| (note.clone(), line);
+    let mut learned: Vec<(Note, String)> = notes
+        .into_iter()
+        .map(|note| shown(note, noted(note, at)))
+        .collect();
     for (one, there) in joined::ledgers(&ledger.joined()) {
         let rules = there.notes.iter().filter(|note| note.kind == Kind::Rule);
         let new = rules.filter(|note| ledger.notes.iter().all(|here| here.id != note.id));
-        learned.extend(new.map(|note| format!("{}, for {}", noted(note, at), one.name)));
+        learned
+            .extend(new.map(|note| shown(note, format!("{}, for {}", noted(note, at), one.name))));
     }
+    let theirs = Others::of(desk).map_or(Vec::new(), |others| others.learned(ledger));
+    learned.extend(
+        theirs
+            .iter()
+            .map(|note| shown(note, format!("> {}", noted(note, at)))),
+    );
     learned
 }
 
+/// More than an agent reads through is looked through by words instead.
 pub fn all_learned(cwd: &Path) -> Outcome {
     let Some(desk) = Desk::around(cwd) else {
         return not_here();
     };
-    let all = learned_here(&desk.ledger()).join("\n");
+    let all = learned_here(&desk, &desk.ledger());
     if all.is_empty() {
         return done("nothing was learned here yet");
     }
+    let mut lines: Vec<&str> = all.iter().map(|(_, line)| line.as_str()).collect();
+    if lines.len() > MOST_READ {
+        lines.truncate(MOST_FOUND);
+    }
+    let more = match all.len() - lines.len() {
+        0 => String::new(),
+        more => format!("\nand {more} more\nnext: {FIND}"),
+    };
+    done(lines.join("\n") + &more)
+}
+
+pub fn find_learned(cwd: &Path, words: &[&str]) -> Outcome {
+    let Some(desk) = Desk::around(cwd) else {
+        return not_here();
+    };
+    let all = learned_here(&desk, &desk.ledger());
+    let notes: Vec<&Note> = all.iter().map(|(note, _)| note).collect();
+    // An agent that wants to see one line again asks for it by its id.
+    let named = notes
+        .iter()
+        .filter(|note| words.contains(&note.id.as_str()));
+    let mut found: Vec<&Note> = named.copied().collect();
+    let nearest = near::nearest(&words.join(" "), &notes, MOST_FOUND);
+    found.extend(
+        nearest
+            .into_iter()
+            .filter(|note| !words.contains(&note.id.as_str())),
+    );
+    if found.is_empty() {
+        return cannot("nothing that was learned here is near those words", FIND);
+    }
+    // What was found first was looked for, and so is still of use.
     let _ = desk.add(&Line {
-        told: vec![say::ALL_NOTES.to_string()],
+        told: found
+            .iter()
+            .take(MOST_NEAR)
+            .map(|note| say::key_of(note))
+            .collect(),
         ..joined::line(What::Told)
     });
-    done(all)
+    done(shown_of(&all, &found))
+}
+
+fn shown_of(all: &[(Note, String)], found: &[&Note]) -> String {
+    let line = |note: &&Note| all.iter().find(|(other, _)| other.id == note.id);
+    let lines: Vec<&str> = found
+        .iter()
+        .filter_map(line)
+        .map(|(_, line)| line.as_str())
+        .collect();
+    lines.join("\n")
+}
+
+/// Whoever keeps a line knows best whether it says an older one again, or shows that one no longer
+/// holds. One that it names by its id is taken out for it.
+fn beside_what_was_kept(
+    desk: &Desk,
+    before: &Ledger,
+    new: &Note,
+    note: impl Fn(What) -> Result<(), String>,
+) -> String {
+    let mut all = learned_here(desk, before);
+    all.retain(|(old, _)| old.id != new.id);
+    let me = Others::of(desk).map_or(String::new(), |others| others.my_name);
+    let mut said = String::new();
+    all.retain(|(old, _)| {
+        if !new.line.split(|c: char| !c.is_ascii_hexdigit()).any(|word| word == old.id) {
+            return true;
+        }
+        // What is kept for a project beside this one is taken out there.
+        if old.by.is_empty() && before.notes.iter().all(|here| here.id != old.id) {
+            return true;
+        }
+        let is_a_persons = old.kind == Kind::Rule;
+        let may_go = !is_a_persons || (new.kind == Kind::Rule && [&String::new(), &me].contains(&&old.by));
+        let went = may_go && note(What::Unlearned(old.id.clone())).is_ok();
+        said.push_str(&match went {
+            true => format!("\n{} is taken out, since this names it", old.id),
+            false if is_a_persons => format!("\n{} is what a person said, and stays\nnext: ask your person whether it still holds. If not, `pelta learned drop {}`", old.id, old.id),
+            false => String::new(),
+        });
+        !went
+    });
+    let notes: Vec<&Note> = all.iter().map(|(note, _)| note).collect();
+    let nearest = near::nearest(&new.line, &notes, MOST_NEAR);
+    if !nearest.is_empty() {
+        said.push_str(&format!("\nnearest to it, of what was kept before:\n{}\nnext: where one of them says the same, or this shows that it no longer holds, `pelta learned drop <id>`. Else leave them", shown_of(&all, &nearest)));
+    }
+    said
 }
 
 fn noted(note: &Note, at: i64) -> String {

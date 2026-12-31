@@ -131,6 +131,7 @@ pub fn settle(ledger: &mut Ledger, now: i64) -> Vec<Work> {
     ledger
         .notes
         .retain(|note| note.kind == Kind::Rule || now - note.used < UNUSED_NOTE);
+    ledger.dropped.retain(|_, at| now - *at < UNUSED_NOTE);
     ledger
         .sessions
         .retain(|_, session| now - session.at < SESSION);

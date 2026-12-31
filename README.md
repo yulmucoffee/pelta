@@ -58,6 +58,7 @@ begins. In [our runs](docs/measurements.md#a-failure-that-was-reported-once) the
 12 tasks without Pelta, and in none of 12 with it. When a command failed and then passes, the agent is asked
 whether the reason was something the code does not show. If so it keeps one line, and another agent that
 meets the same error is told. If it fails that way again all the same, the agent is asked to correct the line.
+Where you share the project, your teammates' agents are told as well, with whose word it is.
 
 **Two agents do not undo each other's work.** The second to come to a file hears who is at it and
 why, before it changes it.
@@ -90,8 +91,11 @@ in: who changes the same file and what for, or what a teammate asked or answered
 when you next speak to it. The answer comes back the same way. Pelta starts no agent by itself.
 
 Each of these is said once to a session, only when it bears on what the agent is doing. What was
-learned is told whole as long as it is short, since the agent judges best what of it holds. Nothing is
-added at the start of a session, but for the plugin's one paragraph on when to use it.
+learned is told whole as long as it is short, since the agent judges best what of it holds. Once it is
+more than that, the agent looks through it by words, with `pelta learned --find`. An agent that keeps
+a line is shown the nearest of what was kept before, and takes out the one that says the same or no
+longer holds. Nothing is added at the start of a session, but for the plugin's one paragraph on when
+to use it.
 
 ## Ask your agent
 
@@ -160,7 +164,7 @@ password, are taken out of a line before it is written.
 
 Whether work is finished is read from git: its change is in the main branch, or it is gone. Finished
 work is kept for 90 days. A rule you gave stays until you take it out, and what an agent found out goes
-once nobody has read it for 90 days.
+once no agent was told of it for 90 days.
 
 ## One project in several repositories
 
@@ -196,8 +200,11 @@ checks, is not in anyone's clone, and is replaced each time, so the repository d
 | The name in your git settings, which agent works on which branch, and since when | What you type |
 | What the change is for, in your agent's words, from when you began to share. Only its topic, where it goes through other repositories too | What the agent answers you |
 | The names of the files that are changed | What is in them |
-| What you ask, answer or hand over, and whether you saw what they asked | Notes, errors, and other projects |
+| What you ask, answer or hand over, and whether you saw what they asked | Errors, and other projects |
+| What your agents keep as learned, from the day this came to your computer or you began to share, whichever is later | What was kept before that |
 
+- What an agent found out and a teammate's agent took out goes from everyone's. A rule that a person
+  gave is taken out only where that person works.
 - Whoever can read the repository can read it. For a public one that is everyone, so Pelta refuses
   until you say that you want that.
 - Whoever can write to the repository could write there under any name. So what comes from there is

@@ -530,8 +530,80 @@ fn a_rule_stays_and_what_an_agent_found_out_goes_once_nobody_reads_it() {
         world.person(&["learned"]).out.lines().count()
     };
     assert_eq!(after(80), 2);
+    world.claude("c3").edits("src/pay.ts");
     assert_eq!(after(80), 2);
     assert_eq!(after(100), 1);
+}
+
+#[test]
+fn a_line_is_kept_beside_the_nearest_before_it_and_takes_out_the_one_it_names() {
+    let world = World::new();
+    let claude = world.claude("c1");
+    let old = id_in(&claude.says(&["learned", "환불은 하루에 한 번만 다시 시도한다"]));
+    let rule = id_in(&claude.says(&["learned", "--rule", "Never log a card number"]));
+    world.passes(60);
+    let said = claude.says(&[
+        "learned",
+        "환불은 다시 시도하지 않는다, 결제사가 두 번 돌려줌",
+    ]);
+    let second = said.clone();
+    let new = id_in(&said);
+    assert_eq!(
+        said,
+        format!("kept as {new}. Your person's agents are told when it bears on what they do. `pelta learned drop {new}` takes it out
+nearest to it, of what was kept before:
+{old} 환불은 하루에 한 번만 다시 시도한다 (Claude Code found out, 1m ago)
+next: where one of them says the same, or this shows that it no longer holds, `pelta learned drop <id>`. Else leave them
+")
+    );
+    let said = claude.says(&[
+        "learned",
+        &format!("In place of {old} and {rule}: refunds are never tried again"),
+    ]);
+    let new = id_in(&said);
+    assert_eq!(
+        said.lines().skip(1).take(3).collect::<Vec<_>>(),
+        [
+            format!("{rule} is what a person said, and stays"),
+            format!(
+                "next: ask your person whether it still holds. If not, `pelta learned drop {rule}`"
+            ),
+            format!("{old} is taken out, since this names it"),
+        ]
+    );
+    let all = world.person(&["learned"]).out;
+    let ids: Vec<&str> = all.lines().map(|line| &line[..6]).collect();
+    assert_eq!(ids, [&rule, &id_in(&second), &new]);
+}
+
+#[test]
+fn more_than_is_read_through_is_found_by_words() {
+    let world = World::new();
+    let claude = world.claude("c1");
+    for number in 0..100 {
+        claude.says(&[
+            "learned",
+            &format!("Queue {number} is drained before a deploy"),
+        ]);
+        world.passes(1);
+    }
+    let id = id_in(&claude.says(&[
+        "learned",
+        "메일은 한 통씩 보낸다, 한꺼번에 보내면 계정이 막힘",
+    ]));
+    let all = world.person(&["learned"]).out;
+    assert_eq!(all.lines().count(), 32, "{all}");
+    assert!(all.ends_with("and 71 more\nnext: pelta learned --find <words>, in the language your person writes in, for what the task touches and what could go wrong with it\n"), "{all}");
+    let found = format!("{id} 메일은 한 통씩 보낸다, 한꺼번에 보내면 계정이 막힘 (Claude Code found out, just now)\n");
+    assert_eq!(
+        world.person(&["learned", "--find", "메일", "보내기"]).out,
+        found
+    );
+    assert_eq!(world.person(&["learned", &id]).out, found);
+    assert_eq!(
+        world.person(&["learned", "--find", "kubernetes"]).err,
+        "error: nothing that was learned here is near those words\nnext: pelta learned --find <words>, in the language your person writes in, for what the task touches and what could go wrong with it\n"
+    );
 }
 
 #[test]

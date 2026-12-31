@@ -2,7 +2,9 @@ mod agents;
 mod core;
 mod screen;
 
-use crate::core::{cannot, commands, desk, done, failed, hook, init, share, tend, wait, Outcome};
+use crate::core::{
+    cannot, commands, desk, done, failed, hook, init, share, tend, wait, work, Outcome,
+};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -16,7 +18,8 @@ pelta: what your agents work on in a project, where each left off, and what they
 
   pelta goal \"<what for>\" --topic \"<a word>\" [--blocked \"<by what>\"]   say what a change is for
                                    `--with <id>` is for what is done together with a teammate
-  pelta learned                    all that was learned here
+  pelta learned                    what was learned here
+  pelta learned --find <words>     what of it is near those words
   pelta learned [--rule | --dead-end] \"<line>\"    keep a line for whoever works here next
   pelta learned drop <id>          take it out
   pelta learned --together <repository>...    these and this are one project to your person.
@@ -75,6 +78,8 @@ fn main() -> ExitCode {
             in_folder(|cwd| commands::status_of(&cwd, file))
         }
         ["learned"] => in_folder(|cwd| commands::all_learned(&cwd)),
+        ["learned", "--find", words @ ..] => in_folder(|cwd| commands::find_learned(&cwd, words)),
+        ["learned", id] if work::is_id(id) => in_folder(|cwd| commands::find_learned(&cwd, &[id])),
         ["goal" | "learned" | "later" | "ask" | "answer", ..] => {
             in_folder(|cwd| commands::say(&cwd, &args))
         }

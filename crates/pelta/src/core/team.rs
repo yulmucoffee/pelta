@@ -6,7 +6,7 @@ use super::person::Did;
 use super::say::{self, Word, NEWS};
 use super::text::{one_line, short_name};
 use super::wire::{known_as, Answer, Ask, Progress, Shared, Stage, State, NAME};
-use super::work::{id_of, Priority, Work};
+use super::work::{code_names, id_of, Kind, Note, Priority, Work};
 use super::{cannot, Outcome};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
@@ -102,6 +102,16 @@ impl Theirs<'_> {
 
     pub fn id(&self) -> String {
         id_of(&[&self.known_as()])
+    }
+}
+
+/// Who took which line out, and when.
+type Mark<'a> = (&'a String, &'a String, i64);
+
+/// What an agent found is taken out by anyone's. What a person said, only by that person's.
+fn takes_out(note: &Note) -> impl Fn(Mark) -> bool + '_ {
+    move |(name, id, at)| {
+        *id == note.id && at >= note.at && (note.kind != Kind::Rule || *name == note.by)
     }
 }
 
@@ -516,6 +526,67 @@ impl Others {
         let mut all: Vec<Theirs> = all.collect();
         all.sort_by_key(|theirs| Reverse(theirs.work.at));
         all
+    }
+
+    /// What teammates' agents kept, the newest of those that say the same, without what is kept
+    /// here too.
+    pub fn learned(&self, ledger: &Ledger) -> Vec<Note> {
+        let mut all: Vec<Note> = Vec::new();
+        for person in self.people.values() {
+            for lesson in &person.state.learned {
+                let note = Note {
+                    id: lesson.id.clone(),
+                    kind: lesson.kind,
+                    line: lesson.line.clone(),
+                    at: lesson.at,
+                    files: lesson.files.clone(),
+                    names: code_names(&lesson.line),
+                    by: person.state.name.clone(),
+                    ..Note::default()
+                };
+                match all.iter_mut().find(|other| other.id == note.id) {
+                    Some(other) if other.at < note.at => *other = note,
+                    Some(_) => {}
+                    None => all.push(note),
+                }
+            }
+        }
+        all.retain(|note| ledger.notes.iter().all(|here| here.id != note.id));
+        let mine = ledger.dropped.iter().map(|(id, at)| (id, *at));
+        let mine: Vec<Mark> = mine.map(|(id, at)| (&self.my_name, id, at)).collect();
+        all.retain(|note| {
+            !self
+                .marks()
+                .chain(mine.iter().copied())
+                .any(takes_out(note))
+        });
+        all
+    }
+
+    pub fn rules_of_others(&self, ledger: &Ledger) -> Vec<Note> {
+        let mut rules = self.learned(ledger);
+        rules.retain(|note| note.kind == Kind::Rule && note.by != self.my_name);
+        rules
+    }
+
+    fn marks(&self) -> impl Iterator<Item = Mark<'_>> {
+        self.people.values().flat_map(|person| {
+            let dropped = person.state.dropped.iter();
+            dropped.map(|dropped| (&person.state.name, &dropped.id, dropped.at))
+        })
+    }
+
+    /// What is kept here and a teammate's agent took out since.
+    pub fn taken_out(&self, ledger: &Ledger) -> Vec<(String, i64)> {
+        let gone = ledger.notes.iter().filter_map(|note| {
+            let mine = Note {
+                by: self.my_name.clone(),
+                ..note.clone()
+            };
+            let (_, _, at) = self.marks().find(|mark| takes_out(&mine)(*mark))?;
+            Some((note.id.clone(), at))
+        });
+        gone.collect()
     }
 
     pub fn goes_by(&self, id: &str) -> Option<Theirs<'_>> {

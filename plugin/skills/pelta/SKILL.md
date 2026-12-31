@@ -27,6 +27,7 @@ it is told stays on this computer, unless your person shares the project with th
 | Pelta in this repository | `pelta init`, and what its `next:` line says |
 | this project's GitHub issues in those lists, where it is not shared | `pelta issues on` |
 | a rule kept for every agent | `pelta learned --rule "<the rule and why, in one line>"` |
+| what was learned here about something | `pelta learned --find <words>`, in the language your person writes in |
 | another repository to count as the same project, such as the backend of this front end | `pelta learned --together <repository>`. The name of its folder is enough, so do not look for it |
 | one to count as a separate project | `pelta learned --apart <repository>` |
 | to see it | `pelta show` |
