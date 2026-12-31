@@ -1,10 +1,39 @@
 # Pelta
 
+[한국어](README.ko.md)
+
 Your coding agents work in the same project and know nothing of each other. Pelta gives them one
 memory: what each is working on, where it left off, and what it learned.
 
 You keep using Claude Code, Codex, Grok and OpenCode as you do now. There is no account, no server, nothing
 running in the background, and no model that Pelta calls. It is one program of 2.2 MB.
+
+## Install
+
+Tell the agent you already use:
+
+> Install https://github.com/yulmucoffee/pelta
+
+That is all. It works from there on, in Claude Code in that same conversation. Where others work in the project
+too, you are asked once whether to see each other's progress. A teammate joins with the same line.
+
+Or do it yourself, on macOS or Linux, or on Windows in Git Bash, where Claude Code runs its commands:
+
+```sh
+curl -fsSL https://github.com/yulmucoffee/pelta/releases/latest/download/install.sh | sh
+```
+
+It connects the agents that are on your computer. From version 0.2.3 on you can have it as
+a plugin in Claude Code and Codex instead:
+
+```sh
+claude plugin install pelta --marketplace yulmucoffee/pelta
+codex plugin marketplace add yulmucoffee/pelta && codex plugin add pelta@pelta
+```
+
+Then say "Install Pelta" to one of them, once: a plugin brings the hooks, and the program is fetched
+only when you agree. Codex runs a hook only after you allowed it: type
+`/hooks` in Codex once.
 
 ## What changes for you
 
@@ -63,33 +92,6 @@ when you next speak to it. The answer comes back the same way. Pelta starts no a
 Each of these is said once to a session, only when it bears on what the agent is doing. What was
 learned is told whole as long as it is short, since the agent judges best what of it holds. Nothing is
 added at the start of a session, but for the plugin's one paragraph on when to use it.
-
-## Install
-
-Tell the agent you already use:
-
-> Install https://github.com/yulmucoffee/pelta
-
-That is all. It works from there on, in Claude Code in that same conversation. Where others work in the project
-too, you are asked once whether to see each other's progress. A teammate joins with the same line.
-
-Or do it yourself, on macOS or Linux, or on Windows in Git Bash, where Claude Code runs its commands:
-
-```sh
-curl -fsSL https://github.com/yulmucoffee/pelta/releases/latest/download/install.sh | sh
-```
-
-It connects the agents that are on your computer. From version 0.2.3 on you can have it as
-a plugin in Claude Code and Codex instead:
-
-```sh
-claude plugin install pelta --marketplace yulmucoffee/pelta
-codex plugin marketplace add yulmucoffee/pelta && codex plugin add pelta@pelta
-```
-
-Then say "Install Pelta" to one of them, once: a plugin brings the hooks, and the program is fetched
-only when you agree. Codex runs a hook only after you allowed it: type
-`/hooks` in Codex once.
 
 ## Ask your agent
 
