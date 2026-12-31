@@ -40,7 +40,7 @@ after each command, before each change and each file it reads, and at the start 
 
 ## Binary size
 
-2.00 MB: `pelta` with the screen's page built in, Linux x86_64, glibc. Release profile:
+2.01 MB: `pelta` with the screen's page built in, Linux x86_64, glibc. Release profile:
 `opt-level = "s"`, fat LTO, one codegen unit, `panic = "abort"`, stripped. With `opt-level = 3` it is a fifth larger, and no
 faster in the runs above.
 
@@ -122,6 +122,21 @@ shows what Codex passes on, not what a model does with it. One run, 2026-12-30, 
 - In the run that took the work over Grok could also read Claude Code's own record of its session, and
   did. So this shows that it was told, not that it needed nothing else.
 
+## OpenCode
+
+`opencode 1.19.6` on Linux with a stand-in for the model that sends a fixed list of steps, so this shows
+what OpenCode passes on, not what a model does with it. One run of each, 2026-12-31.
+
+- What Pelta says when the person sends something reached the model with that message. What it says before
+  a tool runs reached it with what the tool gave back, since a plugin cannot tell the model anything
+  earlier. So that another agent is at the same file is read after the first edit of it, not before.
+- `edit`, `write`, `apply_patch` and `bash` were written down, a failed check as failed, and work that was
+  left off was told when its file was read. A line for the person showed in the terminal screen.
+- What an agent did that OpenCode's own had started was written down as work of the session it began in.
+- With the program of Pelta gone, OpenCode went on as if there were no plugin.
+- Not tried: a signed-in or real local model, macOS, Windows, the desktop app. OpenCode 2 takes plugins of
+  another form and is not connected.
+
 ## A model of one's own
 
 Each agent with its model set to a made-up server on the same computer that sends a fixed list of steps
@@ -132,6 +147,7 @@ model works with Pelta.
 - `codex-cli 0.180.0` with a `model_provider` of its own and `-m gpt-oss:20b`: the same.
 - Grok 1.0.122 with a `base_url` of its own: the name is in its transcript, in the form the test in
   `scenes.rs` gives Pelta. Pelta itself was not run in it.
+- OpenCode 1.19.6 with a provider of its own and `qwen3-coder:30b`: `pelta status` names it.
 
 ## The screen
 

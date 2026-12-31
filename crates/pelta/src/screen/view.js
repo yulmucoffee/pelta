@@ -2,6 +2,7 @@ const AGENTS = {
   claude: ['Claude Code', '#d97757'],
   codex: ['Codex', 'light-dark(#3941ff,#6681ff)'],
   grok: ['Grok', 'light-dark(#3f3f46,#d4d4d8)'],
+  opencode: ['OpenCode', 'light-dark(#6b6660,#b7b1ac)'],
   antigravity: ['Antigravity', 'light-dark(#179f94,#2fa896)'],
 };
 /** A model of its person's own choice goes by its own name, beside the logo of the agent it runs in. */

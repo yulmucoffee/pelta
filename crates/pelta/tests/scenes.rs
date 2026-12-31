@@ -269,6 +269,7 @@ impl Session<'_> {
         let name = match self.agent {
             "codex" => "CODEX_THREAD_ID",
             "grok" => "GROK_SESSION_ID",
+            "opencode" => "OPENCODE_SESSION_ID",
             _ => "CLAUDE_CODE_SESSION_ID",
         };
         let mut command = self.world.command(&self.folder, args);
@@ -1022,7 +1023,7 @@ fn every_error_says_what_to_run_next() {
         (&["later", "start", "refunds"], "error: nothing here goes by refunds\nnext: pelta status\n"),
         (&["later"], "error: later takes what your person wants kept for later\nnext: pelta later \"<what>\" [--after <id>] [--priority urgent|low] [--issue new|<number>], or `pelta later start <id>`, or `pelta later drop <id>`\n"),
         (&["later", "start", "abcdef"], "error: nothing here goes by abcdef\nnext: pelta status\n"),
-        (&["ask", "gpt", "hi"], "error: no agent `gpt`. There is: claude, codex, grok\nnext: pelta ask <agent> \"<what, and how it can tell that it is done>\"\n"),
+        (&["ask", "gpt", "hi"], "error: no agent `gpt`. There is: claude, codex, grok, opencode\nnext: pelta ask <agent> \"<what, and how it can tell that it is done>\"\n"),
         (&["answer", "abcdef", "fine"], "error: nothing here goes by abcdef\nnext: pelta status\n"),
         (&["init", "gpt"], "error: Pelta cannot connect `gpt`\nnext: pelta init\n"),
     ] {
@@ -1047,10 +1048,11 @@ fn init_connects_the_agents_that_are_here_and_takes_only_its_own_out() {
     assert_eq!(
         ran.out,
         format!(
-            "Claude Code: connected ({})\nCodex: not found on this computer ({} is missing), so nothing was changed\nGrok: not found on this computer ({} is missing), so nothing was changed\nwork as you always do. An agent that is open already may need a new session\n",
+            "Claude Code: connected ({})\nCodex: not found on this computer ({} is missing), so nothing was changed\nGrok: not found on this computer ({} is missing), so nothing was changed\nOpenCode: not found on this computer ({} is missing), so nothing was changed\nwork as you always do. An agent that is open already may need a new session\n",
             settings.display(),
             world.home.join(".codex").display(),
-            world.home.join(".grok").display()
+            world.home.join(".grok").display(),
+            world.home.join(".config/opencode").display()
         )
     );
     assert!(std::fs::read_to_string(&settings)
@@ -1074,6 +1076,66 @@ fn init_connects_the_agents_that_are_here_and_takes_only_its_own_out() {
     assert_eq!(
         serde_json::from_str::<Value>(&std::fs::read_to_string(&settings).unwrap()).unwrap(),
         json!({"model": "opus"})
+    );
+}
+
+#[test]
+fn opencode_is_connected_by_one_file_that_is_only_ever_its_own() {
+    let world = World::new();
+    let plugins = world.home.join(".config/opencode/plugins");
+    std::fs::create_dir_all(&plugins).unwrap();
+    std::fs::write(plugins.join("other.js"), "theirs").unwrap();
+    let file = plugins.join("pelta.js");
+    assert_eq!(
+        world.person(&["init", "opencode"]).out,
+        format!(
+            "OpenCode: connected from its next session ({})\nwork as you always do. An agent that is open already may need a new session\n",
+            file.display()
+        )
+    );
+    let wrote = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        wrote.contains(&format!("const PELTA = {};", json!(PELTA))),
+        "{wrote}"
+    );
+    world.person(&["init", "opencode", "--remove"]);
+    assert!(!file.exists());
+    std::fs::write(&file, "theirs").unwrap();
+    world.person(&["init", "opencode", "--remove"]);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "theirs");
+    assert_eq!(
+        std::fs::read_to_string(plugins.join("other.js")).unwrap(),
+        "theirs"
+    );
+}
+
+#[test]
+fn opencode_carries_on_and_names_the_model_it_was_given() {
+    let world = World::new();
+    let opencode = Session {
+        agent: "opencode",
+        ..world.claude("o1")
+    };
+    let served = |mut input: Value| {
+        input["model"] = json!("qwen3-coder:30b");
+        input
+    };
+    opencode.told(
+        "UserPromptSubmit",
+        served(json!({"prompt": "Round refunds"})),
+    );
+    opencode.told(
+        "PreToolUse",
+        served(json!({"tool_name": "Edit", "tool_input": {"file_path": "src/pay.ts", "new_string": "two"}})),
+    );
+    std::fs::write(world.shop.join("src/pay.ts"), "two\n").unwrap();
+    opencode.says(&["goal", "Round refunds"]);
+    opencode.ends("Half done.");
+    world.passes(600);
+    let told = world.claude("c1").reads("src/pay.ts");
+    assert!(
+        told.starts_with("Pelta: this is part of work that OpenCode (qwen3-coder:30b) left off 10m ago.\ngoal: Round refunds\n"),
+        "{told}"
     );
 }
 
