@@ -722,7 +722,7 @@ fn a_pull_request_that_is_over_does_not_wait_on_the_page() {
     world.on_github("pulls-open", json!([{"number": 4, "state": "open"}]));
     world.git(&["checkout", "-q", "main"]);
 
-    let mut shown = world.tasks_on_the_page().map(|tasks| {
+    let mut shown = tasks_on_the_page(world.command(&["show", "--print"])).map(|tasks| {
         let state = |title: &str| {
             let task = tasks.iter().find(|task| task["title"] == title);
             task.map(|task| task["state"].as_str().unwrap().to_string())
@@ -745,10 +745,11 @@ fn a_pull_request_that_is_over_does_not_wait_on_the_page() {
 }
 
 #[test]
-fn my_pull_request_is_on_the_page_without_its_branch_here() {
+fn my_pull_request_is_on_the_page_without_its_branch_or_any_record_here() {
     let world = World::new();
-    world.starts();
-    world.passes(10 * 60);
+    std::fs::create_dir_all(world.root.join(".pelta")).unwrap();
+    let folders = world.root.join(".pelta/folders.json");
+    std::fs::write(folders, json!([world.shop]).to_string()).unwrap();
     let mut mine = an_open_pull(7, "kim", "OWNER");
     let date = "--date=format-local:%Y-%m-%dT%H:%M:%SZ";
     let now = git(&world.shop, &["log", "-1", "--format=%cd", date]);
@@ -760,14 +761,33 @@ fn my_pull_request_is_on_the_page_without_its_branch_here() {
     let mine = json!({"number": 7, "state": "open", "head": {"sha": "a1"}});
     world.on_github("pulls-coupon", json!([mine]));
 
-    let mut pages = world.tasks_on_the_page();
+    let mut elsewhere = world.command(&["show", "--print"]);
+    elsewhere.current_dir(&world.root);
     let titles = |tasks: Vec<Value>| -> Vec<String> {
         let open = tasks.iter().filter(|task| task["state"] == "open");
         open.map(|task| task["title"].as_str().unwrap().to_string())
             .collect()
     };
-    assert_eq!(pages.next().map(titles), Some(vec![]));
-    assert_eq!(pages.next().map(titles), Some(vec!["Take a coupon".into()]));
+    let open = tasks_on_the_page(elsewhere).map(titles);
+    let mut open = open.skip_while(Vec::is_empty);
+    assert_eq!(open.next(), Some(vec!["Take a coupon".to_string()]));
+}
+
+fn tasks_on_the_page(mut show: Command) -> impl Iterator<Item = Vec<Value>> {
+    let address = ran(show.output().unwrap()).out;
+    let (host, path) = address.trim()["http://".len()..].split_once('/').unwrap();
+    let mut events = TcpStream::connect(host).unwrap();
+    write!(events, "GET /{path}events HTTP/1.1\r\nHost: {host}\r\n\r\n").unwrap();
+    BufReader::new(events)
+        .lines()
+        // A page with nothing new to say is sent a line each second.
+        .take(60)
+        .map_while(Result::ok)
+        .filter_map(|line| serde_json::from_str::<Value>(line.strip_prefix("data: ")?).ok())
+        .map(|page| {
+            let tasks = page["projects"][0]["work"]["tasks"].as_array();
+            tasks.unwrap().clone()
+        })
 }
 
 fn an_open_pull(number: u64, by: &str, who: &str) -> Value {
@@ -783,21 +803,6 @@ fn an_open_pull(number: u64, by: &str, who: &str) -> Value {
 }
 
 impl World {
-    fn tasks_on_the_page(&self) -> impl Iterator<Item = Vec<Value>> {
-        let address = self.says(&["show", "--print"]);
-        let (host, path) = address.trim()["http://".len()..].split_once('/').unwrap();
-        let mut events = TcpStream::connect(host).unwrap();
-        write!(events, "GET /{path}events HTTP/1.1\r\nHost: {host}\r\n\r\n").unwrap();
-        BufReader::new(events)
-            .lines()
-            .map_while(Result::ok)
-            .filter_map(|line| serde_json::from_str::<Value>(line.strip_prefix("data: ")?).ok())
-            .map(|page| {
-                let tasks = page["projects"][0]["work"]["tasks"].as_array();
-                tasks.unwrap().clone()
-            })
-    }
-
     fn has_open(&self, pulls: Vec<Value>) {
         for pull in &pulls {
             let files = json!([

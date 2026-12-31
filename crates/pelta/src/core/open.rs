@@ -163,6 +163,15 @@ pub fn beside(desks: &[Desk]) {
     exchange_where_due(desks, EVERY, false);
 }
 
+/// For whoever knows where each project is on GitHub, though nothing was recorded in it.
+pub fn at(places: &[(Desk, String)]) {
+    std::thread::scope(|scope| {
+        for (desk, place) in places.iter().filter(|(desk, _)| is_wanted(desk)) {
+            scope.spawn(move || exchange(desk, || Hub::at(desk, place.clone()), EVERY, false));
+        }
+    });
+}
+
 pub fn refresh(desks: &[Desk]) {
     exchange_where_due(desks, FRESH, true);
 }
@@ -170,19 +179,24 @@ pub fn refresh(desks: &[Desk]) {
 fn exchange_where_due(desks: &[Desk], every: i64, is_all_wanted: bool) {
     std::thread::scope(|scope| {
         for desk in desks.iter().filter(|desk| is_wanted(desk)) {
-            scope.spawn(move || exchange(desk, every, is_all_wanted));
+            scope.spawn(move || exchange(desk, || Hub::of(desk), every, is_all_wanted));
         }
     });
 }
 
-fn exchange(desk: &Desk, every: i64, is_all_wanted: bool) -> Option<()> {
+fn exchange(
+    desk: &Desk,
+    hub: impl FnOnce() -> Result<Hub, String>,
+    every: i64,
+    is_all_wanted: bool,
+) -> Option<()> {
     let is_due = |open: &Open| !(0..every).contains(&(now() - open.tried));
     if !is_due(&Open::of(desk)) && !is_all_wanted {
         return None;
     }
     let _alone = desk.alone("pulls", Duration::ZERO).ok()?;
     let mut open = Open::of(desk);
-    let hub = Hub::of(desk);
+    let hub = hub();
     if is_due(&open) {
         open.tried = now();
         // Whoever is not signed in has never asked for this, and is not told that it is missing.

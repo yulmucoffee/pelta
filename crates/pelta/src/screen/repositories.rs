@@ -73,9 +73,12 @@ impl Repositories {
         (self.pulls.clone(), self.pulls.due(waiting))
     }
 
-    pub fn desks(&self) -> Vec<Desk> {
-        let desks = self.read.values().filter_map(|read| read.desk.clone());
-        desks.collect()
+    pub fn places(&self) -> Vec<(Desk, String)> {
+        let places = self.found.iter().filter_map(|(project, folder)| {
+            let (place, _) = self.read.get(project)?.asked_about()?;
+            Some((Desk::around(folder)?, place.to_string()))
+        });
+        places.collect()
     }
 
     pub fn unseen(&self) -> Vec<Person> {

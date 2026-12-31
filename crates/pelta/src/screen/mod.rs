@@ -273,9 +273,9 @@ impl Asking {
             self.not_before = Some(Instant::now() + REPOSITORIES_FOR);
             let (mut pulls, waiting) = repositories.to_ask(now());
             let (mut faces, unseen) = (repositories.faces.clone(), repositories.unseen());
-            let desks = repositories.desks();
+            let places = repositories.places();
             self.under_way = Some(std::thread::spawn(move || {
-                desks.chunks(AT_ONCE).for_each(open::beside);
+                places.chunks(AT_ONCE).for_each(open::at);
                 let was_answered = pulls.ask(&waiting).is_ok();
                 // How work stands is not kept back for a picture.
                 if waiting.is_empty() {
