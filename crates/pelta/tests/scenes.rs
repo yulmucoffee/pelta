@@ -1497,3 +1497,56 @@ fn grok_names_its_model_in_its_transcript() {
         .out
         .contains("Grok (qwen3-coder:30b) left off"));
 }
+
+const MAIL: &str = "export function send(to, text) {}\n";
+const MAIL_WITH_SUBJECT: &str = "export function send(to, subject, text) {}";
+
+fn beside_a_mail(world: &World) -> Session<'_> {
+    std::fs::write(world.shop.join("src/mail.ts"), MAIL).unwrap();
+    world.git(&["add", "."]);
+    world.git(&["commit", "-qm", "Mail"]);
+    world.git(&["worktree", "add", "-q", "-b", "subject", "../beside"]);
+    Session {
+        folder: world.home.join("beside"),
+        ..world.codex("x1")
+    }
+}
+
+#[test]
+fn a_name_used_here_that_another_agent_changes_elsewhere_is_told_with_how() {
+    let world = World::new();
+    let codex = beside_a_mail(&world);
+    codex.writes("src/mail.ts", MAIL_WITH_SUBJECT);
+    codex.says(&["goal", "Mails have a subject"]);
+
+    let claude = world.claude("c1");
+    let uses = "import { send } from './mail';\nsend(who, what);";
+    assert_eq!(
+        claude.writes("src/cart.ts", uses),
+        "Pelta: `send`, which you use here, is changed in src/mail.ts by Codex, on branch subject (just now: Mails have a subject), and not in the main branch yet:\n\
+        - export function send(to, text) {}\n\
+        + export function send(to, subject, text) {}\n\
+        Make yours work once both are merged, and tell your person in a line."
+    );
+    assert_eq!(claude.writes("src/log.ts", uses), "");
+    assert_eq!(
+        world.claude("c2").writes("src/pay.ts", "socket.send(1)"),
+        ""
+    );
+}
+
+#[test]
+fn a_name_used_here_is_told_also_when_it_is_changed_only_later() {
+    let world = World::new();
+    let codex = beside_a_mail(&world);
+    let claude = world.claude("c1");
+    claude.writes("src/pay.ts", "import { send } from './mail';");
+    claude.says(&["goal", "Pay by card"]);
+    codex.writes("src/mail.ts", MAIL_WITH_SUBJECT);
+    claude.runs("npm run lint", "");
+    let told = claude.runs("npm run build", "");
+    assert!(
+        told.starts_with("Pelta: `send`, which you use here, is changed in src/mail.ts by Codex"),
+        "{told}"
+    );
+}

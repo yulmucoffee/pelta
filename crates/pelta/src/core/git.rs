@@ -254,6 +254,55 @@ pub fn pending(folder: &Path, branch: &str, is_checked_out: bool) -> Option<Pend
     Some(pending)
 }
 
+/// How each of these files differs from where the branch left the main one, with what is not
+/// committed yet if it is checked out.
+pub fn patches(
+    folder: &Path,
+    branch: &str,
+    is_checked_out: bool,
+    files: &[&str],
+) -> Option<BTreeMap<String, String>> {
+    if files.is_empty() {
+        return None;
+    }
+    let tip = match is_checked_out {
+        true => "HEAD".to_string(),
+        false => format!("refs/heads/{branch}"),
+    };
+    let base = main_branch(folder, branch)
+        .and_then(|main| text(folder, &["merge-base", &main, &tip]))
+        .map_or_else(|| tip.clone(), |base| base.trim().to_string());
+    let mut args = vec![
+        "-c",
+        "core.quotePath=false",
+        "--literal-pathspecs",
+        "diff",
+        "-U0",
+        "--no-color",
+        "--no-renames",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        &base,
+    ];
+    if !is_checked_out {
+        args.push(&tip);
+    }
+    args.push("--");
+    args.extend(files);
+    let found = text(folder, &args)?;
+    let of_each = found.split("\ndiff --git ").filter_map(|one| {
+        let (head, patch) = one.split_once("\n@@")?;
+        let name = head.lines().find_map(|line| {
+            let was = line.strip_prefix("--- a/");
+            was.or_else(|| line.strip_prefix("+++ b/"))
+        })?;
+        Some((name.trim_end().to_string(), format!("@@{patch}")))
+    });
+    Some(of_each.collect())
+}
+
 fn names(cwd: &Path, args: &[&str]) -> Vec<String> {
     text(cwd, args)
         .unwrap_or_default()
