@@ -29,6 +29,8 @@ pub struct Mate {
 pub struct Records {
     pub work: Vec<Job>,
     pub notes: Vec<Note>,
+    /// By the id of the work: the issue or request it is for.
+    pub is_for: BTreeMap<String, String>,
 }
 
 pub type Written = [Option<SystemTime>; 3];
@@ -46,12 +48,18 @@ impl Told {
     pub fn of(desk: &Desk) -> Told {
         let ledger = desk.ledger();
         let beside = ledger.joined().into_iter().map(|one| one.desk).collect();
+        let is_for = Others::of(desk).map(|others| {
+            let work = ledger.work.iter();
+            work.map(|work| (work.id.clone(), others.is_for(&ledger, work)))
+                .collect()
+        });
         let mut work = desk.past();
         work.extend(ledger.work);
         Told {
             mine: Records {
                 work,
                 notes: ledger.notes,
+                is_for: is_for.unwrap_or_default(),
             },
             mates: mates(desk),
             desk: desk.name(),
@@ -59,11 +67,12 @@ impl Told {
         }
     }
 
-    pub fn drawn(&self) -> Value {
+    pub fn drawn(&self, face: impl Fn(&str) -> Option<String>) -> Value {
         let mates = self.mates.iter().map(|mate| {
             let mut drawn = mate.records.drawn();
             drawn["name"] = json!(mate.name);
             drawn["known"] = json!(mate.signs_as);
+            drawn["face"] = json!(face(&mate.name));
             drawn
         });
         let mut drawn = self.mine.drawn();
@@ -85,8 +94,12 @@ fn mates(desk: &Desk) -> Vec<Mate> {
             signs_as: person.state.name.clone(),
             ..Mate::default()
         });
-        let work = person.state.work.iter().map(|shared| job(id, shared));
-        mate.records.work.extend(work);
+        for shared in &person.state.work {
+            let job = job(id, shared);
+            let is_for = (job.id.clone(), shared.is_for.clone());
+            mate.records.is_for.extend([is_for]);
+            mate.records.work.push(job);
+        }
     }
     mates.into_values().collect()
 }

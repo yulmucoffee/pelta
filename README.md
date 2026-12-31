@@ -108,7 +108,7 @@ only when you agree. Codex runs a hook only after you allowed it: type
 | "Whoever has time should do this" | `pelta ask team "<what>"`, in a project you share. All see it until someone takes it on |
 | "Show me Pelta" | `pelta show`, a page in your browser |
 
-![The page: each project with a line for each topic over three days, and what waits for you at its end](docs/screen.png)
+![The page: each project with a line for each topic over three days, and how it stands at its end](docs/screen.png)
 
 ## What it writes down, and where
 
@@ -119,8 +119,10 @@ That `gh` is also asked which pull requests are open in the project you work in:
 an agent works, and when you ask. It is told nothing by that but which repository is meant. How they change
 their files is kept in `~/.pelta` until they are over. Anyone can open a pull request in a public repository, so
 your agent hears only of those by the project's owners, members and collaborators, by number and name. Of anyone
-else's it is told at most that you are asked to review it. While the page is open, `gh` is asked too whether the
-pull requests of branches GitHub already has are over. `pelta issues off` stops all of it for a project.
+else's it is told at most that you are asked to review it. While the page is open, `gh` is asked too how the pull
+requests of your branches and your teammates' stand: reviews, checks, or over. For a project you share it is also
+asked for people's GitHub pictures, which are fetched with `curl` and kept in `~/.pelta/faces`.
+`pelta issues off` stops all of it for a project.
 
 | | |
 | --- | --- |

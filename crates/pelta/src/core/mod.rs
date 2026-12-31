@@ -13,6 +13,7 @@ pub mod checkout;
 pub mod commands;
 pub mod courier;
 pub mod desk;
+pub mod faces;
 pub mod git;
 pub mod guide;
 pub mod hook;

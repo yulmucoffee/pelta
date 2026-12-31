@@ -2,8 +2,8 @@ use super::told::{self, Job, Mate, Records, Stage, Told};
 use super::topics;
 use crate::core::agent;
 use crate::core::git;
-use crate::core::pulls::Fate;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use crate::core::pulls::{Fate, Pull, Pulls, Waiting};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 const MINUTE: i64 = 60;
@@ -28,6 +28,7 @@ pub enum State {
 #[derive(Debug, Clone)]
 pub struct Shown {
     pub agent: Option<String>,
+    pub agents: Vec<String>,
     pub model: String,
     pub person: Option<String>,
     pub title: String,
@@ -37,6 +38,10 @@ pub struct Shown {
     pub parts: Vec<(i64, i64)>,
     pub why: String,
     pub job: Option<String>,
+    /// Open work with the same number is one task, whoever is at it.
+    pub same: usize,
+    pub pull: Option<Pull>,
+    pub failures: Vec<(i64, Vec<String>)>,
 }
 
 #[derive(Debug, Clone)]
@@ -104,6 +109,7 @@ struct Task {
     title: String,
     state: State,
     agent: Option<String>,
+    agents: Vec<String>,
     model: String,
     author: Option<String>,
     person: Option<String>,
@@ -117,6 +123,11 @@ struct Task {
     is_working: Option<bool>,
     why: String,
     job: Option<String>,
+    branch: String,
+    is_for: String,
+    same: usize,
+    pull: Option<Pull>,
+    failures: Vec<(i64, Vec<String>)>,
 }
 
 impl Task {
@@ -195,6 +206,40 @@ impl History {
             .collect()
     }
 
+    /// The branches teammates say they are on that were not fetched.
+    pub fn elsewhere<'a>(&'a self, told: &'a Told, now: i64) -> impl Iterator<Item = &'a str> {
+        let jobs = told.mates.iter().flat_map(|mate| &mate.records.work);
+        jobs.filter(move |job| job.is_under_way() && now - job.at < WAITS)
+            .map(|job| job.branch.as_str())
+            .filter(|branch| self.branches.is_of_its_own(branch))
+            .filter(|branch| !self.branches.shared.contains_key(*branch))
+    }
+
+    /// The newest commit of each teammate that others have too.
+    pub fn signed(&self, told: &Told) -> Vec<(String, String)> {
+        let mut tasks = self.tasks.clone();
+        name(&mut tasks, &told.mates);
+        let wrote = |task: &Task| {
+            let author = task.author.as_ref()?;
+            let mut own = task.commits.iter().rev();
+            own.find(|id| self.commits[*id].author == *author).cloned()
+        };
+        let is_shared = |task: &&Task| match &task.tip {
+            Some(tip) => self.branches.at(tip).is_some(),
+            None => true,
+        };
+        let mut newest: BTreeMap<String, (i64, String)> = BTreeMap::new();
+        for task in tasks.iter().filter(is_shared) {
+            let found = task.person.clone().zip(task.at.last()).zip(wrote(task));
+            if let Some(((person, at), commit)) = found {
+                let last = newest.entry(person).or_default();
+                *last = std::mem::take(last).max((*at, commit));
+            }
+        }
+        let newest = newest.into_iter();
+        newest.map(|(who, (_, commit))| (who, commit)).collect()
+    }
+
     fn end(&self, tasks: &mut Vec<Task>, fate: impl Fn(&str, &str) -> Fate) {
         let mut landed = Vec::new();
         tasks.retain_mut(|task| {
@@ -234,9 +279,14 @@ impl History {
         }
     }
 
-    pub fn with(&self, told: &Told, fate: impl Fn(&str, &str) -> Fate) -> Work {
+    pub fn with(&self, told: &Told, pulls: &Pulls, place: &str) -> Work {
+        let waiting = |branch: &str, tip: &str| Waiting {
+            place: place.to_string(),
+            branch: branch.to_string(),
+            tip: tip.to_string(),
+        };
         let mut tasks = self.tasks.clone();
-        self.end(&mut tasks, fate);
+        self.end(&mut tasks, |branch, tip| pulls.fate(&waiting(branch, tip)));
         let mut mates = told.mates.clone();
         for job in mates.iter_mut().flat_map(|mate| &mut mate.records.work) {
             if let Some(tip) = self.branches.shared.get(&job.branch) {
@@ -248,6 +298,31 @@ impl History {
         for mate in &mates {
             tell(&mut tasks, &mate.records, Some(&mate.name), self.since);
         }
+        for task in tasks.iter_mut().filter(|task| task.state == State::Open) {
+            let tip = task.tip.clone().unwrap_or_default();
+            if let Some(branch) = self.branches.at(&tip) {
+                task.branch = branch.to_string();
+            }
+            let tip = self.branches.shared.get(&task.branch);
+            let tip = tip.map(String::as_str).unwrap_or_default();
+            if self.branches.is_of_its_own(&task.branch) {
+                task.pull = pulls.pull(&waiting(&task.branch, tip)).cloned();
+            } else {
+                task.branch.clear();
+            }
+        }
+        for failure in pulls.failures(place) {
+            let is_its_own = |task: &&mut Task| {
+                let landed = task.landed.as_ref();
+                let landed = landed.and_then(|id| self.commits[id].number());
+                let number = landed.or(task.pull.as_ref().map(|pull| pull.number));
+                number == Some(failure.number) || task.commits.contains(&failure.commit)
+            };
+            if let Some(task) = tasks.iter_mut().find(is_its_own) {
+                task.failures.push((failure.at, failure.names.clone()));
+            }
+        }
+        join(&mut tasks);
         let mut work = done(tasks, &self.commits, self.since);
         let ends = work.tasks.iter().filter_map(|task| task.parts.last());
         let last = ends.map(|(_, to)| *to).fold(self.year.last, i64::max);
@@ -305,6 +380,7 @@ fn signer(signatures: &str) -> Option<&'static str> {
 
 #[derive(Default)]
 struct Branches {
+    main_name: String,
     /// Either may be ahead.
     main: Vec<String>,
     others: Vec<String>,
@@ -313,6 +389,10 @@ struct Branches {
 }
 
 impl Branches {
+    fn is_of_its_own(&self, branch: &str) -> bool {
+        !branch.is_empty() && branch != self.main_name
+    }
+
     fn at(&self, tip: &str) -> Option<&str> {
         let mut named = self.shared.iter().filter(|(_, id)| *id == tip);
         named.next().map(|(name, _)| name.as_str())
@@ -341,7 +421,7 @@ impl Branches {
                 .or_else(|| name.strip_prefix("refs/remotes/origin/"))
                 == Some(branch)
         };
-        let main = named
+        let main_name = named
             .into_iter()
             .chain(["main", "master"])
             .find(|branch| heads.iter().any(|(name, _)| is(name, branch)))
@@ -352,7 +432,8 @@ impl Branches {
             })
             .unwrap_or_default();
         type Heads<'a> = Vec<&'a (&'a str, &'a str)>;
-        let (main, others): (Heads, Heads) = heads.iter().partition(|(name, _)| is(name, main));
+        let (main, others): (Heads, Heads) =
+            heads.iter().partition(|(name, _)| is(name, main_name));
         let ids = |list: Vec<&(&str, &str)>| list.iter().map(|(_, id)| id.to_string()).collect();
         let shared = others.iter().filter_map(|(name, id)| {
             let name = name.strip_prefix("refs/remotes/origin/")?;
@@ -360,6 +441,7 @@ impl Branches {
         });
         Branches {
             shared: shared.collect(),
+            main_name: main_name.to_string(),
             main: ids(main),
             others: ids(others),
             tags,
@@ -503,6 +585,10 @@ fn task(
             .unwrap_or_else(|| clean(&commits[first].subject)),
         state,
         agent: most(wrote.iter().map(|commit| commit.agent)).map(str::to_string),
+        agents: {
+            let agents: BTreeSet<&str> = wrote.iter().filter_map(|commit| commit.agent).collect();
+            agents.into_iter().map(str::to_string).collect()
+        },
         at,
         commits: mine.iter().map(|id| id.to_string()).collect(),
         author,
@@ -679,6 +765,7 @@ fn done(mut tasks: Vec<Task>, commits: &Commits, since: i64) -> Work {
         }
         work.tasks.push(Shown {
             agent: task.agent.clone(),
+            agents: task.agents.clone(),
             model: task.model.clone(),
             person: task.person.clone(),
             title: task.title.clone(),
@@ -688,6 +775,9 @@ fn done(mut tasks: Vec<Task>, commits: &Commits, since: i64) -> Work {
             parts: parts(&task.at),
             why: task.why.clone(),
             job: task.job.clone(),
+            same: task.same,
+            pull: task.pull.clone(),
+            failures: task.failures.clone(),
         });
     }
     work.log.sort_by_key(|entry| std::cmp::Reverse(entry.at));
@@ -819,6 +909,40 @@ fn tell(tasks: &mut Vec<Task>, told: &Records, person: Option<&str>, since: i64)
     }
 }
 
+/// Open work is one task when it is for the same issue or request, or on the same branch. Titles say
+/// too little: two people name the same work differently, and other work alike.
+fn join(tasks: &mut [Task]) {
+    let mut known: HashMap<String, usize> = HashMap::new();
+    for at in 0..tasks.len() {
+        tasks[at].same = at;
+        if tasks[at].state != State::Open {
+            continue;
+        }
+        let task = &tasks[at];
+        let issue = task.pull.as_ref().map_or(0, |pull| pull.issue);
+        let names = [
+            task.is_for.clone(),
+            match issue {
+                0 => String::new(),
+                issue => format!("#{issue}"),
+            },
+            match task.branch.as_str() {
+                "" => String::new(),
+                branch => format!("on {branch}"),
+            },
+        ];
+        for name in names.into_iter().filter(|name| !name.is_empty()) {
+            let (one, other) = (tasks[at].same, *known.entry(name).or_insert(at));
+            let (one, other) = (one, tasks[other].same);
+            for task in &mut tasks[..=at] {
+                if task.same == one || task.same == other {
+                    task.same = one.min(other);
+                }
+            }
+        }
+    }
+}
+
 fn say(task: &mut Task, job: &Job, told: &Records) {
     if !job.topic.is_empty() {
         task.topic = Some(job.topic.clone());
@@ -830,6 +954,13 @@ fn say(task: &mut Task, job: &Job, told: &Records) {
         task.model.clone_from(&job.model);
     }
     task.is_working = Some(job.state == Stage::Working);
+    if !job.agent.is_empty() && !task.agents.contains(&job.agent) {
+        task.agents.push(job.agent.clone());
+    }
+    task.branch.clone_from(&job.branch);
+    if let Some(is_for) = told.is_for.get(&job.id) {
+        task.is_for.clone_from(is_for);
+    }
     task.why = told.why(job).to_string();
     task.job = Some(job.id.clone());
 }
@@ -992,9 +1123,11 @@ mod tests {
             self.git(0, &["config", "user.email", "ada@example.com"]);
             let refs = git::refs(&self.0).unwrap();
             let is_shared = !told.mates.is_empty();
-            History::read(&self.0, &refs, is_shared, NOW)
-                .unwrap()
-                .with(&told, |_, _| Fate::Open)
+            History::read(&self.0, &refs, is_shared, NOW).unwrap().with(
+                &told,
+                &Pulls::default(),
+                "",
+            )
         }
     }
 
@@ -1127,6 +1260,7 @@ mod tests {
                 line: "The provider refuses it".to_string(),
                 ..Note::default()
             }],
+            ..Records::default()
         };
         let work = repo.read_with(Told {
             mine,
@@ -1143,6 +1277,29 @@ mod tests {
         );
         assert_eq!(work.tasks[1].is_working, Some(true));
         assert_eq!(work.tasks[2].why, "The provider refuses it");
+    }
+
+    #[test]
+    fn open_work_for_one_issue_or_on_one_branch_is_one_task_and_a_like_name_is_not_enough() {
+        let task = |title: &str, is_for: &str, issue: u64, branch: &str| Task {
+            title: title.to_string(),
+            is_for: is_for.to_string(),
+            branch: branch.to_string(),
+            pull: (issue != 0).then(|| Pull {
+                issue,
+                ..Pull::default()
+            }),
+            state: State::Open,
+            ..Task::default()
+        };
+        let mut tasks = [
+            task("Round down", "#12", 0, ""),
+            task("Test the total", "", 0, "round"),
+            task("Round down", "", 0, "other"),
+            task("Refunds", "", 12, "round"),
+        ];
+        join(&mut tasks);
+        assert_eq!(tasks.map(|task| task.same), [0, 0, 2, 0]);
     }
 
     #[test]
