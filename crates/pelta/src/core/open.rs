@@ -27,9 +27,7 @@ const MOST_LOOKED_INTO: usize = 10;
 const MOST_ALTERED: usize = 50;
 pub const PATCH: usize = 4_000;
 const NAME: usize = 200;
-const CHECKS: usize = 3;
 const PREFIX: &str = "pull-";
-const FAILED: &[&str] = &["failure", "timed_out", "cancelled", "action_required"];
 
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
 #[serde(default)]
@@ -326,46 +324,14 @@ impl Hub {
     }
 
     fn how_stands(&self, pull: &Pull) -> Result<Stands, String> {
-        let path = self.path(&format!("/pulls/{}", pull.number));
-        let how = self.asks("GET", &path, None)?;
-        let how = how["mergeable_state"].as_str().unwrap_or_default();
-        if how == "dirty" {
-            return Ok(Stands::Conflicts);
-        }
-        if how == "clean" && !pull.is_draft {
-            return Ok(Stands::Ready);
-        }
-        let checks = format!("/commits/{}/check-runs?per_page=100", pull.tip);
-        let checks = self.asks("GET", &self.path(&checks), None)?;
-        let checks = checks["check_runs"].as_array().into_iter().flatten();
-        let mut failed: Vec<String> = checks
-            .filter(|check| {
-                let how = check["conclusion"].as_str();
-                how.is_some_and(|how| FAILED.contains(&how))
-            })
-            .filter_map(|check| check["name"].as_str())
-            .map(|name| one_line(name, 60))
-            .collect();
-        if !failed.is_empty() {
-            failed.sort();
-            failed.dedup();
-            failed.truncate(CHECKS);
-            return Ok(Stands::ChecksFail(failed));
-        }
-        let reviews = self.asks("GET", &format!("{path}/reviews?per_page=100"), None)?;
-        let mut last = BTreeMap::new();
-        for review in reviews.as_array().into_iter().flatten() {
-            let state = review["state"].as_str().unwrap_or_default();
-            if ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].contains(&state) {
-                last.insert(review["user"]["login"].as_str(), state);
-            }
-        }
-        Ok(
-            match last.values().any(|state| *state == "CHANGES_REQUESTED") {
-                true => Stands::ChangesWanted,
-                false => Stands::Unknown,
-            },
-        )
+        let how = self.standing(pull.number, &pull.tip, pull.is_draft)?;
+        Ok(match how {
+            _ if how.conflicts => Stands::Conflicts,
+            _ if how.is_ready => Stands::Ready,
+            _ if !how.failed.is_empty() => Stands::ChecksFail(how.failed),
+            _ if how.wants_changes => Stands::ChangesWanted,
+            _ => Stands::Unknown,
+        })
     }
 }
 

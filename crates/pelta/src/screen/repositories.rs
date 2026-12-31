@@ -3,6 +3,7 @@ use super::work::{History, Work};
 use crate::core::checkout::Checkout;
 use crate::core::courier::on_github;
 use crate::core::desk::Desk;
+use crate::core::faces::{Faces, Person};
 use crate::core::issues::Issues;
 use crate::core::nearby::below;
 use crate::core::pulls::{Pulls, Waiting};
@@ -17,6 +18,7 @@ pub struct Repository<'a> {
     pub name: &'a str,
     pub work: &'a Work,
     pub told: &'a Told,
+    pub place: &'a str,
 }
 
 struct Read {
@@ -38,11 +40,13 @@ pub struct Repositories {
     found: Vec<(PathBuf, PathBuf)>,
     read: HashMap<PathBuf, Read>,
     pulls: Pulls,
+    pub faces: Faces,
 }
 
 impl Repositories {
-    pub fn learn(&mut self, pulls: Pulls) {
+    pub fn learn(&mut self, pulls: Pulls, faces: Faces) {
         self.pulls = pulls;
+        self.faces = faces;
         for read in self.read.values_mut() {
             read.tell(&self.pulls);
         }
@@ -50,12 +54,13 @@ impl Repositories {
 
     pub fn to_ask(&self, now: i64) -> (Pulls, Vec<Waiting>) {
         let of_each = self.read.values().filter_map(|read| {
-            let place = read.on_github.as_ref()?;
-            let desk = read.desk.as_ref();
-            let is_unwanted = desk.is_some_and(|desk| Issues::of(desk).wanted == Some(false));
-            let waiting = read.history.as_ref().filter(|_| !is_unwanted)?.waiting(now);
-            Some(waiting.into_iter().map(move |(branch, tip)| Waiting {
-                place: place.clone(),
+            let (place, history) = read.asked_about()?;
+            let elsewhere = history
+                .elsewhere(&read.told, now)
+                .map(|branch| (branch, ""));
+            let waiting = history.waiting(now).into_iter().chain(elsewhere);
+            Some(waiting.map(move |(branch, tip)| Waiting {
+                place: place.to_string(),
                 branch: branch.to_string(),
                 tip: tip.to_string(),
             }))
@@ -64,6 +69,32 @@ impl Repositories {
         waiting.sort();
         waiting.dedup();
         (self.pulls.clone(), self.pulls.due(waiting))
+    }
+
+    pub fn unseen(&self) -> Vec<Person> {
+        let mut people = Vec::new();
+        for read in self.read.values() {
+            let Some((place, history)) = read.asked_about().filter(|_| !read.told.mates.is_empty())
+            else {
+                continue;
+            };
+            // Without a commit that carries the name, whose picture it is would be a guess.
+            let mut signed: HashMap<String, String> =
+                history.signed(&read.told).into_iter().collect();
+            let mut person = |name: &str| Person {
+                place: place.to_string(),
+                name: name.to_string(),
+                commit: signed.remove(name).unwrap_or_default(),
+            };
+            people.push(person(""));
+            let mut mates: Vec<_> = read.told.mates.iter().collect();
+            mates.sort_by_key(|mate| {
+                std::cmp::Reverse(mate.records.work.iter().map(|job| job.at).max())
+            });
+            let mates = mates.into_iter().map(|mate| person(&mate.name));
+            people.extend(mates.filter(|one| !one.commit.is_empty()));
+        }
+        self.faces.due(people)
     }
 
     pub fn look(&mut self, folders: &[PathBuf], now: i64) {
@@ -137,6 +168,7 @@ impl Repositories {
                     name: &read.name,
                     work: &read.work,
                     told: &read.told,
+                    place: read.on_github.as_deref().unwrap_or_default(),
                 })
             })
             .collect()
@@ -171,15 +203,16 @@ impl Read {
 
     fn tell(&mut self, pulls: &Pulls) {
         if let Some(history) = &self.history {
-            self.work = history.with(&self.told, |branch, tip| {
-                let place = self.on_github.clone().unwrap_or_default();
-                pulls.fate(&Waiting {
-                    place,
-                    branch: branch.to_string(),
-                    tip: tip.to_string(),
-                })
-            });
+            let place = self.on_github.as_deref().unwrap_or_default();
+            self.work = history.with(&self.told, pulls, place);
         }
+    }
+
+    fn asked_about(&self) -> Option<(&str, &History)> {
+        let desk = self.desk.as_ref();
+        let is_unwanted = desk.is_some_and(|desk| Issues::of(desk).wanted == Some(false));
+        let history = self.history.as_ref().filter(|_| !is_unwanted)?;
+        Some((self.on_github.as_deref()?, history))
     }
 }
 
