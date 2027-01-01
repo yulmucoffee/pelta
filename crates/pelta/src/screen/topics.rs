@@ -88,6 +88,12 @@ impl Topics {
         }
     }
 
+    /// Up to 0.2.6 a title could go by a word in it, such as one about hiding versions under releases.
+    /// Steps of jobs were not asked for then, which tells what was sorted by it.
+    pub fn are_from_before(&self) -> bool {
+        self.asked > 0 && self.wholes.is_empty()
+    }
+
     pub fn is_due(&self, untold: &[Untold], unsaid: &Unsaid) -> bool {
         let least = if self.asked == 0 { FIRST } else { LEAST };
         let since = now() - self.asked;
@@ -203,8 +209,12 @@ fn question(untold: &[Untold], names: &[&str], unsaid: &Unsaid, tongue: Tongue) 
                 names.join(", ")
             ),
         };
+        let again = match untold.iter().any(|work| !work.topic.is_empty()) {
+            true => " A title that begins with a name in brackets is under that one now. Leave its number out, for it stays there, unless it is plainly about something else and was put there for a word in it.",
+            false => "",
+        };
         question.push_str(&format!(
-            "\nSort 1 to {} into the parts of the product that its owner would name: {parts} of them in all at most, and never one for nearly every title.{known} A new name is one to three plain words in {language}, never a folder, a file, a branch, or a kind of work such as \"fixes\". Every number goes under one name.\n\
+            "\nSort 1 to {} into the parts of the product that its owner would name: {parts} of them in all at most, and never one for nearly every title.{known} A new name is one to three plain words in {language}, never a folder, a file, a branch, or a kind of work such as \"fixes\". Every number goes under one name.{again}\n\
              One line for each part: the name, a colon, and its numbers with commas between.\n",
             untold.len()
         ));
@@ -237,13 +247,13 @@ fn question(untold: &[Untold], names: &[&str], unsaid: &Unsaid, tongue: Tongue) 
         ));
     }
     question.push('\n');
-    let titles = untold
-        .iter()
-        .map(|work| &work.title)
-        .chain(unsaid.all())
-        .chain(&unsaid.jobs);
-    for (at, title) in titles.enumerate() {
-        question.push_str(&format!("{} {}\n", at + 1, one_line(title, TITLE)));
+    let titles = untold.iter().map(|work| match work.topic.as_str() {
+        "" => work.title.clone(),
+        topic => format!("[{topic}] {}", work.title),
+    });
+    let others = unsaid.all().chain(&unsaid.jobs).cloned();
+    for (at, title) in titles.chain(others).enumerate() {
+        question.push_str(&format!("{} {}\n", at + 1, one_line(&title, TITLE)));
     }
     question
 }

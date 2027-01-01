@@ -78,12 +78,14 @@ pub struct Release {
     pub name: String,
 }
 
-/// Work of which nobody said what part of the project it is about.
+/// Work of which no agent said what part of the project it is about.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Untold {
     /// Its last commit, or its title where only its pull request is known here.
     pub known_by: String,
     pub title: String,
+    /// What it was sorted under before, if that is to be looked at once more.
+    pub topic: String,
 }
 
 /// What is written on the page, and may be in another language or too long for it. The newest first.
@@ -162,6 +164,8 @@ struct Task {
     tip: Option<String>,
     /// The commit it was begun on, while it has none of its own.
     begun_on: String,
+    /// Its topic is to be asked about once more.
+    is_sorted_anew: bool,
     /// What was merged into its branch, and when.
     took: Vec<(i64, String)>,
     ended: Option<String>,
@@ -413,6 +417,7 @@ impl History {
             let known_by = task.landed.iter().chain(&task.commits).chain([&task.title]);
             if let Some(topic) = topics.about(known_by) {
                 task.topic.clone_from(topic);
+                task.is_sorted_anew = topics.are_from_before();
             }
         }
         let mut hours = self.year.hours.clone();
@@ -898,10 +903,11 @@ fn done(
         let last = task.landed.as_ref().or(task.commits.last());
         let is_known_by_its_pull = task.pull.is_some() || task.is_only_a_pull();
         let last = last.or(is_known_by_its_pull.then_some(&task.title));
-        if let Some(known_by) = last.filter(|_| task.topic.is_empty()) {
+        if let Some(known_by) = last.filter(|_| task.topic.is_empty() || task.is_sorted_anew) {
             work.untold.push(Untold {
                 known_by: known_by.clone(),
                 title: task.title.clone(),
+                topic: task.topic.clone(),
             });
         }
         if last.is_some() && task.name.is_empty() {
@@ -1491,6 +1497,25 @@ mod tests {
                 ("Coupons", vec![])
             ]
         );
+    }
+
+    #[test]
+    fn what_was_sorted_before_steps_were_asked_for_is_asked_about_once_more() {
+        let repo = Repo::new("sorted");
+        repo.branch("a", "Prices", CLAUDE, &[90]);
+        repo.read();
+        let refs = git::refs(&repo.0).unwrap();
+        let history = History::read(&repo.0, &refs, false, NOW).unwrap();
+        let tip = history.tasks[0].commits[0].clone();
+        let mut kept = serde_json::json!({"asked": 1, "of": {tip: "Shop"}});
+        let mut asked = || {
+            let topics = serde_json::from_value(kept.clone()).unwrap();
+            kept["wholes"] = serde_json::json!({"Prices": ""});
+            let work = history.with(&Told::default(), &topics, &Pulls::default(), "");
+            assert_eq!(work.tasks[0].topic, "Shop");
+            work.untold.len()
+        };
+        assert_eq!((asked(), asked()), (1, 0));
     }
 
     #[test]
