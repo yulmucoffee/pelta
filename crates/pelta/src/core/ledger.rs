@@ -10,7 +10,7 @@ use super::team::is_number;
 use super::wire::{HandedOver, Progress};
 use super::work::{code_names, id_of, is_id, Check, Kind, Note, State, Work, MERGED};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 /// An agent that was closed in the middle of a turn never says that the turn is over.
@@ -64,6 +64,8 @@ pub struct Session {
     pub is_at_rest: bool,
     pub work: String,
     pub took_over: Option<TookOver>,
+    /// Since its person last spoke, or since it took over what another left off.
+    pub touched: BTreeSet<String>,
     pub told: Vec<String>,
     pub failed: Vec<Failed>,
     pub got_over: String,
@@ -75,7 +77,6 @@ pub struct TookOver {
     pub agent: String,
     pub model: String,
     pub session: String,
-    pub touched: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
@@ -211,9 +212,17 @@ impl Ledger {
             What::Prompted => {
                 if let Some(session) = self.sessions.get_mut(&line.session) {
                     session.got_over.clear();
+                    if session.took_over.is_none() {
+                        session.touched.clear();
+                    }
                 }
-                if let Some(work) = self.own(line) {
-                    work.goes_on(line.at);
+                match self.own(line) {
+                    Some(work) => work.goes_on(line.at),
+                    None => {
+                        if let Some(session) = self.sessions.get_mut(&line.session) {
+                            session.work.clear();
+                        }
+                    }
                 }
             }
             What::Touching(files) => self.touch(line, files),
@@ -245,7 +254,14 @@ impl Ledger {
                 with,
             } => {
                 self.part_ways(line, goal);
-                let work = self.begin(line);
+                let same = self.work.iter().rev().filter(|work| work.goal == *goal);
+                let known = same.map(|work| &work.topic).find(|topic| !topic.is_empty());
+                let known = known.filter(|_| !goal.is_empty()).cloned();
+                let is_of_it = |work: &Work| work.goal.is_empty() || work.goal == *goal;
+                let work = match self.just_landed(line).filter(|work| is_of_it(work)) {
+                    Some(landed) => landed,
+                    None => self.begin(line),
+                };
                 work.is_across |= is_across;
                 // Something else is not done together because what came before it was.
                 if !with.is_empty() || (!goal.is_empty() && work.goal != *goal) {
@@ -258,6 +274,8 @@ impl Ledger {
                 }
                 if !topic.is_empty() {
                     work.topic.clone_from(topic);
+                } else if let Some(known) = known.filter(|_| work.topic.is_empty()) {
+                    work.topic = known;
                 }
                 if let Some(blocked) = blocked {
                     work.blocked.clone_from(blocked);
@@ -276,7 +294,10 @@ impl Ledger {
                     .map_or(String::new(), |session| session.got_over.clone());
                 let undone = self.undone_by(&line.session);
                 // A rule is often said before anything is changed. What it bears on comes after.
-                let work = self.begin(line);
+                let work = match self.just_landed(line) {
+                    Some(landed) => landed,
+                    None => self.begin(line),
+                };
                 let touched = match work.touched.is_empty() {
                     true => undone,
                     false => work.touched.keys().cloned().collect(),
@@ -441,6 +462,10 @@ impl Ledger {
 
     fn take_on(&mut self, line: &Line, id: &str) {
         self.take(line, id);
+        if let Some(work) = self.own(line) {
+            // What it then says is the same work in its own words.
+            work.said = line.at;
+        }
         if let Some(session) = self.sessions.get_mut(&line.session) {
             session.took_over = None;
         }
@@ -455,6 +480,14 @@ impl Ledger {
         }
     }
 
+    /// What this session did last that is over, under its name.
+    pub fn done_by(&self, session: &str) -> Option<&Work> {
+        let mut work = self.work.iter().rev();
+        work.find(|work| {
+            work.session == session && work.state == State::Done && !work.goal.is_empty()
+        })
+    }
+
     /// The files of the change this session took back last. Why is mostly said after it is gone.
     fn undone_by(&self, session: &str) -> Vec<String> {
         let mut work = self.work.iter().rev();
@@ -467,6 +500,13 @@ impl Ledger {
         self.work
             .iter_mut()
             .find(|work| work.id == id && work.is_on(&line.session))
+    }
+
+    /// An agent may change, check and commit in one command, and only then say what it was for.
+    fn just_landed(&mut self, line: &Line) -> Option<&mut Work> {
+        let id = &self.sessions.get(&line.session)?.work;
+        let mut work = self.work.iter_mut();
+        work.find(|work| work.id == *id && work.state == State::Done)
     }
 
     fn begin(&mut self, line: &Line) -> &mut Work {
@@ -543,9 +583,7 @@ impl Ledger {
         let Some(session) = self.sessions.get_mut(&line.session) else {
             return;
         };
-        if let Some(took_over) = &mut session.took_over {
-            took_over.touched.extend(files.iter().cloned());
-        }
+        session.touched.extend(files.iter().cloned());
         for failed in &mut session.failed {
             for file in files {
                 match is_a_test(file) {
@@ -573,7 +611,6 @@ impl Ledger {
             agent: work.agent.clone(),
             model: work.model.clone(),
             session: work.session.clone(),
-            touched: Vec::new(),
         };
         let was_left_off = work.state == State::Yours;
         for (file, since) in begun.iter().flatten() {
@@ -593,36 +630,54 @@ impl Ledger {
         let session = self.sessions.entry(line.session.clone()).or_default();
         let before_it = std::mem::replace(&mut session.work, id.to_string());
         session.took_over = was_left_off.then_some(before);
+        session.touched.clear();
         if begun.is_some() {
             self.work.retain(|work| work.id != before_it);
         }
         self.begin(line);
     }
 
-    /// A session that changed a file of work left off was taken to carry it on. A goal of its own
-    /// says that it does not: the work goes back, and this session begins its own.
+    /// A session is taken to carry on what it took over, or what it was at when its person last spoke.
+    /// Another goal says that it does not: that work goes back, and what was changed since is of another.
+    /// Said again before its person spoke, it is the same goal in better words.
     fn part_ways(&mut self, line: &Line, goal: &str) {
-        let is_another = self
-            .own(line)
-            .is_some_and(|work| !goal.is_empty() && !work.goal.is_empty() && work.goal != goal);
-        let took_over = self
-            .sessions
-            .get_mut(&line.session)
-            .and_then(|session| session.took_over.take())
-            .filter(|_| is_another);
-        let Some(before) = took_over else {
+        let Some(session) = self.sessions.get_mut(&line.session) else {
             return;
         };
-        if let Some(work) = self.own(line) {
-            work.agent = before.agent;
-            work.model = before.model;
-            work.session = before.session;
-            work.state = State::Yours;
+        let took_over = session.took_over.take();
+        let touched = session.touched.clone();
+        let Some(work) = self.own(line) else {
+            return;
+        };
+        let is_another = !goal.is_empty() && !work.goal.is_empty() && work.goal != goal;
+        if !is_another || (took_over.is_none() && work.resumed <= work.said) {
+            return;
         }
+        work.state = State::Yours;
+        work.at = work.resumed;
+        match took_over {
+            Some(before) => {
+                work.agent = before.agent;
+                work.model = before.model;
+                work.session = before.session;
+            }
+            None => {
+                let resumed = work.resumed;
+                let is_of_it =
+                    |file: &String, since: &mut i64| *since < resumed || !touched.contains(file);
+                work.files.retain(is_of_it);
+                work.touched.retain(is_of_it);
+            }
+        }
+        let back_to = self.work.iter().find(|work| {
+            work.is_on(&line.session) && work.goal == goal && work.folder == line.folder
+        });
+        let back_to = back_to.map_or(String::new(), |work| work.id.clone());
         if let Some(session) = self.sessions.get_mut(&line.session) {
-            session.work.clear();
+            session.work = back_to;
         }
-        self.mark(line, &before.touched);
+        let touched: Vec<String> = touched.into_iter().collect();
+        self.mark(line, &touched);
     }
 
     fn ran(&mut self, line: &Line, command: &str, passed: bool, error: &str) {
@@ -749,6 +804,33 @@ mod tests {
                 "Log payments, b, Working, pay.ts"
             ]
         );
+    }
+
+    #[test]
+    fn what_is_asked_for_next_is_work_of_its_own_and_refining_is_not() {
+        let mut lines = vec![
+            ("a", 1, touching("pay.ts")),
+            ("a", 2, goal("Round refunds")),
+            ("a", 2, goal("Round refunds down")),
+            ("a", 3, What::Ended(String::new())),
+            ("a", 4, What::Prompted),
+            ("a", 5, touching("pay.ts")),
+        ];
+        assert_eq!(
+            told(&ledger(&lines)),
+            ["Round refunds down, a, Working, pay.ts"]
+        );
+        lines.push(("a", 5, touching("log.ts")));
+        lines.push(("a", 6, goal("Log payments")));
+        let two = |first: &str, second: &str| {
+            let first = format!("Round refunds down, a, {first}, pay.ts");
+            [first, format!("Log payments, a, {second}, log.ts pay.ts")]
+        };
+        assert_eq!(told(&ledger(&lines)), two("Yours", "Working"));
+        lines.push(("a", 7, What::Ended(String::new())));
+        lines.push(("a", 8, What::Prompted));
+        lines.push(("a", 9, goal("Round refunds down")));
+        assert_eq!(told(&ledger(&lines)), two("Working", "Yours"));
     }
 
     /// A hook and the command it lets through each write what was said.

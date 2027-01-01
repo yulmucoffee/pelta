@@ -95,7 +95,7 @@ impl<'a> Hook<'a> {
                 Some(said) => return Some(said),
                 None => Vec::new(),
             },
-            Moment::Editing { files, text } => self.editing(&files, text),
+            Moment::Editing { files, text } => self.editing(&files, text, now()),
             Moment::Reading(file) => self.reading(file).unwrap_or_default(),
             Moment::Ran {
                 line,
@@ -173,7 +173,7 @@ impl<'a> Hook<'a> {
         session.is_some_and(|session| session.told.iter().any(|told| told == key))
     }
 
-    fn editing(&self, files: &[&str], text: &str) -> Vec<Word> {
+    fn editing(&self, files: &[&str], text: &str, at: i64) -> Vec<Word> {
         let mut all = Vec::new();
         for (checkout, names) in by_checkout(self.cwd, files) {
             let Some(desk) = Desk::of(&checkout) else {
@@ -181,6 +181,7 @@ impl<'a> Hook<'a> {
             };
             let mut ledger = desk.ledger();
             let mut line = self.line(Some(&checkout), What::Touching(names.clone()));
+            line.at = at;
             let mut words = self.begun_by_teammates(&desk, &ledger);
             words.extend(self.held(&ledger, &checkout, &names));
             words.extend(self.held_by_teammates(&desk, &ledger, &names));
@@ -408,7 +409,9 @@ impl<'a> Hook<'a> {
             .map(|name| checkout.folder.join(name))
             .collect();
         let paths: Vec<&str> = paths.iter().filter_map(|path| path.to_str()).collect();
-        self.editing(&paths, command)
+        // The same command may have committed it.
+        let began = now() - took.as_millis().div_ceil(1000) as i64;
+        self.editing(&paths, command, began)
     }
 
     fn ran(&self, command: &str, failed: bool, output: &str, took: Duration) -> Option<Vec<Word>> {
