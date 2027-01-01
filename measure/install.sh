@@ -14,7 +14,7 @@ case "$(uname -s)" in
     from="file:///$(cygpath -m "$work/release")"
     ;;
   *)
-    for target in aarch64-apple-darwin x86_64-apple-darwin x86_64-unknown-linux-musl; do
+    for target in aarch64-apple-darwin x86_64-apple-darwin x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
       tar -czf "$work/release/pelta-$target.tar.gz" pelta
     done
     from="file://$work/release"
