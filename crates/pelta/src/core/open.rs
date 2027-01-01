@@ -69,6 +69,7 @@ pub struct Pull {
     pub landed: String,
     pub began: i64,
     /// When its commits were made. It is opened only once there is something to show.
+    #[serde(rename = "made")]
     pub worked: Vec<Made>,
     /// When the checks of what it ended with had all passed.
     pub passed_at: i64,
@@ -83,6 +84,9 @@ pub struct Pull {
 pub struct Made {
     pub at: i64,
     pub title: String,
+    /// The commit that was merged into the branch with it, if it is a merge.
+    #[serde(default)]
+    pub took: String,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
@@ -459,6 +463,10 @@ impl Hub {
             Some(Made {
                 at: time(&one["commit"]["committer"]["date"])?,
                 title: one_line(subject.lines().next().unwrap_or_default(), GOAL),
+                took: one["parents"][1]["sha"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
             })
         });
         made.collect()
