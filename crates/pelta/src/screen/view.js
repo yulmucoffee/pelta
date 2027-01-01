@@ -78,7 +78,7 @@ const SVG = 'http://www.w3.org/2000/svg';
 /** Where now stands, and how far after it stands what comes next. */
 const NOW_AT = 0.76, NEXT = 72, NEXT_ROOM = 218;
 const SHORTEST = 3, BESIDE = 13;
-const BEND = [24, 96], LEAST_BEND = 24, FAR = 100;
+const BEND = [24, 42], FAR = 200, FAR_BY_TOPIC = 100;
 const YEARS = 12, ENTRIES = 8, CHIPS = 3;
 const TITLE = 20, GAP = 32, APART = 64;
 const STILL = 160;
@@ -228,7 +228,7 @@ function arrange(span = state.span) {
   }
   at.set('end', { y: y + GAP, o: 1 });
   const stopped = isYear ? [] : tasks.filter((task) => task.place === 'stopped' && task.state === 'open' && isChosen(task)).sort((a, b) => b.last - a.last);
-  Object.assign(scene, { opened, at, rows, items, stopped, empty: !rows.length });
+  Object.assign(scene, { opened, at, rows, items, stopped, begun: begunFrom(items), empty: !rows.length });
 }
 /** Lines that changed their place or what is on them. */
 const layout = () => JSON.stringify([...scene.at].map(([key, { y }]) => [key, y]));
@@ -303,21 +303,22 @@ function under(row) {
 const isSeen = (x) => x >= -1 && x <= widthOf() + 1;
 const canMove = () => state.span !== YEAR;
 
-const isFrom = (one, before) => { for (let at = one.from; at; at = at.from) if (at === before) return true; return false; };
+const isFrom = (one, before) => { for (let at = scene.begun.get(one)?.from; at; at = scene.begun.get(at)?.from) if (at === before) return true; return false; };
 const firstMark = (one) => X(Math.min(one.end, ...one.marks.map(({ at }) => at)));
 /** How a line comes from the one it was begun from: straight on, or in one bend that crosses nothing. */
 function bendOf(one, others) {
-  const { from } = one, { y } = seen.at.get(one.id), x = X(one.start), right = X(one.end), gap = one.start - one.left;
+  const { from, left } = scene.begun.get(one) || {}, { y } = seen.at.get(one.id), x = X(one.start), right = X(one.end), gap = one.start - left;
   if (!from || gap > DAY || from.topic !== one.topic) return null;
-  const began = X(one.left), a = seen.at.get(from.id), isRest = gap > REST, onLine = (other, low, high) => other !== one && other !== from && X(other.start) < high && X(other.end) > low;
+  const began = X(left), a = seen.at.get(from.id), isRest = gap > REST, onLine = (other, low, high) => other !== one && other !== from && X(other.start) < high && X(other.end) > low;
   if (!a || Math.abs(a.y - y) < 1) return null;
-  const start = Math.max(began + BESIDE, x - clamp(Math.abs(a.y - y) * 1.3, ...BEND)), wide = Math.min(clamp(Math.abs(a.y - y) * 1.3, ...BEND), right - start - 2);
-  if (Math.abs(a.y - y) > FAR || wide < LEAST_BEND || (one.tasks && start + wide > firstMark(one))) return null;
+  const start = Math.max(began + BESIDE, x - BEND[1]), wide = Math.min(clamp(x - start, ...BEND), right - start - 2);
+  if (Math.abs(a.y - y) > (isByTopic(seen.span) ? FAR_BY_TOPIC : FAR) || wide < BEND[0] || (one.tasks && start + wide > firstMark(one))) return null;
   const between = others.filter((other) => { const at = seen.at.get(other.id).y; return at > Math.min(a.y, y) + 1 && at < Math.max(a.y, y) - 1; });
-  if (between.some((other) => onLine(other, start, start + wide / 2))) return null;
+  // Those that left the same line bend alike, so that one that goes farther is never on the others.
+  if (between.some((other) => onLine(other, start, start + wide) && (scene.begun.get(other)?.from !== from || X(other.start) < x))) return null;
   const taken = others.filter((other) => Math.abs(seen.at.get(other.id).y - a.y) < 1 && onLine(other, began + 1, start));
   if (!taken.every((other) => isFrom(other, from))) return null;
-  return { from: start, straight: !taken.length && from.end <= one.left && [began, start], bend: [start, start + wide], y: a.y, isRest };
+  return { from: start, straight: !taken.length && from.end <= left && [began, start], bend: [start, start + wide], y: a.y, isRest };
 }
 
 /** A rest shorter than this would only make a line look torn, and work shorter than `STUB` could not be seen. */
@@ -342,7 +343,7 @@ function pathsOf(one) {
   const parts = solid(one.parts), start = Math.max(X(one.start), inner), last = parts.at(-1);
   if (last && end - last[1] < CRUMB) last[1] = Math.max(last[1], end);
   if (parts.length && !join && !one.year) parts[0][0] = Math.min(parts[0][0], firstMark(one) - STUB);
-  if (join?.straight) across('before', ...join.straight, join.y ?? y, join.isRest);
+  if (join?.straight) across('before', ...join.straight, join.y, join.straight[1] - join.straight[0] >= CRUMB);
   if (start < end) across('rest', start, end, y, true);
   if (join?.bend && inner > -60 && join.bend[0] < wide + 60) {
     const [from, to] = join.bend, middle = (from + to) / 2;
