@@ -27,8 +27,8 @@ function tasksOf(project, now) {
     const live = (state === 'open' || state === 'direct') && (task.working || now - last <= LIVE);
     const parts = live ? [...task.parts.slice(0, -1), [task.parts.at(-1)[0], now]] : task.parts;
     const job = task.of && (task.person ? mates.get(task.person) : project.told).work.find((some) => some.id === task.of);
-    const marks = [...task.failures.map(([at, names]) => ({ at, kind: 'fail', label: T.step('fail').label, text: T.checks(names.join(', ')) })), ...(releases.get(n) || []).map(({ at, name }) => ({ at, kind: 'ship', label: T.release(name), text: T.release(name) }))];
-    const steps = task.steps.map(([at, kind, what]) => ({ at, kind, ...T.step(kind, what) }));
+    const marks = [...task.failures.map(([at, names]) => ({ at, kind: 'fail', text: T.checks(names.join(', ')) })), ...(releases.get(n) || []).map(({ at, name }) => ({ at, kind: 'ship', text: T.release(name) }))];
+    const steps = task.steps.map(([at, kind, what]) => ({ at, kind, text: T.step(kind, what) }));
     return [{ ...task, n, job, parts, marks, steps, tone: task.person ? `person ${task.person}` : task.agent, people: [task.person || ''], project, state, last, live, start: parts[0][0] }];
   });
 }
@@ -58,7 +58,7 @@ function joined(tasks) {
 function placed(task, now) {
   const isDropped = task.state === 'dropped' || task.state === 'reverted';
   if (isDropped || task.state === 'merged' || (task.state === 'direct' && !task.live)) {
-    const mark = { at: task.last, kind: isDropped ? 'drop' : 'done', label: T.work[task.state], text: [T.work[task.state], task.why].filter(Boolean).join('\n') };
+    const mark = { at: task.last, kind: isDropped ? 'drop' : 'done', text: [T.work[task.state], task.why].filter(Boolean).join('\n') };
     return { ...task, place: 'done', end: task.last, marks: task.state === 'direct' ? task.marks : [...task.marks, mark] };
   }
   if (needsMe(task)) return { ...task, place: 'asks', asks: true, end: now };

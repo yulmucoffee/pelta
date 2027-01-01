@@ -80,7 +80,7 @@ const NOW_AT = 0.76, NEXT = 72, NEXT_ROOM = 218;
 const SHORTEST = 3, BESIDE = 13;
 const BEND = [24, 96], LEAST_BEND = 24, FAR = 100;
 const YEARS = 12, ENTRIES = 8, CHIPS = 3;
-const TITLE = 20, GAP = 32, CLOSE_GAP = 46, APART = 64;
+const TITLE = 20, GAP = 32, APART = 64;
 const STILL = 160;
 const EDGE = 16;
 /** `open` is the folder of a project. */
@@ -222,7 +222,7 @@ function arrange(span = state.span) {
       // One that was worked in on the same day keeps its name, so that less moves while the timeline does.
       if (!own.length && (span > TODAY || !all.some(({ parts }) => parts.some(([from, to]) => to > day && from < end)))) continue;
       if (!opened) put({ key: `head ${project.folder}`, head: project, isQuiet: !own.length }, !before ? TITLE : before.length || own.length ? APART : GAP);
-      own.forEach((line, n) => put(line, !n ? (opened ? TITLE : GAP) : isClose(span) ? CLOSE_GAP : GAP));
+      own.forEach((line, n) => put(line, !n && opened ? TITLE : GAP));
       before = own;
     }
   }
@@ -355,9 +355,6 @@ function pathsOf(one) {
 const RANK = { ship: 6, done: 5, drop: 4, fail: 3, pass: 2, commit: 1, edit: 0 };
 /** A topic goes on for days, and between marks side by side its line would not be seen. */
 const CLEAR = 22, CLEAR_BY_TOPIC = 64;
-/** As much as is written under a mark. */
-const SAID = 250;
-const lengthOf = (label) => [...label].reduce((sum, letter) => sum + (letter > '\u1100' ? 11 : 7), 0);
 /** Where a line reaches now, how it stands says more than any mark. Of marks in one place, one stands for them: that of what is named, or else the one that says the most. */
 function marksOf(items, named, heads) {
   const kept = [];
@@ -365,18 +362,7 @@ function marksOf(items, named, heads) {
   for (const mark of all.sort((a, b) => named.has(b.one) - named.has(a.one) || (b.kind === 'ship') - (a.kind === 'ship') || (b.at === b.one.end) - (a.at === a.one.end) || RANK[b.kind] - RANK[a.kind] || b.at - a.at)) {
     if (isSeen(mark.x) && ![...heads, ...kept].some((other) => Math.abs(other.x - mark.x) < (isByTopic(seen.span) && other.kind ? CLEAR_BY_TOPIC : CLEAR) && Math.abs(other.y - mark.y) < 12)) kept.push(mark);
   }
-  return isClose(seen.span) ? labelled(kept) : kept;
-}
-/** What is written stands under the middle of its mark, or beside the upright line where that would cross it, unless it runs into what is written of a later one. */
-function labelled(marks) {
-  const taken = [], end = Math.min(X(scene.now), widthOf()), line = isPointing() ? headX() : null;
-  return marks.toSorted((a, b) => b.x - a.x).map((mark) => {
-    const wide = Math.min(lengthOf(mark.label), SAID), middle = clamp(mark.x - wide / 2, -20, end - wide - 8), isCrossed = line !== null && middle < line + 8 && middle + wide > line - 8;
-    const left = isCrossed ? (mark.x < line ? line - 8 - wide : line + 8) : middle, right = left + wide;
-    if (!wide || taken.some((other) => other.y === mark.y && other.left < right + 12 && other.right > left - 12)) return mark;
-    taken.push({ y: mark.y, left, right });
-    return { ...mark, said: { wide, by: left + wide / 2 - mark.x } };
-  });
+  return kept;
 }
 
 /** What is to be done next with a task, for the column after now. */
@@ -403,11 +389,9 @@ function draw() {
   const isNow = !isPointing(), open = items.filter((one) => !one.year && one.end === scene.now), heads = roomFor(0) ? open.map(({ id }) => ({ x: nowLine, y: at.get(id).y })) : [];
   const ends = new Map();
   for (const one of items) { const { y } = at.get(one.id); ends.set(y, Math.max(ends.get(y) ?? 0, one.end)); }
-  keep($('marks'), marksOf(items, named, heads).map((mark) => ({ ...mark, key: `${mark.one.id} ${mark.kind} ${mark.at}` })), (mark) => h('div', {}, mark.kind === 'ship' && icon('ship'), h('i'), icon('done'), h('small')), (el, { one, at: then, kind, label, said, x, y }) => {
+  keep($('marks'), marksOf(items, named, heads).map((mark) => ({ ...mark, key: `${mark.one.id} ${mark.kind} ${mark.at}` })), (mark) => h('div', {}, mark.kind === 'ship' && icon('ship'), h('i'), icon('done')), (el, { one, at: then, kind, x, y }) => {
     const isOver = kind === 'done' && then === ends.get(y);
     el.className = `mark ${kind}${isOver ? ' over' : ''}`;
-    el.lastChild.textContent = said ? label : '';
-    el.lastChild.style.cssText = said ? `max-width:${said.wide}px;margin-left:${2 * said.by}px` : '';
     el.style.cssText = `left:${x}px;top:${y}px;opacity:${at.get(one.id).o};color:${isOver ? TONES.over : TONES[kind] || colorOf(one.tone)}`;
     el.style.setProperty('--dim-by', dim(one));
   });
@@ -752,7 +736,7 @@ function hoverAt(event) {
   if (one.year) return { id: one.id, x, y, one, text: `${monthDay(one.start)}–${monthDay(one.last)}`, time: '' };
   const some = one.tasks ? one.tasks.filter((task) => x >= X(task.start) - 8 && x <= X(task.end) + 8) : [one], marks = marksIn(one).filter((mark) => Math.abs(X(mark.at) - x) <= 13);
   const titles = some.slice(0, MANY).map((task) => task.title), more = some.length > MANY ? T.fold(some.length - MANY) : '';
-  return { id: one.id, x, y, one, text: [...titles, more, ...(one.tasks ? [] : [troublesOf(one.works || [one]), ...marks.map(({ text }) => text)])].filter(Boolean).join('\n'), time: some.length ? (some.some((task) => task.end === scene.now) ? T.since(when(Math.min(...some.map((task) => task.start)))) : range(Math.min(...some.map((task) => task.start)), Math.max(...some.map((task) => task.end)))) : '' };
+  return { id: one.id, x, y, one, text: [...titles, more, !one.tasks && troublesOf(one.works || [one]), ...(one.tasks && !isClose(seen.span) ? [] : marks.map(({ text }) => text))].filter(Boolean).join('\n'), time: some.length ? (some.some((task) => task.end === scene.now) ? T.since(when(Math.min(...some.map((task) => task.start)))) : range(Math.min(...some.map((task) => task.start)), Math.max(...some.map((task) => task.end)))) : '' };
 }
 const MANY = 6;
 function hover(found) {
