@@ -95,6 +95,22 @@ pub fn merges(cwd: &Path, since: i64) -> Option<String> {
     )
 }
 
+pub fn messages_with(cwd: &Path, since: i64, words: &str) -> Option<String> {
+    text(
+        cwd,
+        &[
+            "log",
+            "--branches",
+            "--remotes",
+            MOST,
+            &format!("--since={since}"),
+            "--fixed-strings",
+            &format!("--grep={words}"),
+            "--format=%x01%H%n%b",
+        ],
+    )
+}
+
 pub fn changes(cwd: &Path, since: i64) -> Option<String> {
     text(
         cwd,

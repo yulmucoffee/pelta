@@ -11,6 +11,7 @@ mod repositories;
 mod settings;
 mod told;
 mod topics;
+mod whole;
 mod work;
 
 use crate::core::desk::{self, now};

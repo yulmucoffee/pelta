@@ -14,6 +14,9 @@ pub trait Agent: Sync {
     fn begins_branches_with(&self) -> Option<&'static str> {
         None
     }
+    fn names_conversations_by(&self) -> Option<&'static str> {
+        None
+    }
     fn signs_pulls_with(&self) -> Option<&'static str> {
         None
     }

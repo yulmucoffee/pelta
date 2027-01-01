@@ -112,9 +112,9 @@ const turnOf = ({ live, place }) => (live ? 0 : place === 'done' ? 2 : 1);
 /** A line for each task, by the parts of the project. It is one task whoever went on with it, in however many pull requests, and also when one was closed for another of the same name. */
 function taskLines(project, tasks) {
   const begunAgain = new Set(tasks.filter(({ state }) => state === 'dropped').map(({ title }) => title));
-  const lines = [...Map.groupBy(tasks, ({ n, job, whole, title }) => job?.id ?? (whole || (begunAgain.has(title) ? title : n))).values()].map((some) => {
-    const last = latest(some), isOne = some.every(({ n }) => n === last.n), key = `task ${last.id}`;
-    return { ...(isOne ? { key, items: some, of: last } : oneTask(lineOf(project, key, last.whole || last.title, last.topic, some))), place: turnOf(last), last: last.last };
+  const lines = [...Map.groupBy(tasks, ({ n, job, whole, title }) => (whole !== null ? `whole ${whole}` : job?.id ?? (begunAgain.has(title) ? title : n))).values()].map((some) => {
+    const last = latest(some), first = some.find(({ n }) => n === last.whole) || last, isOne = some.every(({ n }) => n === last.n), key = `task ${last.id}`;
+    return { ...(isOne ? { key, items: some, of: last } : oneTask(lineOf(project, key, first.title, last.topic, some))), place: turnOf(last), last: last.last };
   });
   const least = (some, of) => Math.min(...some.map(of)), byTopic = [...Map.groupBy(lines, ({ of }) => of.topic)];
   const inOrder = byTopic.sort(([a, some], [b, others]) => !a - !b || least(some, ({ place }) => place) - least(others, ({ place }) => place) || least(some, ({ last }) => -last) - least(others, ({ last }) => -last));
