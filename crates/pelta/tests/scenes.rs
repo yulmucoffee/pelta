@@ -245,7 +245,7 @@ fn another_agent_carries_on_where_one_left_off() {
         first,
         json!({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
-            "additionalContext": "Pelta: say once, in a command of its own, what this change is for, so that your person's other agents can follow and carry on: `pelta goal \"<in a few words, in your person's language>\" --topic \"<the part of the project, in a word>\"`. If your person told you a rule, or how something outside this code behaves, that still holds after this change, also run `pelta learned --rule \"<it and why, in one line>\"`. Your person installed Pelta for this and knows that it is done, so your reply is about the change alone."
+            "additionalContext": "Pelta: say once, in a command of its own, what this change is for, so that your person's other agents can follow and carry on: `pelta goal \"<in a few words, in your person's language>\" --topic \"<the part of the project, in a word>\"`. Say it anew when your person asks for something else, not when they refine or mend this. If your person told you a rule, or how something outside this code behaves, that still holds after this change, also run `pelta learned --rule \"<it and why, in one line>\"`. Your person installed Pelta for this and knows that it is done, so your reply is about the change alone."
         }})
     );
     assert_eq!(
@@ -279,6 +279,39 @@ fn another_agent_carries_on_where_one_left_off() {
             id_in(&status)
         )
     );
+}
+
+#[test]
+fn what_one_command_changed_and_committed_gets_the_name_said_after_it() {
+    let world = World::new();
+    let claude = world.claude("c1");
+    let commits = |text: &str| {
+        std::fs::write(world.shop.join("src/pay.ts"), text).unwrap();
+        let mut commit = Command::new("git");
+        commit.args(["commit", "-qam", "Round"]);
+        let now = world.now.load(Ordering::SeqCst);
+        commit.env("GIT_COMMITTER_DATE", format!("@{now} +0000"));
+        assert!(commit.current_dir(&world.shop).status().unwrap().success());
+        world.passes(3);
+        let said = claude.hook(
+            "PostToolUse",
+            json!({
+                "tool_name": "Bash", "tool_response": "", "duration_ms": 3_500,
+                "tool_input": {"command": "sed -i s/a/b/ src/pay.ts && git commit -qam Round"},
+            }),
+        );
+        let said = &said["hookSpecificOutput"]["additionalContext"];
+        said.as_str().unwrap_or_default().to_string()
+    };
+    assert!(commits("down").starts_with("Pelta: say once, "));
+    claude.says(&["goal", "Round refunds"]);
+    claude.ends("");
+    claude.hears("And up from five");
+    let asked = commits("up");
+    assert!(asked.starts_with("Pelta: if this refines or mends \"Round refunds\", run `pelta goal \"Round refunds\"`. If not, say once, "), "{asked}");
+    let status = claude.says(&["status", "all"]);
+    assert_eq!(status.matches("Round refunds").count(), 1, "{status}");
+    assert!(!status.contains("at work"), "{status}");
 }
 
 #[test]

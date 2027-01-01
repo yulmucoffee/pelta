@@ -652,7 +652,9 @@ pub fn issues(cwd: &Path, is_on: bool) -> Outcome {
 fn is_in(ledger: &Ledger, session: &str, said: &What) -> bool {
     match said {
         What::Goal { .. } => ledger
-            .work_of(session)
+            .sessions
+            .get(session)
+            .and_then(|session| ledger.find(&session.work))
             .is_some_and(|work| now() - work.at < 60),
         What::Learned { id, .. } => ledger.notes.iter().any(|note| note.id == *id),
         What::Unlearned(id) => ledger.notes.iter().all(|note| note.id != *id),

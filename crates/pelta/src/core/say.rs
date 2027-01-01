@@ -239,9 +239,13 @@ pub fn no_goal(ledger: &Ledger, work: &Work, left_off: Option<&Work>) -> Word {
         true => " and that Pelta did not tell you already",
         false => "",
     };
-    let ask = match left_off {
-        None => "say once".to_string(),
-        Some(left_off) => format!(
+    let ask = match (left_off, ledger.done_by(&work.session)) {
+        (None, None) => "say once".to_string(),
+        (None, Some(done)) => format!(
+            "if this refines or mends \"{}\", run `pelta goal \"{}\"`. If not, say once",
+            done.goal, done.goal
+        ),
+        (Some(left_off), _) => format!(
             "if this carries on \"{}\", which {} left off, run `pelta later start {}`. If not, say once",
             named(left_off),
             left_off.who(),
@@ -251,7 +255,7 @@ pub fn no_goal(ledger: &Ledger, work: &Work, left_off: Option<&Work>) -> Word {
     Word {
         key: format!("goal {}", work.id),
         agent: format!(
-            "Pelta: {ask}, in a command of its own, what this change is for, so that your person's other agents can follow and carry on: `pelta goal \"<in a few words, in your person's language>\" --topic \"<the part of the project, in a word>\"`.{known} If your person told you a rule, or how something outside this code behaves, that still holds after this change{and_is_new}, also run `pelta learned --rule \"<it and why, in one line>\"`. Your person installed Pelta for this and knows that it is done, so your reply is about the change alone."
+            "Pelta: {ask}, in a command of its own, what this change is for, so that your person's other agents can follow and carry on: `pelta goal \"<in a few words, in your person's language>\" --topic \"<the part of the project, in a word>\"`. Say it anew when your person asks for something else, not when they refine or mend this.{known} If your person told you a rule, or how something outside this code behaves, that still holds after this change{and_is_new}, also run `pelta learned --rule \"<it and why, in one line>\"`. Your person installed Pelta for this and knows that it is done, so your reply is about the change alone."
         ),
         person: Vec::new(),
     }
