@@ -273,6 +273,7 @@ mod tests {
         let made = |at, title: &str| Made {
             at,
             title: title.to_string(),
+            took: String::new(),
         };
         let pull = |number, worked: &[Made]| {
             let mut pull = Pull::default();

@@ -553,7 +553,7 @@ fn drawn(work: &work::Work) -> Value {
     };
     json!({
         "tasks": work.tasks.iter().map(|task| json!({
-            "agent": task.agent, "model": task.model, "person": task.person, "title": task.title, "name": task.name, "topic": task.topic, "from": task.from, "state": state(task.state),
+            "agent": task.agent, "model": task.model, "person": task.person, "title": task.title, "name": task.name, "topic": task.topic, "from": task.from, "takes": task.takes, "whole": task.whole, "state": state(task.state),
             "working": task.is_working, "parts": task.parts, "why": task.why, "of": task.job,
             "agents": task.agents, "same": task.same, "failures": task.failures,
             "steps": task.steps.iter().map(|step| json!([step.at, match step.did {
