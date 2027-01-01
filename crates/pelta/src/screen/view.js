@@ -213,7 +213,7 @@ function arrange(span = state.span) {
   } else {
     const isHere = ([from, to]) => scaled(to, span) > left && scaled(from, span) < right, isWorked = ({ parts }) => parts.some(isHere), day = todayFrom(end);
     const byProject = [...Map.groupBy(tasks.filter(isChosen), (task) => task.project)].sort(([a], [b]) => b.work.last - a.work.last);
-    let lines = byProject.flatMap(([project, all]) => (isByTopic(span) ? topicLines(project, all.filter(isWorked)) : taskLines(project, all).filter(({ items }) => items.some(isWorked))));
+    let lines = byProject.flatMap(([project, all]) => (isByTopic(span) ? topicLines(project, all, isWorked) : taskLines(project, all).filter(({ items }) => items.some(isWorked))));
     if (span > HOURS + 0.5 && !isByTopic(span)) lines = foldedOf(lines, (key) => state.unfolded.has(key));
     const linesIn = Map.groupBy(lines, ({ of }) => of.project);
     let before = null;
@@ -233,43 +233,41 @@ function arrange(span = state.span) {
 /** Lines that changed their place or what is on them. */
 const layout = () => JSON.stringify([...scene.at].map(([key, { y }]) => [key, y]));
 
-const seen = { at: new Map(), rows: new Map(), items: new Map(), joins: new Map(), span: FIRST, end: null, covered: 0 };
+const seen = { at: new Map(), joins: new Map(), span: FIRST, end: null, covered: 0 };
 let course = null, frame = 0;
+/** The part of a move in which the lines that stay take their places. Those that came show in the rest of it. */
+const MADE_WAY = 0.4;
+const eased = (done) => 1 - (1 - clamp(done, 0, 1)) ** 4;
 
+/** No two names are ever in one place: what left is gone at once, and what came shows when what stays has made way for it. */
 function move(ms) {
-  const from = new Map(), to = new Map(scene.at);
-  for (const [key, it] of seen.at) {
-    if (it.o < 0.01 && !to.has(key)) continue;
-    from.set(key, it);
-    if (!to.has(key)) to.set(key, { y: it.y, o: 0 });
-  }
-  for (const [key, it] of to) if (!from.has(key)) from.set(key, seen.at.size ? { y: it.y, o: 0 } : it);
-  for (const row of scene.rows) seen.rows.set(row.key, row);
-  for (const one of scene.items) seen.items.set(one.id, one);
+  const to = scene.at, isKept = scene.items.some(({ id }) => seen.at.has(id)), isFirst = !seen.at.size;
+  const from = new Map([...to].map(([key, { y }]) => [key, (isKept || isFirst) && seen.at.get(key) || { y, o: isFirst || seen.at.has(key) ? 1 : 0 }]));
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  course = { from, to, span: [seen.span, state.span], end: [seen.end ?? scene.now, endNow(scene.now)], covered: [seen.covered, $('side').hidden ? 0 : $('side').offsetWidth + 24], start: performance.now(), ms: still ? 0 : ms };
+  course = { from, to, way: isKept ? MADE_WAY : 0, span: [seen.span, state.span], end: [seen.end ?? scene.now, endNow(scene.now)], covered: [seen.covered, $('side').hidden ? 0 : $('side').offsetWidth + 24], start: performance.now(), ms: still ? 0 : ms };
+  seen.at = new Map();
   cancelAnimationFrame(frame);
   step(performance.now());
 }
 function step(time) {
-  const done = course.ms ? clamp((time - course.start) / course.ms, 0, 1) : 1, k = 1 - (1 - done) ** 4;
+  const done = course.ms ? clamp((time - course.start) / course.ms, 0, 1) : 1, k = eased(done), { way } = course, settled = way ? eased(done / way) : 1, shown = eased((done - way) / (1 - way));
   for (const [key, to] of course.to) {
     const from = course.from.get(key);
-    seen.at.set(key, { y: mix(from.y, to.y, k), o: mix(from.o, to.o, k) });
+    seen.at.set(key, { y: mix(from.y, to.y, settled), o: mix(from.o, to.o, shown) });
   }
   seen.span = mix(...course.span, k);
   seen.end = mix(...course.end, k);
   seen.covered = mix(...course.covered, k);
-  if (done === 1) {
-    for (const key of seen.at.keys()) if (!scene.at.has(key)) seen.at.delete(key);
-    for (const kept of [seen.rows, seen.items]) for (const key of kept.keys()) if (!seen.at.has(key)) kept.delete(key);
-  }
   draw();
   if (done < 1) frame = requestAnimationFrame(step);
 }
 
 /** Asked for thousands of times a frame, and only another size of the window changes it. */
 let measured = 0;
+function measure(span) {
+  $('time').classList.toggle('brief', isByTopic(span));
+  measured = $('axis').clientWidth || measured;
+}
 /** What the panel leaves of the timeline. */
 const widthOf = () => measured - seen.covered;
 const reach = () => measured * NOW_AT;
@@ -390,11 +388,11 @@ function nextOf(one) {
 }
 
 function draw() {
-  const nowLine = Math.min(X(scene.now), widthOf()), { at } = seen, items = [...seen.items.values()].filter(({ id }) => at.has(id));
+  const nowLine = Math.min(X(scene.now), widthOf()), { at } = seen, { items } = scene;
   const lit = !isPointing() && items.some(({ id }) => id === state.hover?.id) && state.hover.id, dim = (one) => (lit && one.id !== lit ? 0.5 : 1);
   const ofProject = Map.groupBy(items, ({ project }) => project);
   seen.joins = new Map(items.map((one) => [one.id, bendOf(one, ofProject.get(one.project))]));
-  const named = new Set(isPointing() ? [...seen.rows.values()].map(under) : []);
+  const named = new Set(isPointing() ? scene.rows.map(under) : []);
 
   keep($('svg'), items.flatMap(pathsOf).sort((a, b) => Boolean(b.isRest) - Boolean(a.isRest)), () => s('path', {}), (el, { d, one, isRest }) => {
     el.setAttribute('d', d);
@@ -425,11 +423,10 @@ function draw() {
   const most = isTogether() ? Math.max(...scene.items.map(({ people }) => others(people).length), 0) : 0;
   $('names').style.setProperty('--faces', `${[0, 26, 38][most] ?? 66}px`);
   $('names').classList.toggle('alone', !most);
-  keep($('names'), [...seen.rows.values()].filter(({ key }) => at.has(key)), ({ key }) => h('div', { class: 'row', 'data-key': key }), (el, row) => {
+  keep($('names'), scene.rows, ({ key }) => h('div', { class: 'row', 'data-key': key }), (el, row) => {
     const { y, o } = at.get(row.key), one = row.year || (row.title ? null : row.of);
     const isOn = Boolean(one) && state.row === one.id, isLit = Boolean(one && !one.year && (isPointing() ? under(row) : one.live || one.asks));
     el.style.cssText = `top:${y}px;opacity:${o * (lit && one && !row.items.some(({ id }) => id === lit) ? 0.5 : 1)}`;
-    el.inert = !scene.at.has(row.key);
     const sign = signOf(row.head?.name, row.isQuiet, row.title, row.unfolds, one?.id, one?.title, one?.topic, one?.people, one?.agent, one?.since, isLit, isOn, firsts.get(row.key), Boolean(scene.opened));
     if (el.sign === sign) return;
     el.sign = sign;
@@ -453,7 +450,7 @@ function draw() {
   $('time').classList.toggle('year', state.span === YEAR);
   $('time').classList.toggle('close', isClose(seen.span));
   $('area').style.height = `${at.get('end').y}px`;
-  axis(open.some((one) => isNow && scene.at.has(one.id) && nextOf(one)));
+  axis(open.some((one) => isNow && nextOf(one)));
 }
 const gapsNow = () => scene.gaps[Math.min(Math.round(seen.span), MONTH)];
 /** What is written of a line alike to the one above it is written once. */
@@ -707,8 +704,7 @@ function paint(ms) {
   scene = gather();
   seen.end ??= endNow(scene.now);
   $('time').hidden = isPanel() || !D.all.length;
-  $('time').classList.toggle('brief', isByTopic(state.span));
-  measured = $('axis').clientWidth || measured;
+  measure(state.span);
   arrange();
   header();
   notes();
@@ -783,6 +779,7 @@ let settling = 0;
 function hold(span, end) {
   const x = headX();
   if (state.hover) hover(null);
+  if (isByTopic(span) !== isByTopic(seen.span)) measure(span);
   seen.span = span;
   seen.end = end ?? scene.now;
   state.end = end;

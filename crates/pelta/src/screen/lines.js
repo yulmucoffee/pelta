@@ -121,9 +121,10 @@ function foldedOf(lines, isOpen) {
     return some[0] === line ? [{ ...lineOf(line.of.project, key, T.tasks(some.length), line.of.topic, some.flatMap(({ items }) => items.flatMap((one) => one.tasks || [one]))), unfolds: key }] : [];
   });
 }
-/** A line for each part of the project. */
-function topicLines(project, tasks) {
-  const topics = [...Map.groupBy(tasks, (task) => task.topic)].sort(([a, some], [b, others]) => !a - !b || latest(others).last - latest(some).last);
+/** A line for each part of the project with a task that is in view. They too are in one order wherever the timeline is. */
+function topicLines(project, tasks, isInView) {
+  const inOrder = [...Map.groupBy(tasks, (task) => task.topic)].sort(([a, some], [b, others]) => !a - !b || latest(others).last - latest(some).last);
+  const topics = inOrder.map(([topic, all]) => [topic, all.filter(isInView)]).filter(([, all]) => all.length);
   const lines = topics.map(([topic, all]) => lineOf(project, `topic ${project.folder}|${topic}`, topic || (project.sorting ? T.sorting : topics.length > 1 ? T.untold : T.all), undefined, all));
   const stretches = lines.flatMap(({ items }) => items), stretchOf = new Map(stretches.flatMap((one) => one.tasks.map((task) => [task, one])));
   for (const one of stretches) {
