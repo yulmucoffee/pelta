@@ -6,7 +6,7 @@ use crate::core::team::Others;
 use crate::core::wire::{known_as, Shared, Stage as Progress};
 use crate::core::work::{id_of, Kind, Note};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -93,6 +93,8 @@ impl Told {
         let steps = steps(desk, &work);
         let mut pulls = Open::of(desk).pulls;
         pulls.retain(|pull| pull.is_mine);
+        let mut ended = Ended::of(desk).pulls;
+        tell_once(pulls.iter_mut().chain(&mut ended).collect());
         Told {
             mine: Records {
                 work,
@@ -102,7 +104,7 @@ impl Told {
             },
             mates: mates(desk),
             pulls,
-            ended: Ended::of(desk).pulls,
+            ended,
             desk: desk.name(),
             beside,
         }
@@ -120,6 +122,15 @@ impl Told {
         drawn["desk"] = json!(self.desk);
         drawn["beside"] = json!(self.beside);
         drawn
+    }
+}
+
+/// One that goes on from another on GitHub has the commits of that one too. They were made once.
+fn tell_once(mut pulls: Vec<&mut Pull>) {
+    pulls.sort_unstable_by_key(|pull| pull.number);
+    let mut told = HashSet::new();
+    for pull in pulls {
+        pull.worked.retain(|made| told.insert(made.clone()));
     }
 }
 
@@ -250,4 +261,29 @@ pub fn title(job: &Job) -> String {
 
 pub fn is_begun(job: &Job) -> bool {
     !job.is_kept() && (job.was_seen || !job.touched.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::open::Made;
+
+    #[test]
+    fn a_pull_request_that_goes_on_from_another_is_not_told_as_the_work_of_both() {
+        let made = |at, title: &str| Made {
+            at,
+            title: title.to_string(),
+        };
+        let pull = |number, worked: &[Made]| {
+            let mut pull = Pull::default();
+            pull.number = number;
+            pull.worked = worked.to_vec();
+            pull
+        };
+        let (first, next) = (made(1, "Draw lines"), made(2, "Bend lines"));
+        let mut later = pull(100, &[first.clone(), next.clone()]);
+        let mut earlier = pull(94, std::slice::from_ref(&first));
+        tell_once(vec![&mut later, &mut earlier]);
+        assert_eq!((earlier.worked, later.worked), (vec![first], vec![next]));
+    }
 }

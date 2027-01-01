@@ -79,7 +79,7 @@ pub struct Pull {
     pub stands: Stands,
 }
 
-#[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
+#[derive(Serialize, Deserialize, Default, Clone, PartialEq, Eq, Hash, Debug)]
 pub struct Made {
     pub at: i64,
     pub title: String,

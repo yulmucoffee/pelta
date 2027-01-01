@@ -143,9 +143,8 @@ header { display: flex; align-items: flex-start; gap: 24px; padding-bottom: 40px
 .mark.over i, .mark:not(.over) .done { display: none; }
 .mark.over .done { position: static; top: 0; width: 18px; height: 18px; border-radius: 50%; background: var(--paper); color: inherit; }
 .mark.drop i { width: 7px; height: 7px; border: 1.5px solid; background: var(--paper); }
+.mark.fail i { width: 10px; height: 10px; box-shadow: 0 0 0 2px var(--paper); }
 .mark svg { position: absolute; top: -8px; width: 14px; height: 14px; color: var(--dim); }
-.mark small { position: absolute; top: 19px; left: 50%; transform: translateX(-50%); overflow: hidden; text-overflow: ellipsis; font-size: 11px; line-height: 14px; white-space: nowrap; color: var(--dim); }
-.mark.over small { top: 24px; }
 #heads div { position: absolute; color: var(--own); }
 #heads i { position: absolute; width: 8px; height: 8px; transform: translate(-50%, -50%); border-radius: 50%; background: var(--own); box-shadow: 0 0 0 2px var(--paper); }
 #heads .idle i { width: 10px; height: 10px; border: 2px solid var(--rest); background: var(--paper); }
