@@ -8,9 +8,10 @@ use super::journal::{Line, What};
 use super::say::NOTE;
 use super::team::is_number;
 use super::wire::{HandedOver, Progress};
-use super::work::{code_names, id_of, is_id, Check, Kind, Note, State, Work, MERGED};
+use super::work::{code_names, id_of, is_id, AskedIn, Check, Kind, Note, State, Work, MERGED};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::time::Duration;
 
 /// An agent that was closed in the middle of a turn never says that the turn is over.
@@ -62,7 +63,10 @@ pub struct Session {
     pub at: i64,
     /// Its turn is over, and nothing came after that.
     pub is_at_rest: bool,
+    pub conversation: PathBuf,
     pub work: String,
+    /// From when on what its person says is about that work.
+    pub asked_since: i64,
     pub took_over: Option<TookOver>,
     /// Since its person last spoke, or since it took over what another left off.
     pub touched: BTreeSet<String>,
@@ -190,8 +194,13 @@ impl Ledger {
             if let Some(model) = &line.model {
                 session.model.clone_from(model);
             }
-            session.at = line.at;
-            session.is_at_rest = matches!(line.what, What::Ended(_));
+            if !line.conversation.as_os_str().is_empty() {
+                session.conversation.clone_from(&line.conversation);
+            }
+            if !(session.is_at_rest && matches!(line.what, What::Found(_))) {
+                session.at = line.at;
+                session.is_at_rest = matches!(line.what, What::Ended(_));
+            }
             session.told.extend(line.told.iter().cloned());
             let old = session.told.len().saturating_sub(MOST_TOLD);
             session.told.drain(..old);
@@ -220,12 +229,14 @@ impl Ledger {
                     Some(work) => work.goes_on(line.at),
                     None => {
                         if let Some(session) = self.sessions.get_mut(&line.session) {
-                            session.work.clear();
+                            if !std::mem::take(&mut session.work).is_empty() {
+                                session.asked_since = line.at;
+                            }
                         }
                     }
                 }
             }
-            What::Touching(files) => self.touch(line, files),
+            What::Touching(files) | What::Found(files) => self.touch(line, files),
             What::Ran {
                 command,
                 passed,
@@ -519,6 +530,7 @@ impl Ledger {
             !is_elsewhere && !is_left_behind
         });
         if !goes_on {
+            self.turn_away(line);
             let id = id_of(&[
                 &line.session,
                 &line.at.to_string(),
@@ -528,13 +540,16 @@ impl Ledger {
             self.work.push(Work {
                 id: id.clone(),
                 began: line.at,
+                at: line.at,
                 ..Work::default()
             });
             let session = self.sessions.entry(line.session.clone()).or_default();
             session.work = id;
             session.took_over = None;
         }
-        let id = self.sessions[&line.session].work.clone();
+        let session = &self.sessions[&line.session];
+        let (id, asked_since) = (session.work.clone(), session.asked_since);
+        let is_over = session.is_at_rest;
         let at = self
             .work
             .iter()
@@ -543,10 +558,21 @@ impl Ledger {
         let work = &mut self.work[at];
         work.agent.clone_from(&line.agent);
         work.session.clone_from(&line.session);
-        work.goes_on(line.at);
+        match is_over {
+            true => work.state = State::Yours,
+            false => work.goes_on(line.at),
+        }
         if !line.folder.as_os_str().is_empty() {
             work.folder.clone_from(&line.folder);
             work.branch.clone_from(&line.branch);
+        }
+        let goes_on_here = |last: &AskedIn| last.session == line.session && last.to.is_none();
+        if !work.asked_in.last().is_some_and(goes_on_here) {
+            work.asked_in.push(AskedIn {
+                session: line.session.clone(),
+                from: asked_since,
+                to: None,
+            });
         }
         work
     }
@@ -600,6 +626,9 @@ impl Ledger {
             .own(line)
             .filter(|work| work.id != id && work.goal.is_empty())
             .map(|work| std::mem::take(&mut work.touched));
+        if begun.is_none() && self.own(line).is_some_and(|own| own.id != id) {
+            self.turn_away(line);
+        }
         let Some(work) = self
             .work
             .iter_mut()
@@ -613,6 +642,10 @@ impl Ledger {
             session: work.session.clone(),
         };
         let was_left_off = work.state == State::Yours;
+        let last = work.asked_in.last_mut();
+        if let Some(last) = last.filter(|last| last.session != line.session) {
+            last.to.get_or_insert(line.at);
+        }
         for (file, since) in begun.iter().flatten() {
             work.touched.entry(file.clone()).or_insert(*since);
             if !work.files.contains_key(file) {
@@ -637,6 +670,27 @@ impl Ledger {
         self.begin(line);
     }
 
+    /// What its person said last is about what it turns to, and about what it leaves only if it
+    /// changed something for that since.
+    fn turn_away(&mut self, line: &Line) {
+        let session = self.sessions.get(&line.session);
+        let is_about_both = session.is_some_and(|session| !session.touched.is_empty());
+        let Some(left) = self.own(line) else {
+            return;
+        };
+        let spoke = left.resumed;
+        if let Some(last) = left.asked_in.last_mut() {
+            last.to = Some(if is_about_both || spoke == 0 {
+                line.at
+            } else {
+                spoke
+            });
+        }
+        if let Some(session) = self.sessions.get_mut(&line.session) {
+            session.asked_since = session.asked_since.max(spoke);
+        }
+    }
+
     /// A session is taken to carry on what it took over, or what it was at when its person last spoke.
     /// Another goal says that it does not: that work goes back, and what was changed since is of another.
     /// Said again before its person spoke, it is the same goal in better words.
@@ -655,14 +709,23 @@ impl Ledger {
         }
         work.state = State::Yours;
         work.at = work.resumed;
+        let mut asked_since = None;
         match took_over {
             Some(before) => {
                 work.agent = before.agent;
                 work.model = before.model;
                 work.session = before.session;
+                work.asked_in.pop();
+                if let Some(last) = work.asked_in.last_mut() {
+                    last.to = None;
+                }
             }
             None => {
                 let resumed = work.resumed;
+                asked_since = Some(resumed);
+                if let Some(last) = work.asked_in.last_mut() {
+                    last.to = asked_since;
+                }
                 let is_of_it =
                     |file: &String, since: &mut i64| *since < resumed || !touched.contains(file);
                 work.files.retain(is_of_it);
@@ -675,6 +738,7 @@ impl Ledger {
         let back_to = back_to.map_or(String::new(), |work| work.id.clone());
         if let Some(session) = self.sessions.get_mut(&line.session) {
             session.work = back_to;
+            session.asked_since = asked_since.unwrap_or(session.asked_since);
         }
         let touched: Vec<String> = touched.into_iter().collect();
         self.mark(line, &touched);

@@ -139,7 +139,7 @@ fn steps(desk: &Desk, work: &[Job]) -> BTreeMap<String, Vec<Step>> {
     let files = [desk.journal_before(), desk.journal()];
     for line in files.iter().flat_map(|file| journal::read(file, 0, true).0) {
         let (did, what) = match line.what {
-            What::Touching(files) => (Did::Edit, files),
+            What::Touching(files) | What::Found(files) => (Did::Edit, files),
             What::Ran {
                 command, passed, ..
             } => match passed {

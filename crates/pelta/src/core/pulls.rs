@@ -6,7 +6,7 @@
 
 use super::desk::{self, now};
 use super::issues::Hub;
-use super::text::one_line;
+use super::text::{one_line, time};
 use super::work::GOAL;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -432,43 +432,9 @@ fn in_an_address(branch: &str) -> String {
     address
 }
 
-pub fn time(said: &Value) -> Option<i64> {
-    let said = said.as_str()?.strip_suffix('Z')?;
-    let parts: Vec<i64> = said
-        .split(['-', 'T', ':'])
-        .map(|part| part.parse().ok())
-        .collect::<Option<_>>()?;
-    let [year, month, day, hour, minute, second] = parts[..] else {
-        return None;
-    };
-    // Counted from March, a year ends with the day that not every one has.
-    let (year, month) = match month {
-        1 | 2 => (year - 1, month + 9),
-        _ => (year, month - 3),
-    };
-    let days = 365 * year + year / 4 - year / 100 + year / 400 + (153 * month + 2) / 5 + day - 1;
-    let since_1970 = days - 719_468;
-    Some(((since_1970 * 24 + hour) * 60 + minute) * 60 + second)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn a_time_is_read_as_github_writes_it() {
-        for (said, at) in [
-            ("1970-01-01T00:00:00Z", Some(0)),
-            ("2000-02-29T12:00:00Z", Some(951_825_600)),
-            ("2024-03-01T00:00:00Z", Some(1_709_251_200)),
-            ("2026-12-30T10:13:08Z", Some(1_798_625_588)),
-            ("yesterday", None),
-        ] {
-            assert_eq!(time(&json!(said)), at, "{said}");
-        }
-        assert_eq!(time(&Value::Null), None);
-    }
 
     #[test]
     fn the_issue_a_pull_request_closes_is_read_as_github_reads_it() {

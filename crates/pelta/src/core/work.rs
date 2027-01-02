@@ -108,6 +108,7 @@ pub struct Work {
     pub check: Check,
     /// How the agent's last answer began. It never leaves this computer.
     pub last_words: String,
+    pub asked_in: Vec<AskedIn>,
     pub after: String,
     pub to: String,
     pub person: Vec<String>,
@@ -121,6 +122,15 @@ pub struct Work {
     /// The work of a teammate that this is done together with, as everyone who shares it calls that.
     pub with: String,
     pub answered_by: String,
+}
+
+/// In which conversation a person asked for it, and from when to when what they said was about it.
+#[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct AskedIn {
+    pub session: String,
+    pub from: i64,
+    pub to: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]

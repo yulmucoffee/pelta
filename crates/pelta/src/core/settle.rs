@@ -2,6 +2,7 @@
 //! outside the main branch, or in it, or gone.
 
 use super::checkout::Checkout;
+use super::conversation;
 use super::git::{self, Made, Pending};
 use super::ledger::{Ledger, TURN};
 use super::wire::Progress;
@@ -25,6 +26,7 @@ const MOST_FILES: usize = 200;
 type Place = (PathBuf, String);
 
 pub fn settle(ledger: &mut Ledger, now: i64) -> Vec<Work> {
+    conversation::notice_ends(ledger, now);
     let mut places: HashMap<Place, Option<Pending>> = HashMap::new();
     let mut latest: HashMap<Place, (i64, String)> = HashMap::new();
     for work in ledger.work.iter_mut().filter(|work| work.is_under_way()) {
@@ -132,9 +134,11 @@ pub fn settle(ledger: &mut Ledger, now: i64) -> Vec<Work> {
         .notes
         .retain(|note| note.kind == Kind::Rule || now - note.used < UNUSED_NOTE);
     ledger.dropped.retain(|_, at| now - *at < UNUSED_NOTE);
+    let asked_in = ledger.work.iter().flat_map(|work| &work.asked_in);
+    let asked_in: BTreeSet<&String> = asked_in.map(|part| &part.session).collect();
     ledger
         .sessions
-        .retain(|_, session| now - session.at < SESSION);
+        .retain(|id, session| now - session.at < SESSION || asked_in.contains(id));
     away
 }
 

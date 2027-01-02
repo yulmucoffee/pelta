@@ -1,5 +1,5 @@
 use super::json_hooks::{self, hook, Can, Entry, Hooks};
-use crate::core::agent::{Agent, Event, Reply};
+use crate::core::agent::{Agent, Event, Heard, Reply};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -89,7 +89,29 @@ impl Agent for Grok {
         let model = json_hooks::last_in_transcript(input, model_of);
         Some(Event { model, ..event })
     }
+    fn heard(&self, line: &str) -> Option<(i64, Heard)> {
+        let line = json_hooks::marked(line, &["\"user_message_chunk\"", "\"turn_completed\""])?;
+        let told = line.pointer("/params/update")?;
+        let heard = match told["sessionUpdate"].as_str()? {
+            "user_message_chunk" => Heard::Asked(json_hooks::words(&told["content"])),
+            "turn_completed" => Heard::Ended(json_hooks::words(&told["error"]["data"]["message"])),
+            _ => return None,
+        };
+        Some((line["timestamp"].as_i64()?, heard))
+    }
     fn say(&self, event: &str, reply: Reply) -> Option<Value> {
         json_hooks::say(event, reply, Can::OnlyTell)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_turn_ends_with_what_stopped_it() {
+        let line = r#"{"timestamp":1798887560,"params":{"update":{"sessionUpdate":"turn_completed","stop_reason":"rate_limit","error":{"message":"Rate limited","data":{"message":"The usage limit has been reached"}}}}}"#;
+        let words = "The usage limit has been reached".to_string();
+        assert_eq!(Grok.heard(line), Some((1_798_887_560, Heard::Ended(words))));
     }
 }

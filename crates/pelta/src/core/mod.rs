@@ -11,6 +11,7 @@ pub mod apart;
 pub mod check;
 pub mod checkout;
 pub mod commands;
+pub mod conversation;
 pub mod courier;
 pub mod desk;
 pub mod faces;

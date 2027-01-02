@@ -73,7 +73,7 @@ fn beneath(folder: &Path) -> impl Iterator<Item = PathBuf> {
 /// They are this session's unless another one said that it is at them.
 fn find_changes(hook: &Hook, line: &str, took: Duration) -> Option<()> {
     // Only git can say, and by then it may be a while since the command ended.
-    let began = Instant::now();
+    let (at, began) = (now(), Instant::now());
     let checkout = hook::checkout_of(line, hook.cwd)?;
     let desk = Desk::of(&checkout)?;
     let pending = git::pending(&checkout.folder, &checkout.branch(), true)?;
@@ -96,8 +96,9 @@ fn find_changes(hook: &Hook, line: &str, took: Duration) -> Option<()> {
     if changed.is_empty() {
         return None;
     }
-    let line = hook.line(Some(&checkout), What::Touching(changed));
-    desk.add(&line).ok()
+    let mut found = hook.at_files(&ledger, &checkout, What::Found(changed));
+    found.at = at;
+    desk.add(&found).ok()
 }
 
 /// One tends and one waits. A third would only repeat what the waiting one will do, so it stands in

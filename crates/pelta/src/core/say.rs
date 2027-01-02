@@ -12,8 +12,14 @@ use super::team::{Others, Theirs};
 use super::text::{ago, one_line, some_of};
 use super::wire::Shared;
 use super::work::{Kind, Note, Work, LAST_WORDS};
+use std::collections::BTreeSet;
 
 const CARD: usize = 600;
+/// What a person asked for is seldom longer. In a list, all that is under way shares half of it.
+pub const ASKED: usize = 4_000;
+const A_FEW_WORDS: usize = 40;
+pub const NOT_KEPT: &str =
+    "[not kept here. The goal is only a short name for it, so ask them what else it held]";
 const FILES: usize = 5;
 const TOPICS: usize = 6;
 const MOST_NEWS: usize = 3;
@@ -64,15 +70,15 @@ pub fn held(work: &Work, file: &str, to: &str, is_same_folder: bool, now: i64) -
     }
 }
 
-pub fn card(work: &Work, to: &str, now: i64) -> Word {
+pub fn card(work: &Work, asked: Vec<String>, to: &str, now: i64) -> Word {
     let who = work.who();
     let agent = format!(
         "Pelta: this is part of work that {who} left off {}.\n{}\nIf you carry it on, start from there. If this is something else, run, in a command of its own, `pelta goal \"<what it is for>\"`.",
         ago(now - work.at),
-        card_lines(work).join("\n"),
+        card_lines(work, asked).join("\n"),
     );
     Word {
-        key: format!("card {}", work.id),
+        key: key_of_card(work),
         agent,
         person: vec![Line::LeftOff {
             agent: (work.agent != to).then(|| who.to_string()),
@@ -81,7 +87,41 @@ pub fn card(work: &Work, to: &str, now: i64) -> Word {
     }
 }
 
-pub fn card_lines(work: &Work) -> Vec<String> {
+pub fn key_of_card(work: &Work) -> String {
+    format!("card {}", work.id)
+}
+
+/// What of it there is room for, and whether that is all. The first of it is what the work is for and
+/// the newest is what it came to, so what is between them is left out first.
+pub fn asked(said: &[String], room: usize) -> (Vec<String>, bool) {
+    let Some((first, later)) = said.split_first() else {
+        return (Vec::new(), true);
+    };
+    let mut shown = vec![one_line(first, room * 3 / 4)];
+    let mut left = room.saturating_sub(shown[0].chars().count());
+    for words in later.iter().rev() {
+        if left < A_FEW_WORDS {
+            break;
+        }
+        let words = one_line(words, left);
+        left = left.saturating_sub(words.chars().count());
+        shown.insert(1, words);
+    }
+    let is_all = shown == said;
+    let mut heads = ["what your person asked it, in their words"].into_iter();
+    let lines = shown
+        .iter()
+        .map(|words| format!("{}: {words}", heads.next().unwrap_or("then")));
+    (lines.collect(), is_all)
+}
+
+pub fn conversations(files: BTreeSet<String>) -> Option<String> {
+    let files = Vec::from_iter(files).join(", ");
+    let line = format!("the whole conversation, if that leaves something open: {files}");
+    (!files.is_empty()).then_some(line)
+}
+
+pub fn card_lines(work: &Work, asked: Vec<String>) -> Vec<String> {
     let goal = match work.goal.as_str() {
         "" => "not said",
         goal => goal,
@@ -117,6 +157,7 @@ pub fn card_lines(work: &Work) -> Vec<String> {
             one_line(&work.last_words, room)
         ));
     }
+    lines.splice(1..1, asked);
     lines
 }
 
@@ -694,7 +735,16 @@ mod tests {
             work.files
                 .insert(format!("src/{}/{file}", "y".repeat(60)), 1);
         }
-        let lines = card_lines(&work).join("\n");
+        let lines = card_lines(&work, Vec::new()).join("\n");
         assert!(lines.chars().count() <= CARD + 20, "{lines}");
+    }
+
+    #[test]
+    fn where_there_is_no_room_for_all_that_was_asked_the_first_and_the_newest_are_told() {
+        let said = ["a", "b", "c"].map(|letter| letter.repeat(100));
+        let first = format!("what your person asked it, in their words: {}", said[0]);
+        let (told, is_all) = asked(&said, 220);
+        assert_eq!(told, [first, format!("then: {}", said[2])]);
+        assert!(!is_all);
     }
 }

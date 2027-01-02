@@ -22,6 +22,9 @@ pub struct Line {
     pub folder: PathBuf,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub branch: String,
+    /// Where its agent keeps it, if that is not known yet.
+    #[serde(skip_serializing_if = "is_empty")]
+    pub conversation: PathBuf,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub told: Vec<String>,
     pub what: What,
@@ -39,6 +42,8 @@ pub enum What {
     Compacted,
     Prompted,
     Touching(Vec<String>),
+    /// What a command changed, found beside its agent, whose turn may be over by then.
+    Found(Vec<String>),
     Ran {
         command: String,
         passed: bool,
