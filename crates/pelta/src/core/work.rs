@@ -128,6 +128,8 @@ pub struct Work {
 pub struct Check {
     pub command: String,
     pub passed: bool,
+    /// The line that said why, when it did not. It never leaves this computer.
+    pub error: String,
     pub at: i64,
 }
 
@@ -320,8 +322,13 @@ pub fn error_in(output: &str) -> String {
             && line.contains(' ')
             && !only_says_that_it_failed(&lower)
     });
+    one_line(line.unwrap_or_default(), LINE)
+}
+
+/// An error without its numbers, which differ from one run to the next.
+pub fn plain(error: &str) -> String {
     let mut plain = String::new();
-    for c in one_line(line.unwrap_or_default(), LINE).chars() {
+    for c in error.chars() {
         match c {
             '0'..='9' if plain.ends_with('#') => {}
             '0'..='9' => plain.push('#'),
@@ -352,9 +359,11 @@ mod tests {
 
     #[test]
     fn the_same_error_reads_the_same_in_another_run() {
-        let first = error_in("ran 3 tests\nValueError: line 12 at 0.31s\nmake: done");
+        let said = error_in("ran 3 tests\nValueError: line 12 at 0.31s\nmake: done");
+        assert_eq!(said, "ValueError: line 12 at 0.31s");
+        let first = plain(&said);
         assert_eq!(first, "ValueError: line # at #.#s");
-        assert_eq!(first, error_in("ValueError: line 7 at 12.4s\n"));
+        assert_eq!(first, plain(&error_in("ValueError: line 7 at 12.4s\n")));
         assert_eq!(error_in("all good"), "");
         for end in [
             "Ran 3 tests in 0.1s\n\nFAILED (failures=1, errors=1)\nmake: *** [test] Error 1",
@@ -364,7 +373,7 @@ mod tests {
             "AssertionError: 18000 != 21000",
         ] {
             let output = format!("ValueError: line 12 at 0.31s\n{end}");
-            assert_eq!(error_in(&output), first, "{end}");
+            assert_eq!(plain(&error_in(&output)), first, "{end}");
         }
     }
 }

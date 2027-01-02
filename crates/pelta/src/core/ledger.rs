@@ -8,7 +8,7 @@ use super::journal::{Line, What};
 use super::say::NOTE;
 use super::team::is_number;
 use super::wire::{HandedOver, Progress};
-use super::work::{code_names, id_of, is_id, Check, Kind, Note, State, Work, MERGED};
+use super::work::{code_names, id_of, is_id, plain, Check, Kind, Note, State, Work, MERGED};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -686,6 +686,7 @@ impl Ledger {
             work.check = Check {
                 command: command.to_string(),
                 passed,
+                error: error.to_string(),
                 at: line.at,
             };
         }
@@ -708,7 +709,7 @@ impl Ledger {
             (false, None) => {
                 session.failed.push(Failed {
                     command: command.to_string(),
-                    error: error.to_string(),
+                    error: plain(error),
                     times: 1,
                     at: line.at,
                     ..Failed::default()
