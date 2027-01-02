@@ -134,8 +134,8 @@ two then merge without a conflict, and a few lines run what came of it.
 - How often it would be told of something: of the pull requests to this repository that were open at the same time,
   3 of 94 pairs, each one a changed definition that the other uses. This is counted from the changes with the same rules,
   not from sessions.
-- What changes inside a function whose first line stays the same is not told. Neither is a changed field of a
-  Rust struct or a TypeScript type.
+- What changes inside a function whose first line stays the same is not told. A changed field of a Rust struct
+  or a TypeScript type is told since, which has tests and was not tried in sessions.
 
 ## Codex
 

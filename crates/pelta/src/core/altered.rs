@@ -34,6 +34,7 @@ const BEFORE_IT: &[&str] = &[
     "protected",
     "static",
     "final",
+    "readonly",
 ];
 const DEFINES: &[&str] = &[
     "fn",
@@ -53,6 +54,10 @@ const DEFINES: &[&str] = &[
 /// Inside a function these name what nobody else can use.
 const MAY_BE_LOCAL: &[&str] = &["const", "let", "var"];
 const OWN: &[&str] = &["self.", "this."];
+/// What these open holds members, one to a line, that are used by their names elsewhere.
+const HOLDS_MEMBERS: &[&str] = &["struct", "interface", "type", "class", "union"];
+/// A member stands one step in. Deeper is a local with its type, or part of a value.
+const ONE_STEP: usize = 4;
 const IMPORTS: &[&str] = &["from ", "import ", "use "];
 
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
@@ -154,6 +159,9 @@ pub fn in_patch(file: &str, patch: &str) -> Vec<Altered> {
             .lines()
             .filter_map(|line| line.strip_prefix('+'))
             .collect();
+        let is_in_a_type = hunk.lines().next().is_some_and(opens_a_type);
+        let defined_in =
+            |line| defined_in(line).or_else(|| member_in(line).filter(|_| is_in_a_type));
         for was in hunk.lines().filter_map(|line| line.strip_prefix('-')) {
             let Some(name) = defined_in(was) else {
                 continue;
@@ -243,11 +251,16 @@ impl Altered {
         let stem = Path::new(&self.file).file_stem().unwrap_or_default();
         let stem = stem.to_string_lossy();
         let of_its_file = [".", "::"].map(|link| format!("{stem}{link}{}", self.name));
-        let is_field = OWN.iter().any(|own| self.was.starts_with(own));
+        let is_member = member_of(&self.was) == Some(&self.name);
+        let is_field = is_member || OWN.iter().any(|own| self.was.starts_with(own));
         let field = format!(".{}", self.name);
         let is_read = |line: &str| {
             let mut after = line.split(&field).skip(1);
             after.any(|rest| !rest.starts_with(is_part_of_a_word))
+                || (is_member
+                    && line
+                        .split([',', '{', '('])
+                        .any(|part| member_of(part) == Some(&self.name)))
         };
         text.lines().any(|line| {
             let is_beside = || {
@@ -266,8 +279,9 @@ impl Altered {
     /// Where the change is there already, the agent sees it.
     fn is_old_in(&self, folder: &Path) -> bool {
         let text = std::fs::read_to_string(folder.join(&self.file)).unwrap_or_default();
+        let name = Some(self.name.as_str());
         text.lines()
-            .any(|line| defined_in(line) == Some(&self.name))
+            .any(|line| defined_in(line) == name || member_of(line) == name)
             && !self
                 .now
                 .iter()
@@ -320,6 +334,28 @@ fn defined_in(line: &str) -> Option<&str> {
     (name.len() >= SHORTEST).then_some(name)
 }
 
+/// The line git puts after a hunk's place: the last one before it that begins at the left edge.
+fn opens_a_type(head: &str) -> bool {
+    let opened = head.rsplit_once("@@ ").map_or("", |(_, opened)| opened);
+    let keyword = bare(opened).split_whitespace().next();
+    keyword.is_some_and(|keyword| HOLDS_MEMBERS.contains(&keyword))
+}
+
+fn member_in(line: &str) -> Option<&str> {
+    let steps = line.len() - line.trim_start().len();
+    (1..=ONE_STEP).contains(&steps).then(|| member_of(line))?
+}
+
+/// `amount: u64,` and `amount?: number;` name a member wherever they stand.
+fn member_of(line: &str) -> Option<&str> {
+    let line = bare(line);
+    let is_part = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let (name, rest) = line.split_at(line.find(|c| !is_part(c))?);
+    let kind = rest.strip_prefix('?').unwrap_or(rest).strip_prefix(':')?;
+    let is_one = !kind.starts_with(':') && !kind.trim().is_empty();
+    (is_one && name.len() >= SHORTEST).then_some(name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -339,6 +375,21 @@ mod tests {
             found("@@ -4 +4 @@\n-        self.amount = amount\n+        self.amount_cents = amount_cents"),
             ["amount: self.amount = amount > self.amount_cents = amount_cents"]
         );
+        assert_eq!(
+            found("@@ -4 +4 @@ pub struct Invoice {\n-    pub amount: u64,\n+    pub amount_cents: u64,"),
+            ["amount: pub amount: u64, > pub amount_cents: u64,"]
+        );
+        assert_eq!(
+            found("@@ -4 +4 @@ export interface Invoice {\n-  readonly amount?: number;\n+  readonly amount?: Money;"),
+            ["amount: readonly amount?: number; > readonly amount?: Money;"]
+        );
+        // A value with a name, and a local with its type.
+        for same in [
+            "@@ -4 +4 @@ fn total(cart: &Cart) -> Invoice {\n-    amount: 10,\n+    amount_cents: 10,",
+            "@@ -4 +4 @@ class Invoice:\n-        total: int = 0\n+        total_cents: int = 0",
+        ] {
+            assert_eq!(found(same), Vec::<String>::new(), "{same}");
+        }
         // Moved, made public, a local, and a call.
         for same in [
             "@@ -1 +0,0 @@\n-fn total(cart: &Cart) {\n@@ -8 +9 @@\n+    fn total(cart: &Cart) {",
@@ -368,6 +419,14 @@ mod tests {
         };
         assert!(field.is_used_in("sum(i.amount for i in invoices)"));
         assert!(!field.is_used_in("sum(i.amount for i in payments)"));
+        let member = Altered {
+            was: "pub amount: u64,".to_string(),
+            file: "shop/invoice.rs".to_string(),
+            ..of("amount")
+        };
+        assert!(member.is_used_in("let due = invoice.amount;"));
+        assert!(member.is_used_in("Invoice { amount: 10, paid: false }"));
+        assert!(!member.is_used_in("Payment { amount: 10 }"));
         assert!(of("find_user").is_used_in("u = find_user(1)"));
         assert!(!of("find_user").is_used_in("find_users()"));
     }

@@ -1779,6 +1779,33 @@ fn a_name_used_here_that_another_agent_changes_elsewhere_is_told_with_how() {
 }
 
 #[test]
+fn a_field_used_here_that_another_agent_renames_elsewhere_is_told() {
+    let world = World::new();
+    let invoice = "export interface Invoice {\n  id: number;\n  amount: number;\n}";
+    std::fs::write(world.shop.join("src/invoice.ts"), format!("{invoice}\n")).unwrap();
+    let codex = beside_a_mail(&world);
+    codex.writes(
+        "src/invoice.ts",
+        &invoice.replace("amount", "amountInCents"),
+    );
+    codex.says(&["goal", "Count in cents"]);
+
+    assert_eq!(
+        world.claude("c1").writes("src/cart.ts", "const due = invoice.amount;"),
+        "Pelta: `amount`, which you use here, is changed in src/invoice.ts by Codex, on branch subject (just now: Count in cents), and not in the main branch yet:\n\
+        - amount: number;\n\
+        + amountInCents: number;\n\
+        Make yours work once both are merged, and tell your person in a line."
+    );
+    assert_eq!(
+        world
+            .claude("c2")
+            .writes("src/pay.ts", "const due = payment.amount;"),
+        ""
+    );
+}
+
+#[test]
 fn a_name_used_here_is_told_also_when_it_is_changed_only_later() {
     let world = World::new();
     let codex = beside_a_mail(&world);
