@@ -146,6 +146,10 @@ pub fn doctor() -> String {
     for agent in agent::all() {
         let line = match (link(*agent), desk::heard(agent.id())) {
             ("not installed", _) => continue,
+            // Nothing of an earlier connection can be left there, so whoever was heard is connected.
+            ("not connected", Some(at)) if agent.is_on_a_passing_computer() => {
+                format!("connected, heard from {}", ago(desk::now() - at))
+            }
             ("connected", Some(at)) => format!("connected, heard from {}", ago(desk::now() - at)),
             ("connected", None) => format!("{}, not heard from yet", agent.connected()),
             (other, _) => {

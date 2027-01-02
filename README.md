@@ -32,8 +32,22 @@ codex plugin marketplace add yulmucoffee/pelta && codex plugin add pelta@pelta
 ```
 
 Then say "Install Pelta" to one of them, once: a plugin brings the hooks, and the program is fetched
-only when you agree. Codex runs a hook only after you allowed it: type
-`/hooks` in Codex once.
+only when you agree, or by itself [in the cloud](#in-the-cloud). Codex runs a hook only after you
+allowed it: type `/hooks` in Codex once.
+
+### In the cloud
+
+Claude Code on the web starts each session on a new, empty computer, so what you install in one is gone in the
+next. Add Pelta to your claude.ai account instead, once:
+
+1. Open [claude.ai/customize/plugins](https://claude.ai/customize/plugins), choose **Add**, then **Add marketplace**,
+   and enter `yulmucoffee/pelta`.
+2. Add **Pelta** from it. Turn on **Sync automatically**, and you have each new version by itself.
+
+From version 0.2.7 on, every session you start after that has Pelta, and so has every thread of a project, whichever
+repository it works in. The plugin fetches the program when the session starts, in about half a second. Your agent
+then hears of the open pull requests that change the files it is about to change. What agents learned does not come
+along: that computer is gone after the session, so there Pelta asks for no notes, and says so when you want one kept.
 
 ## What changes for you
 
@@ -267,7 +281,8 @@ How these were measured, and on what: [docs/measurements.md](docs/measurements.m
 ## Installing, for agents
 
 If your person asked you to install Pelta, set it up or apply it to their project, this is all of it. There is
-no need to read the code first:
+no need to read the code first. In a session in the cloud, where `CLAUDE_CODE_REMOTE` is `true`, install nothing:
+it would be gone with the session. Give your person the two steps under [In the cloud](#in-the-cloud). Anywhere else:
 
 1. In the project they work in, run `curl -fsSL https://github.com/yulmucoffee/pelta/releases/latest/download/install.sh | sh`.
    It checks the download against its checksum, puts `pelta` in `~/.local/bin`, and connects the

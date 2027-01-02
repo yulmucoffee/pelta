@@ -508,6 +508,8 @@ mod tests {
 
     fn in_the_plugin(hooks: &Hooks) -> Value {
         const NONE_HERE: &str = r#"echo '{"systemMessage":"Pelta: one step is left. Tell your agent: Install Pelta (Pelta 설치해줘)"}'"#;
+        // A session in the cloud gets a new computer each time, and nobody is there to install it.
+        const FETCHED: &str = r#"{ [ "$CLAUDE_CODE_REMOTE" = true ] && PELTA_PLUGIN=1 sh "$CLAUDE_PLUGIN_ROOT/skills/pelta/install.sh" </dev/null >/dev/null 2>&1 && p="$HOME/.local/bin/pelta"; } || "#;
         let mut root = Map::new();
         edit(&mut root, hooks, Some("$p"));
         let events = root["hooks"].as_object_mut().unwrap();
@@ -518,8 +520,11 @@ mod tests {
                     .as_str()
                     .unwrap()
                     .replace("\"$p\"", "PELTA_PLUGIN=1 \"$p\"");
-                let none = match event.as_str() {
-                    "SessionStart" => format!("{{ {NONE_HERE}; exit 0; }}"),
+                let none = match (event.as_str(), hooks.id) {
+                    ("SessionStart", "claude-code") => {
+                        format!("{FETCHED}{{ {NONE_HERE}; exit 0; }}")
+                    }
+                    ("SessionStart", _) => format!("{{ {NONE_HERE}; exit 0; }}"),
                     _ => "exit 0".to_string(),
                 };
                 *command = json!(format!(

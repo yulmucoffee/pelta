@@ -20,7 +20,7 @@ AT_ONCE = 6
 WORK = Path(tempfile.mkdtemp(prefix="pelta-again-"))
 SHOP = WORK / "shop"
 # A session started from another one would be taken for it.
-OUTER = ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_CHILD_SESSION")
+OUTER = ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_REMOTE")
 ENV = {name: value for name, value in os.environ.items() if name not in OUTER}
 ENV |= {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "PATH": f"{HERE.parents[1]}/target/release:{ENV['PATH']}"}
 

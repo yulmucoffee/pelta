@@ -25,7 +25,7 @@ cd "$work/release"
 if command -v sha256sum > /dev/null 2>&1; then sha256sum pelta-*; else shasum -a 256 pelta-*; fi | sed 's/ \*/  /' > checksums.txt
 
 export HOME="$work/home"
-unset PELTA_HOME USERPROFILE
+unset PELTA_HOME USERPROFILE CLAUDE_CODE_REMOTE
 cd "$work"
 PELTA_RELEASE="$from" sh "$root/plugin/skills/pelta/install.sh"
 # A second time, over the one that is there.
@@ -41,3 +41,13 @@ done
 sleep 2
 "$HOME/.local/bin/pelta" doctor
 "$HOME/.local/bin/pelta" doctor | grep -q "Claude Code: connected, heard from just now"
+
+# A session in the cloud begins on an empty computer with nothing but the plugin.
+export HOME="$work/cloud"
+mkdir -p "$HOME/.claude"
+hook=$(jq -r ".hooks.SessionStart[0].hooks[0].command" "$root/plugin/hooks/claude-code.json")
+printf '{"session_id":"s2","cwd":"%s","hook_event_name":"SessionStart"}' "$work/shop" |
+  CLAUDE_CODE_REMOTE=true CLAUDE_PLUGIN_ROOT="$root/plugin" PELTA_RELEASE="$from" PATH="/usr/bin:/bin:$PATH" sh -c "$hook"
+"$HOME/.local/bin/pelta" --version
+# The plugin has the hooks, and a second set would hold them back.
+test ! -e "$HOME/.claude/settings.json"

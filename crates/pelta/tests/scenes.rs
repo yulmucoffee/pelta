@@ -1548,6 +1548,38 @@ fn repositories_changed_for_one_goal_are_one_project() {
 }
 
 #[test]
+fn a_session_in_the_cloud_is_not_asked_to_keep_what_goes_with_its_computer() {
+    let world = World::new();
+    let claude = world.claude("c1");
+    let in_the_cloud = |mut command: Command, input: &str| {
+        command.env("CLAUDE_CODE_REMOTE", "true");
+        command.env("CLAUDE_CODE_SESSION_ID", "c1");
+        give(command, input)
+    };
+    let edit = json!({"session_id": "c1", "cwd": claude.folder, "tool_name": "Edit",
+        "tool_input": {"file_path": world.shop.join("src/pay.ts"), "new_string": "x"}});
+    let hook = world.command(&world.shop, &["hook", "claude-code", "PreToolUse"]);
+    assert_eq!(in_the_cloud(hook, &edit.to_string()).out, "");
+
+    std::fs::create_dir(world.home.join(".claude")).unwrap();
+    give(
+        world.command(&world.shop, &["tend", "claude-code", "PreToolUse"]),
+        &edit.to_string(),
+    );
+    let doctor = in_the_cloud(world.command(&world.shop, &["doctor"]), "").out;
+    assert!(
+        doctor.contains("Claude Code: connected, heard from just now"),
+        "{doctor}"
+    );
+
+    let rule = ["learned", "--rule", "Refunds are rounded down to 10"];
+    let kept = in_the_cloud(world.command(&world.shop, &rule), "");
+    assert_eq!(kept.code, 2);
+    assert_eq!(kept.err, "error: this computer goes when your session ends, and what is kept here goes with it. Nothing was written down\nnext: if your person wants it kept, write it into a file of the project, such as AGENTS.md, and commit that\n");
+    assert_eq!(world.person(&["learned"]).out.matches("Refunds").count(), 0);
+}
+
+#[test]
 fn repositories_changed_in_one_turn_are_one_project_though_no_goal_was_said() {
     let world = World::new();
     let (api, web) = (beside(&world, "shop-api"), beside(&world, "shop-web"));

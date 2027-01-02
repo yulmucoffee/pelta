@@ -25,6 +25,19 @@ curl -fsSL https://github.com/yulmucoffee/pelta/releases/latest/download/install
 
 Claude Code와 Codex에는 플러그인으로도 넣을 수 있습니다. 방법은 [영어 README](README.md#install)에 있습니다.
 
+### 클라우드에서
+
+웹의 Claude Code는 세션마다 비어 있는 새 컴퓨터에서 시작하므로, 거기에 설치한 것은 다음 세션에 남지 않습니다.
+대신 claude.ai 계정에 한 번만 넣어 둡니다.
+
+1. [claude.ai/customize/plugins](https://claude.ai/customize/plugins)에서 **Add**, **Add marketplace**를 차례로
+   누르고 `yulmucoffee/pelta`를 넣습니다.
+2. 거기 나온 **Pelta**를 추가합니다. **Sync automatically**를 켜 두면 새 버전도 저절로 들어옵니다.
+
+0.2.7부터는 그 뒤에 여는 모든 세션과 프로젝트의 모든 스레드에 Pelta가 저절로 붙고, 에이전트는 지금 고치려는
+파일을 바꾸는 열린 풀 리퀘스트를 미리 듣습니다. 그 컴퓨터는 세션이 끝나면 사라지므로, 배운 것을 남기는 일은
+클라우드에서는 하지 않습니다.
+
 ## 무엇이 달라지나
 
 **창을 바꿔도 이어서 합니다.** Claude Code가 한도에 걸려 중간에 멈췄습니다. Codex를 열고 "이어서 해줘"라고

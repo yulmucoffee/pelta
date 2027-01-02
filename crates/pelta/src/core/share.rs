@@ -95,6 +95,12 @@ fn keep(desk: &Desk, how: impl FnOnce(&mut Sharing)) -> Result<(), String> {
 
 pub fn command(cwd: &Path, args: &[&str]) -> Outcome {
     if let ["on", rest @ ..] = args {
+        if agent::is_on_a_passing_computer() {
+            return cannot(
+                "nothing can be shared from a session in the cloud",
+                "tell your person to ask an agent on their own computer to share this project",
+            );
+        }
         let is_known = |arg: &&str| !arg.starts_with('-') || [ANYONE, AGREED].contains(arg);
         return match rest.iter().all(is_known) {
             true => turn_on(cwd, rest),

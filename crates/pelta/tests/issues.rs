@@ -958,6 +958,33 @@ fn the_first_change_in_a_project_hears_of_the_open_pull_request_at_that_file_onc
 }
 
 #[test]
+fn a_session_in_the_cloud_that_stands_above_its_project_hears_of_the_open_pull_request_too() {
+    let world = World::new();
+    world.has_open(vec![an_open_pull(7, "jaewoo", "MEMBER")]);
+    let hook = |what: &str, event: &str, more: Value| {
+        let mut input = json!({"session_id": "c1", "cwd": world.root});
+        let fields = more.as_object().unwrap().clone();
+        input.as_object_mut().unwrap().extend(fields);
+        let mut command = world.command(&[what, "claude-code", event]);
+        command.env("CLAUDE_CODE_REMOTE", "true");
+        command.current_dir(&world.root);
+        give(command, &input.to_string()).out
+    };
+    hook("tend", "SessionStart", json!({"source": "startup"}));
+    std::fs::write(world.shop.join("pay.ts"), "two\n").unwrap();
+    let line = "cd shop && sed -i s/one/two/ pay.ts";
+    let ran = json!({"tool_name": "Bash", "tool_input": {"command": line}, "tool_response": {}});
+    let said = hook("hook", "PostToolUse", ran);
+    assert!(
+        said.contains("Pelta: pay.ts is also changed in pull request 7"),
+        "{said}"
+    );
+    let mut how = world.command(&["status", "pay.ts"]);
+    let how = common::ran(how.current_dir(&world.root).output().unwrap()).out;
+    assert!(how.contains("> pull-7 by jaewoo, "), "{how}");
+}
+
+#[test]
 fn a_strangers_pull_request_is_not_told_of_and_its_words_are_not_kept() {
     let world = World::new();
     let mut strange = an_open_pull(8, "stranger", "CONTRIBUTOR");

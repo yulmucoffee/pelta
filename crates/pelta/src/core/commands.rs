@@ -3,7 +3,7 @@
 
 use super::agent::{self, title};
 use super::checkout::Checkout;
-use super::desk::{now, Desk};
+use super::desk::{self, now, Desk};
 use super::issues::{self, Found};
 use super::joined::{self, Beside};
 use super::journal::{Line, What};
@@ -436,6 +436,14 @@ pub fn say(cwd: &Path, args: &[&str]) -> Outcome {
         Some(Err(outcome)) => return outcome,
         None => return cannot("nothing was said", "pelta --help"),
     };
+    let is_kept_here_alone =
+        matches!(said, What::Learned { .. } | What::Kept { .. }) && !wants_an_issue(args);
+    if is_kept_here_alone && agent::is_on_a_passing_computer() {
+        return cannot(
+            "this computer goes when your session ends, and what is kept here goes with it. Nothing was written down",
+            "if your person wants it kept, write it into a file of the project, such as AGENTS.md, and commit that",
+        );
+    }
     let sessions: Vec<String> = agent::running_this().map(|(_, session)| session).collect();
     let placed = joined::placed(cwd, &sessions, said).and_then(|(checkout, said)| {
         let (desk, said) = addressed(&checkout, said)?;
@@ -924,10 +932,17 @@ fn with_teammates(desk: &Desk, ledger: &Ledger) -> Vec<String> {
 }
 
 pub fn status_of(cwd: &Path, file: &str) -> Outcome {
-    let Some(checkout) = Checkout::around(cwd) else {
+    // An agent that stands above its project names the file as it was told of it.
+    let beneath = desk::folders()
+        .into_iter()
+        .filter(|folder| folder.starts_with(cwd) && folder.join(file).is_file());
+    let mut folders = std::iter::once(cwd.to_path_buf()).chain(beneath);
+    let Some((folder, checkout)) =
+        folders.find_map(|folder| Some((folder.clone(), Checkout::around(&folder)?)))
+    else {
         return not_here();
     };
-    let found = Desk::of(&checkout).zip(checkout.name_of(&cwd.join(file)));
+    let found = Desk::of(&checkout).zip(checkout.name_of(&folder.join(file)));
     let Some((desk, file)) = found.filter(|(_, file)| is_a_file(&checkout, file)) else {
         return cannot(
             &format!("there is no file {} here", one_line(file, NAME)),
