@@ -493,10 +493,12 @@ impl Ledger {
 
     /// What this session did last that is over, under its name.
     pub fn done_by(&self, session: &str) -> Option<&Work> {
-        let mut work = self.work.iter().rev();
-        work.find(|work| {
-            work.session == session && work.state == State::Done && !work.goal.is_empty()
-        })
+        let was_last_at = |work: &&Work| {
+            let last = work.asked_in.last();
+            last.is_some_and(|part| part.session == session)
+        };
+        let mut its_own = self.work.iter().rev().filter(was_last_at);
+        its_own.find(|work| work.state == State::Done && !work.goal.is_empty())
     }
 
     /// The files of the change this session took back last. Why is mostly said after it is gone.
