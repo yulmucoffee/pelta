@@ -102,12 +102,13 @@ pub fn card_lines(work: &Work) -> Vec<String> {
         ));
     }
     if !work.check.command.is_empty() {
-        let how = if work.check.passed {
-            "passed"
-        } else {
-            "failed"
+        let check = &work.check;
+        let how = match (check.passed, check.error.as_str()) {
+            (true, _) => "passed".to_string(),
+            (false, "") => "failed".to_string(),
+            (false, error) => format!("failed: {}", one_line(error, BRIEF)),
         };
-        lines.push(format!("last check: `{}` {how}", work.check.command));
+        lines.push(format!("last check: `{}` {how}", check.command));
     }
     if !work.last_words.is_empty() {
         let used: usize = lines.iter().map(|line| line.chars().count() + 1).sum();
