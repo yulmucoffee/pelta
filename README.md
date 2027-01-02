@@ -120,10 +120,11 @@ to use it.
 | "Keep the blog off that page" | `pelta settings hide blog`, and `pelta settings show blog` to have it back. `pelta settings` in your terminal lets you choose from a list. What is written down stays the same |
 | "Is Pelta working?" | `pelta doctor`: which agents are connected and when each was last heard from, and whether a newer Pelta is out |
 
-![The page: under each project the parts of it that were worked on, with a line for each task, solid where it was worked on and dotted where it waited, and what is next after now](docs/screen.gif)
+![The page: under each project the parts of it that were worked on, with a line for what was done one after another, solid where it was worked on and dotted where it waited, and what is next after now](docs/screen.gif)
 
-The page begins with the last three hours, and goes from one hour to a year. A task has its line while the time you
-look at has work on it, so lines come and go as you move along. Time in which nobody worked is folded into a band
+The page begins with the last three hours, and goes from one hour to a year. Each part of a project that was worked
+on then has one line, and another bends off it only for what was done at the same time. A line is called by the task that
+the upright line is on, so the names change as you move it. Time in which nobody worked is folded into a band
 that says how long it was. With more tasks in a day than fit, those that are over are one line for each part of the
 project, which opens when pressed. From a week on there are only the parts.
 

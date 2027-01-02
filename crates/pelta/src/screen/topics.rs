@@ -1,7 +1,7 @@
 //! Which part of a project each piece of work was about. Agents say it of what they do. What was
 //! done before that, or without Pelta, an agent of this computer sorts by its titles, in the
 //! background while the screen is open, and it is kept. It is asked in the same breath to say
-//! what is written on the page in another language than its own, or is too long for it.
+//! what is written on the page in another language than its own, or is too long to take in.
 
 use super::work::{Unsaid, Untold};
 use crate::core::desk::{self, now, Desk};
@@ -31,6 +31,8 @@ const NAME: usize = 24;
 const TITLE: usize = 120;
 /// What is wider is cut on the page. A Korean letter is as wide as two others.
 const WIDE: usize = 46;
+/// What is wider does not tell what it is at a look.
+const LONG: usize = 32;
 const PATIENCE: Duration = Duration::from_secs(120);
 
 #[derive(Default, Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -64,7 +66,7 @@ impl Topics {
         let mut of = |some: &[String], most: usize| -> Vec<String> {
             let newest = some.iter().take(most);
             let needs_one = |words: &&String| {
-                let is_own = Tongue::written_in(words) == tongue && width(words) <= WIDE;
+                let is_own = Tongue::written_in(words) == tongue && width(words) <= LONG;
                 !is_own && !words.is_empty() && !self.names.contains_key(*words)
             };
             let new = |words: &&String| seen.insert(words.to_string());

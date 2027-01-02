@@ -73,22 +73,15 @@ function stretched(task) {
     return i === stretches.length - 1 ? own : { ...own, id: `${task.id} ${start}`, end, last: end, live: false, asks: false, place: 'done' };
   });
 }
-/** What a task goes on from: the last work on the same part of the project that it has in it, when it began soon after. What was over before the work it was begun on is in it too. */
-function wentOnFrom(task, landed) {
-  const { from } = task;
-  if (!from || !task.topic || from.topic === task.topic) return from;
-  const before = landed.filter((other) => other !== task && other.end <= from.end && task.start - other.end <= REST);
-  return before.length ? latest(before) : from;
-}
 function allTasks(projects, now) {
   return projects.flatMap((project) => {
     const all = tasksOf(project, now), tasks = (isTogether() ? joined(all) : all).flatMap((task) => stretched(placed(task, now))).filter((task) => task.end >= farFrom(now));
     const drawn = new Map(tasks.flatMap((task) => (task.works || [task]).map(({ n }) => [n, task])));
     for (const task of tasks) task.from = drawn.get(task.from);
-    const merged = tasks.filter(({ state }) => state === 'merged'), landed = Map.groupBy(merged, ({ topic }) => topic), landedAt = new Map(merged.map(({ title, end }) => [title, end]));
+    const landedAt = new Map(tasks.filter(({ state }) => state === 'merged').map(({ title, end }) => [title, end]));
     // One closed for another of the same name ended as that one did.
     for (const task of tasks) if (task.state === 'dropped' && landedAt.get(task.title) >= task.start) Object.assign(task, { end: Math.min(task.end, landedAt.get(task.title)), marks: task.marks.filter(({ kind }) => kind !== 'drop') });
-    for (const task of tasks) Object.assign(task, { from: wentOnFrom(task, landed.get(task.topic) || []), takes: (task.takes || []).map(([at, n]) => ({ at, task: drawn.get(n) })) });
+    for (const task of tasks) Object.assign(task, { takes: (task.takes || []).map(([at, n]) => ({ at, task: drawn.get(n) })) });
     return tasks;
   });
 }
@@ -109,16 +102,30 @@ function lineOf(project, key, title, topic, all) {
 const oneTask = (line) => ({ ...line, items: line.items.map((one) => ({ ...one, parts: united(one.parts, REST), marks: one.marks.filter(({ kind, at }) => kind !== 'done' || at === one.end) })) });
 /** What goes on is first, then what waits. It goes by now alone, so that a line keeps its place wherever the timeline is. */
 const turnOf = ({ live, place }) => (live ? 0 : place === 'done' ? 2 : 1);
-/** A line for each task, by the parts of the project. It is one task whoever went on with it, in however many pull requests, and also when one was closed for another of the same name. */
-function taskLines(project, tasks) {
+/** The tasks of a project, by its parts. It is one task whoever went on with it, in however many pull requests, and also when one was closed for another of the same name.
+ *  What began after another was over goes on in its line, and what began meanwhile has one of its own. So a part has as many lines as were worked on at once, and they are the same wherever the timeline is. */
+function taskLines(project, tasks, isInView) {
   const begunAgain = new Set(tasks.filter(({ state }) => state === 'dropped').map(({ title }) => title));
-  const lines = [...Map.groupBy(tasks, ({ n, job, whole, title }) => job?.id ?? (whole || (begunAgain.has(title) ? title : n))).values()].map((some) => {
-    const last = latest(some), isOne = some.every(({ n }) => n === last.n), key = `task ${last.id}`;
-    return { ...(isOne ? { key, items: some, of: last } : oneTask(lineOf(project, key, last.whole || last.title, last.topic, some))), place: turnOf(last), last: last.last };
+  const all = [...Map.groupBy(tasks, ({ n, job, whole, title }) => job?.id ?? (whole || (begunAgain.has(title) ? title : n))).values()].flatMap((some) => {
+    const last = latest(some), isOne = some.every(({ n }) => n === last.n), { items, of } = isOne ? { items: some, of: last } : oneTask(lineOf(project, `task ${last.id}`, last.whole || last.title, last.topic, some));
+    for (const one of items) one.of = of;
+    return items;
   });
-  const least = (some, of) => Math.min(...some.map(of)), byTopic = [...Map.groupBy(lines, ({ of }) => of.topic)];
-  const inOrder = byTopic.sort(([a, some], [b, others]) => !a - !b || least(some, ({ place }) => place) - least(others, ({ place }) => place) || least(some, ({ last }) => -last) - least(others, ({ last }) => -last));
-  return inOrder.flatMap(([, some]) => inTurn(some));
+  const least = (some, of) => Math.min(...some.map(of)), turn = ({ of }) => turnOf(latest(of.tasks || [of]));
+  const inOrder = [...Map.groupBy(all, ({ of }) => of.topic)].sort(([a, some], [b, others]) => !a - !b || least(some, turn) - least(others, turn) || least(some, ({ end }) => -end) - least(others, ({ end }) => -end));
+  return inOrder.flatMap(([topic, some]) => {
+    const lanes = [];
+    for (const one of some.sort((a, b) => a.start - b.start || b.end - a.end)) {
+      const free = lanes.findIndex((lane) => lane.at(-1).end <= one.start), lane = lanes[free] || [], before = lane.at(-1);
+      if (free < 0) lanes.push(lane);
+      one.after = before && one.start - before.end <= REST ? before : null;
+      one.beside = one.after ? [] : lanes.filter((other) => other !== lane).map((other) => other.at(-1)).filter(({ end }) => end > one.start);
+      lane.push(one);
+    }
+    // The one that was begun last is next to the first, so that none has to cross another.
+    const [first, ...others] = lanes.map((lane, n) => ({ key: `lane ${project.folder}|${topic}|${n}`, items: lane.filter(isInView) }));
+    return [first, ...others.reverse()].filter(({ items }) => items.length).map((lane) => ({ ...lane, of: lane.items.at(-1).of, place: least(lane.items, turn) }));
+  });
 }
 /** With more lines than fit in a page, what is over in one part of a project is one line of it, the largest first. */
 function foldedOf(lines, isOpen) {
@@ -131,47 +138,24 @@ function foldedOf(lines, isOpen) {
     const key = keyOf(line), some = line.place === 2 && done.get(key);
     if (!some) return [line];
     if (isOpen(key)) return some.at(-1) === line ? [line, { key, title: T.less, unfolds: key, isWithin: true, of: { project: line.of.project } }] : [line];
-    return some[0] === line ? [{ ...lineOf(line.of.project, key, T.tasks(some.length), line.of.topic, some.flatMap(({ items }) => items.flatMap((one) => one.tasks || [one]))), unfolds: key }] : [];
+    return some[0] === line ? [{ ...lineOf(line.of.project, key, T.tasks(some.flatMap(({ items }) => items).length), line.of.topic, some.flatMap(({ items }) => items.flatMap((one) => one.tasks || [one]))), unfolds: key }] : [];
   });
 }
-/** Which line each was begun from, and when it left that one, which may go on. */
+/** The lines that still went on when each was begun, the longest first. */
 function begunFrom(items) {
   const lineOfTask = new Map(items.flatMap((one) => (one.tasks || [one]).map((task) => [task, one])));
   return new Map(items.flatMap((one) => {
-    const first = (one.tasks || [one]).reduce((a, b) => (b.start < a.start ? b : a)), from = lineOfTask.get(first.from);
-    return from && from !== one ? [[one, { from, left: first.from.end }]] : [];
+    const from = one.of ? one.beside : [lineOfTask.get((one.tasks || [one]).reduce((a, b) => (b.start < a.start ? b : a)).from)];
+    const meanwhile = from.filter((other) => other && other !== one && other.start < one.start && other.end > one.start && items.includes(other));
+    return meanwhile.length ? [[one, meanwhile]] : [];
   }));
 }
-/** What was over and then went into work that goes on, and when. Each goes into one: the first on the same part of the project that took it in. One that left a line does not come back to it, and of two that went on from each other only the later goes in. */
-function joinsOf(items, begun) {
+/** What was over and then went into work that goes on, and when. Each goes into one: the first on the same part of the project that took it in. */
+function joinsOf(items) {
   const lineOfTask = new Map(items.flatMap((one) => (one.tasks || [one]).map((task) => [task, one]))), joins = new Map();
   const takes = items.flatMap((into) => (into.tasks || [into]).flatMap((task) => (task.takes || []).map((took) => ({ into, at: took.at, one: lineOfTask.get(took.task) })))).sort((a, b) => a.at - b.at);
-  for (const { into, at, one } of takes) {
-    const isNew = one && one !== into && one.topic === into.topic && !joins.has(one) && one.end <= at && at - one.end <= REST && begun.get(one)?.from !== into && begun.get(into)?.from !== one;
-    if (isNew && !takes.some((other) => other.into === into && other.at === at && begun.get(other.one)?.from === one)) joins.set(one, { into, at });
-  }
+  for (const { into, at, one } of takes) if (one && one !== into && one.topic === into.topic && !joins.has(one) && one.end <= at && at - one.end <= REST) joins.set(one, { into, at });
   return joins;
-}
-/** Each line is followed by those that went on from it. The one that began last is next to it, so that no other has to cross it. What goes into a line is beside it for the same reason, and of several the one that was over first. */
-function inTurn(lines) {
-  const items = lines.flatMap((line) => line.items), begun = begunFrom(items), joins = joinsOf(items, begun), lineWith = new Map(lines.flatMap((line) => line.items.map((one) => [one, line])));
-  const beforeOf = ({ items: [first] }) => { const { from, left } = begun.get(first) || {}; return from && first.start - left <= REST ? lineWith.get(from) : undefined; };
-  const after = Map.groupBy(lines.filter(beforeOf), beforeOf), firstOf = new Map(), into = new Map(), beside = new Map();
-  const all = (line) => [line, ...(after.get(line) || []).flatMap(all)];
-  const firsts = lines.filter((line) => !beforeOf(line));
-  for (const first of firsts) for (const line of all(first)) firstOf.set(line, first);
-  for (const first of firsts) {
-    const took = all(first).flatMap((line) => line.items).map((one) => lineWith.get(joins.get(one)?.into)).find((line) => line && firstOf.get(line) !== first);
-    const isRound = (line) => line && (firstOf.get(line) === first || isRound(into.get(firstOf.get(line))));
-    if (took && !isRound(took)) { into.set(first, took); beside.set(took, [...(beside.get(took) || []), first]); }
-  }
-  const inOrder = (line) => {
-    const others = (beside.get(line) || []).sort((a, b) => a.last - b.last), next = (after.get(line) || []).toSorted((a, b) => b.items[0].start - a.items[0].start).flatMap(inOrder);
-    return firstOf.get(line) === line ? [...others.reverse().flatMap(inOrder), line, ...next] : [line, ...others.flatMap(inOrder), ...next];
-  };
-  const least = (some, of) => Math.min(...some.map(of));
-  const groups = firsts.filter((first) => !into.has(first)).map(inOrder).sort((a, b) => least(a, ({ place }) => place) - least(b, ({ place }) => place) || least(a, ({ last }) => -last) - least(b, ({ last }) => -last));
-  return groups.flat();
 }
 /** A line for each part of the project with a task that is in view. They too are in one order wherever the timeline is. */
 function topicLines(project, tasks, isInView) {

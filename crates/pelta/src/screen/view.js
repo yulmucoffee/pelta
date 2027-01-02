@@ -213,7 +213,7 @@ function arrange(span = state.span) {
   } else {
     const isHere = ([from, to]) => scaled(to, span) > left && scaled(from, span) < right, isWorked = ({ parts }) => parts.some(isHere), day = todayFrom(end);
     const byProject = [...Map.groupBy(tasks.filter(isChosen), (task) => task.project)].sort(([a], [b]) => b.work.last - a.work.last);
-    let lines = byProject.flatMap(([project, all]) => (isByTopic(span) ? topicLines(project, all, isWorked) : taskLines(project, all).filter(({ items }) => items.some(isWorked))));
+    let lines = byProject.flatMap(([project, all]) => (isByTopic(span) ? topicLines(project, all, isWorked) : taskLines(project, all, isWorked)));
     if (span > HOURS + 0.5 && !isByTopic(span)) lines = foldedOf(lines, (key) => state.unfolded.has(key));
     const linesIn = Map.groupBy(lines, ({ of }) => of.project);
     let before = null;
@@ -228,8 +228,7 @@ function arrange(span = state.span) {
   }
   at.set('end', { y: y + GAP, o: 1 });
   const stopped = isYear ? [] : tasks.filter((task) => task.place === 'stopped' && task.state === 'open' && isChosen(task)).sort((a, b) => b.last - a.last);
-  const begun = begunFrom(items);
-  Object.assign(scene, { opened, at, rows, items, stopped, begun, taken: joinsOf(items, begun), empty: !rows.length });
+  Object.assign(scene, { opened, at, rows, items, stopped, begun: begunFrom(items), taken: joinsOf(items), empty: !rows.length });
 }
 /** Lines that changed their place or what is on them. */
 const layout = () => JSON.stringify([...scene.at].map(([key, { y }]) => [key, y]));
@@ -297,29 +296,26 @@ const lineAt = () => (state.span === YEAR ? scene.now : state.head ?? state.end 
 const isPointing = () => lineAt() < scene.now;
 /** What has its line, with what leads to it but not a long rest before it, under the upright line, or so near to it that its mark is. Much of what is done takes a moment, which no line hits. */
 function under(row) {
-  const x = headX(), joinOf = (one) => { const join = seen.joins.get(one.id); return join?.bend || !join?.isRest ? join : null; }, far = (one) => Math.max((joinOf(one)?.from ?? X(one.start)) - x, x - X(one.end), 0);
+  const x = headX(), far = (one) => Math.max((seen.joins.get(one.id)?.bend[0] ?? X(one.start)) - x, x - X(one.end), 0);
   const nearest = row?.items?.reduce((best, one) => (best && far(best) < far(one) ? best : one), null);
   return nearest && far(nearest) <= BESIDE && (isPointing() || nearest.end === scene.now) ? nearest : null;
 }
+/** What a row is called: several tasks may follow each other on it, and it has the name of the one at the upright line, or else of the last before it. */
+const namedOn = (row) => (row.items?.[0]?.of ? (under(row) || row.items.findLast(({ start }) => start <= lineAt()) || row.items[0]).of : row.of);
 const isSeen = (x) => x >= -1 && x <= widthOf() + 1;
 const canMove = () => state.span !== YEAR;
 
-const isFrom = (one, before) => { for (let at = scene.begun.get(one)?.from; at; at = scene.begun.get(at)?.from) if (at === before) return true; return false; };
 const firstMark = (one) => X(Math.min(one.end, ...one.marks.map(({ at }) => at)));
-/** How a line comes from the one it was begun from: straight on, or in one bend that crosses nothing. */
+/** How a line leaves one that it was begun beside: in one bend that crosses nothing. */
 function bendOf(one, others) {
-  const { from, left } = scene.begun.get(one) || {}, { y } = seen.at.get(one.id), x = X(one.start), right = X(one.end), gap = one.start - left;
-  if (!from || gap > (isByTopic(seen.span) ? DAY : REST) || from.topic !== one.topic) return null;
-  const began = X(left), a = seen.at.get(from.id), isRest = gap > REST, onLine = (other, low, high) => other !== one && other !== from && X(other.start) < high && X(other.end) > low;
-  if (!a || Math.abs(a.y - y) < 1) return null;
-  const start = Math.max(began + BESIDE, x - BEND[1]), wide = Math.min(clamp(x - start, ...BEND), right - start - 2);
-  if (Math.abs(a.y - y) > (isByTopic(seen.span) ? FAR_BY_TOPIC : FAR) || wide < BEND[0] || (one.tasks && start + wide > firstMark(one))) return null;
-  const between = others.filter((other) => { const at = seen.at.get(other.id).y; return at > Math.min(a.y, y) + 1 && at < Math.max(a.y, y) - 1; });
-  // Those that left the same line bend alike, so that one that goes farther is never on the others.
-  if (between.some((other) => onLine(other, start, start + wide) && (scene.begun.get(other)?.from !== from || X(other.start) < x))) return null;
-  const taken = others.filter((other) => Math.abs(seen.at.get(other.id).y - a.y) < 1 && onLine(other, began + 1, start));
-  if (!taken.every((other) => isFrom(other, from))) return null;
-  return { from: start, straight: !taken.length && from.end <= left && [began, start], bend: [start, start + wide], y: a.y, isRest };
+  const { y } = seen.at.get(one.id), x = X(one.start), far = isByTopic(seen.span) ? FAR_BY_TOPIC : FAR;
+  for (const from of scene.begun.get(one) || []) {
+    const { y: top } = seen.at.get(from.id), start = Math.max(X(from.start) + BESIDE, x - BEND[1]), wide = Math.min(clamp(x - start, ...BEND), X(one.end) - start - 2);
+    if (Math.abs(top - y) < 1 || Math.abs(top - y) > far || wide < BEND[0] || (one.tasks && start + wide > firstMark(one))) continue;
+    const isInWay = (other) => { const { y: at } = seen.at.get(other.id); return at > Math.min(top, y) + 1 && at < Math.max(top, y) - 1 && X(other.start) < start + wide && X(other.end) > start; };
+    if (!others.some(isInWay)) return { bend: [start, start + wide], y: top };
+  }
+  return null;
 }
 
 /** How a line goes into the one that took in what was done on it, in one bend that crosses nothing. */
@@ -338,7 +334,7 @@ function endOf(one, others) {
 const CRUMB = 40, STUB = 28, DOTS = 6;
 /** A line goes on from where it comes from to where it ends. Where nothing was done it is dotted. */
 function pathsOf(one) {
-  const paths = [], wide = widthOf(), { y } = seen.at.get(one.id), join = seen.joins.get(one.id), inner = join?.bend?.[1] ?? -Infinity, end = X(one.end);
+  const paths = [], wide = widthOf(), { y } = seen.at.get(one.id), join = seen.joins.get(one.id), inner = join?.bend[1] ?? -Infinity, end = X(one.end);
   const add = (key, d, isRest) => paths.push({ key: `${one.id} ${key}`, d, one, isRest });
   const curve = (key, [from, to], at, until) => { const middle = (from + to) / 2; if (to > -60 && from < wide + 60) add(key, `M${from} ${at}C${middle} ${at} ${middle} ${until} ${to} ${until}`, false); };
   // What is left of the page is not drawn, and yet the dots of a rest move along with it.
@@ -356,10 +352,10 @@ function pathsOf(one) {
   };
   const parts = solid(one.parts), start = Math.max(X(one.start), inner), last = parts.at(-1);
   if (last && end - last[1] < CRUMB) last[1] = Math.max(last[1], end);
-  if (parts.length && !join && !one.year) parts[0][0] = Math.min(parts[0][0], firstMark(one) - STUB);
-  if (join?.straight) across('before', ...join.straight, join.y, join.straight[1] - join.straight[0] >= CRUMB);
+  if (parts.length && !join && !one.after && !one.year) parts[0][0] = Math.min(parts[0][0], firstMark(one) - STUB);
+  if (one.after) across('before', X(one.after.end) + BESIDE, start, y, start - X(one.after.end) >= CRUMB);
   if (start < end) across('rest', start, end, y, true);
-  if (join?.bend) curve('bend', join.bend, join.y, y);
+  if (join) curve('bend', join.bend, join.y, y);
   const went = seen.ends.get(one.id);
   if (went) { across('over', went.over, went.bend[0], y, went.bend[0] - went.over >= CRUMB); curve('into', went.bend, y, went.to); }
   parts.forEach(([from, to], i) => across(i, from, to, y));
@@ -405,7 +401,7 @@ function draw() {
   const ends = new Map();
   for (const one of items) { const { y } = at.get(one.id); ends.set(y, Math.max(ends.get(y) ?? 0, one.end)); }
   keep($('marks'), marksOf(items, named, heads).map((mark) => ({ ...mark, key: `${mark.one.id} ${mark.kind} ${mark.at}` })), (mark) => h('div', {}, mark.kind === 'ship' && icon('ship'), h('i'), icon('done')), (el, { one, at: then, kind, x, y }) => {
-    const isOver = kind === 'done' && then === ends.get(y);
+    const isOver = kind === 'done' && then === (one.of ? one.end : ends.get(y));
     el.className = `mark ${kind}${isOver ? ' over' : ''}`;
     el.style.cssText = `left:${x}px;top:${y}px;opacity:${at.get(one.id).o};color:${isOver ? TONES.over : TONES[kind] || colorOf(one.tone)}`;
     el.style.setProperty('--dim-by', dim(one));
@@ -423,7 +419,7 @@ function draw() {
   $('names').style.setProperty('--faces', `${[0, 26, 38][most] ?? 66}px`);
   $('names').classList.toggle('alone', !most);
   keep($('names'), scene.rows, ({ key }) => h('div', { class: 'row', 'data-key': key }), (el, row) => {
-    const { y, o } = at.get(row.key), one = row.year || (row.title ? null : row.of);
+    const { y, o } = at.get(row.key), one = row.year || (row.title ? null : namedOn(row));
     const isOn = Boolean(one) && state.row === one.id, isLit = Boolean(one && !one.year && (isPointing() ? under(row) : one.live || one.asks));
     el.style.cssText = `top:${y}px;opacity:${o * (lit && one && !row.items.some(({ id }) => id === lit) ? 0.5 : 1)}`;
     const sign = signOf(row.head?.name, row.isQuiet, row.title, row.unfolds, one?.id, one?.title, one?.topic, one?.people, one?.agent, one?.since, isLit, isOn, firsts.get(row.key), Boolean(scene.opened));
@@ -456,7 +452,8 @@ const gapsNow = () => scene.gaps[Math.min(Math.round(seen.span), MONTH)];
 function firstsOf(rows) {
   const firsts = new Map();
   let before = null;
-  for (const { key, of } of rows) {
+  for (const row of rows) {
+    const { key } = row, of = namedOn(row);
     const isLike = of?.topic !== undefined && of.topic === before?.topic, next = of?.asks && !of.live ? nextOf(of) : '';
     firsts.set(key, { topic: !isLike, agent: !isLike || of.agent !== before.agent, next: !next || next !== before?.next });
     before = of && { topic: of.topic, agent: of.agent, next };
@@ -603,7 +600,7 @@ const toldOf = (job, title) => [job.goal !== title && h('p', { class: 'goal' }, 
   job.files.length > 0 && h('p', { class: 'fine', title: job.files.join('\n') }, job.files.slice(0, FILES).map(pathOf).join(', ') + (job.files.length > FILES ? T.others(job.files.length - FILES) : '')), job.check && h('p', { class: 'fine' }, h('code', {}, job.check.command), ` ${job.check.passed ? T.passed : T.failed}`)].filter(Boolean);
 /** What is known of the task that was pressed, beside the timeline. It stays while the timeline is moved. */
 function side() {
-  const task = !isPanel() && state.span !== YEAR && state.row && (scene.tasks.find(({ id }) => id === state.row) || scene.rows.find(({ of }) => of?.id === state.row)?.of);
+  const task = !isPanel() && state.span !== YEAR && state.row && (scene.tasks.find(({ id }) => id === state.row) || scene.items.find(({ of }) => of?.id === state.row)?.of);
   $('side').hidden = !task;
   $('page').classList.toggle('split', Boolean(task));
   if (!task) return;
@@ -744,7 +741,7 @@ function panel() {
 function hoverAt(event) {
   const box = $('lines').getBoundingClientRect(), x = event.clientX - box.left, y = event.clientY - box.top;
   const label = event.target.closest?.('.row')?.dataset.key;
-  if (label) { const one = scene.rows.find(({ key }) => key === label)?.items?.at(-1); return one && { id: one.id }; }
+  if (label) { const row = scene.rows.find(({ key }) => key === label), told = row && namedOn(row), one = row?.items?.findLast(({ of }) => !of || of === told); return one && { id: one.id }; }
   const near = scene.items.filter((one) => Math.abs(scene.at.get(one.id).y - y) <= 14 && x >= X(one.start) - 8 && x <= X(one.end) + 13);
   const one = near.find((some) => x >= X(some.start) && x <= X(some.end)) || near[0];
   if (!one) return null;
@@ -897,7 +894,7 @@ $('shut').onclick = shut;
 $('shut').setAttribute('aria-label', T.shut);
 $('names').onclick = ({ target }) => {
   const row = scene.rows.find((one) => one.key === target.closest('.row')?.dataset.key), open = target.dataset.open || (row?.year && !scene.opened && row.year.project.folder);
-  const one = !row?.year && row?.of, key = row?.unfolds;
+  const one = row && !row.year && namedOn(row), key = row?.unfolds;
   if (key) unfold(key); else if (open) visit({ open }); else if (one) press(one.id);
 };
 const unfold = (key) => { if (!state.unfolded.delete(key)) state.unfolded.add(key); render(320); };
@@ -999,7 +996,7 @@ function known(data) {
       task.id = n ? `${id} ${n}` : id;
       task.original = task.title;
       task.topic = say(task.topic);
-      task.title = (isForeign(task.title) && task.name) || say(task.title);
+      task.title = say(task.name || task.title);
       // That it was committed is all there is to tell where the words are those of the task.
       for (const step of task.steps) if (step[1] === 'commit') step[2] = step[2].map(say).filter((words) => words !== task.title);
       if (task.title !== task.original && task.pull && isForeign(task.pull.title)) task.pull.title = '';
