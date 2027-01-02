@@ -3,7 +3,6 @@ use super::topics::Topics;
 use crate::core::agent;
 use crate::core::git;
 use crate::core::open;
-use crate::core::person::Tongue;
 use crate::core::pulls::{Fate, Pull, Pulls, Waiting};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
@@ -910,10 +909,9 @@ fn done(
                 topic: task.topic.clone(),
             });
         }
-        if last.is_some() && task.name.is_empty() {
-            work.unsaid.titles.push(task.title.clone());
-        }
         if last.is_some() {
+            let name = Some(&task.name).filter(|name| !name.is_empty());
+            work.unsaid.titles.push(name.unwrap_or(&task.title).clone());
             work.unsaid.jobs.push(task.title.clone());
         }
         work.unsaid.topics.push(task.topic.clone());
@@ -1133,7 +1131,7 @@ fn tell(tasks: &mut Vec<Task>, told: &Records, person: Option<&str>, since: i64)
                 let is_own = task.state == State::Open || task.landed.is_none();
                 if is_own && !job.goal.is_empty() {
                     task.title.clone_from(&job.goal);
-                } else if Tongue::written_in(&job.goal) != Tongue::written_in(&task.title) {
+                } else {
                     task.name.clone_from(&job.goal);
                 }
                 if task.state == State::Open {
@@ -1652,6 +1650,29 @@ mod tests {
         );
         assert_eq!(work.tasks[1].is_working, Some(true));
         assert_eq!(work.tasks[2].why, "The provider refuses it");
+    }
+
+    #[test]
+    fn what_landed_goes_by_what_its_agent_called_it() {
+        let repo = Repo::new("called");
+        repo.branch("fix", "Round refunds", CLAUDE, &[90]);
+        repo.merge("fix", "Round refunds down, and say so in the mail", 80);
+        let refs = git::refs(&repo.0).unwrap();
+        let work = repo.read_with(Told {
+            mine: Records {
+                work: vec![Job {
+                    goal: "Round refunds down".to_string(),
+                    landed: refs.split('\t').next().unwrap().to_string(),
+                    state: Stage::Done,
+                    at: NOW - 80 * MINUTE,
+                    was_seen: true,
+                    ..Job::default()
+                }],
+                ..Records::default()
+            },
+            ..Told::default()
+        });
+        assert_eq!(work.tasks[0].name, "Round refunds down");
     }
 
     #[test]
