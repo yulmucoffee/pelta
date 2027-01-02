@@ -328,8 +328,10 @@ pub fn checkout_of(desk: &Desk) -> Option<Checkout> {
         .find_map(|folder| Checkout::around(folder).filter(|_| folder.is_dir()))
         .or_else(|| Checkout::around(&share::folder(desk)?))
         .or_else(|| {
-            let here = Checkout::around(&std::env::current_dir().ok()?)?;
-            (Desk::of(&here).as_ref() == Some(desk)).then_some(here)
+            let here = std::env::current_dir().ok();
+            let known = here.into_iter().chain(desk::folders());
+            let mut known = known.filter_map(|folder| Checkout::around(&folder));
+            known.find(|checkout| Desk::of(checkout).as_ref() == Some(desk))
         })
 }
 

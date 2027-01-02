@@ -4,6 +4,8 @@
 # are merged.
 # usage: measure/sessions/names.sh [model] [runs of each]
 set -eu
+# In the cloud Pelta asks for less, and this is about what it does elsewhere.
+unset CLAUDE_CODE_REMOTE
 model=${1:-claude-sonnet-5-6}
 runs=${2:-1}
 root=$(cd "$(dirname "$0")/../.." && pwd)

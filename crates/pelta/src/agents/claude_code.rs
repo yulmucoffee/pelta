@@ -68,8 +68,14 @@ impl Agent for ClaudeCode {
         super::folder("CLAUDE_CONFIG_DIR", ".claude").map(|dir| dir.join("settings.json"))
     }
     fn has_the_plugin(&self) -> bool {
-        self.file()
-            .is_some_and(|file| json_hooks::has_the_plugin(&file))
+        super::is_run_by_the_plugin()
+            || self
+                .file()
+                .is_some_and(|file| json_hooks::has_the_plugin(&file))
+    }
+    fn is_on_a_passing_computer(&self) -> bool {
+        std::env::var_os("CLAUDE_CODE_REMOTE")
+            .is_some_and(|is_in_the_cloud| is_in_the_cloud == "true")
     }
     fn shuts_its_commands_in(&self) -> bool {
         false

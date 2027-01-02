@@ -12,7 +12,7 @@ use super::open;
 use super::settle;
 use super::share;
 use super::work::State;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -28,16 +28,28 @@ pub fn beside(id: &str, event: &str) {
     };
     let cwd = Path::new(at.cwd);
     desk::hear(agent.id());
+    let mut folders = vec![cwd.to_path_buf()];
+    if agent.is_on_a_passing_computer() && Checkout::around(cwd).is_none() {
+        // Such a session begins above the projects it was given, and nothing else lies there.
+        folders.extend(beneath(cwd));
+    }
     if at.moment == Moment::Started {
-        desk::add_folder(cwd);
         desk::forget_sessions(FORGOTTEN);
-        open::begin(cwd);
+        for folder in &folders {
+            desk::add_folder(folder);
+            open::begin(folder);
+        }
     }
-    if let Moment::Ran { took, .. } = at.moment {
+    if let Moment::Ran { line, took, .. } = at.moment {
         let hook = Hook::of(agent, &at);
-        let _ = find_changes(&hook, took);
+        let _ = find_changes(&hook, line, took);
     }
-    let desks = Desk::at_hand(at.session, cwd);
+    let mut desks = Desk::of_session(at.session);
+    for desk in folders.iter().filter_map(|folder| Desk::around(folder)) {
+        if desk.at.is_dir() && !desks.contains(&desk) {
+            desks.push(desk);
+        }
+    }
     for desk in &desks {
         if at.moment == Moment::Compacted {
             let _ = desk.add(&Hook::of(agent, &at).line(None, What::Compacted));
@@ -52,11 +64,17 @@ pub fn beside(id: &str, event: &str) {
     }
 }
 
+fn beneath(folder: &Path) -> impl Iterator<Item = PathBuf> {
+    let inside = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    let inside = inside.map(|one| one.path());
+    inside.filter(|one| one.join(".git").exists())
+}
+
 /// They are this session's unless another one said that it is at them.
-fn find_changes(hook: &Hook, took: Duration) -> Option<()> {
+fn find_changes(hook: &Hook, line: &str, took: Duration) -> Option<()> {
     // Only git can say, and by then it may be a while since the command ended.
     let began = Instant::now();
-    let checkout = Checkout::around(hook.cwd)?;
+    let checkout = hook::checkout_of(line, hook.cwd)?;
     let desk = Desk::of(&checkout)?;
     let pending = git::pending(&checkout.folder, &checkout.branch(), true)?;
     let ledger = desk.ledger();

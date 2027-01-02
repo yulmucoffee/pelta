@@ -3,6 +3,8 @@
 # repository on this computer. Prints what each session ran, and how it ended.
 # usage: measure/sessions/two-people.sh [model]
 set -eu
+# In the cloud Pelta asks for less, and this is about what it does elsewhere.
+unset CLAUDE_CODE_REMOTE
 model=${1:-claude-haiku-5-5}
 root=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/pelta-two-people-XXXXXX")

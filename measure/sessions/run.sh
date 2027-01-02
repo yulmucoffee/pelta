@@ -4,6 +4,8 @@
 # Prints what each ran, how it ended, and what Pelta told each.
 # usage: measure/sessions/run.sh [model]
 set -eu
+# In the cloud Pelta asks for less, and this is about what it does elsewhere.
+unset CLAUDE_CODE_REMOTE
 model=${1:-claude-haiku-5-5}
 root=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/pelta-sessions-XXXXXX")

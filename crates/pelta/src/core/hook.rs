@@ -197,13 +197,21 @@ impl<'a> Hook<'a> {
             words.extend(self.rules_beside(&ledger, text));
             ledger.apply(&line);
             words.extend(nobody_is_at(&desk, &ledger, self.session));
-            words.extend(ask_for_a_goal(&ledger, self.session));
+            words.extend(self.ask_for_a_goal(&ledger));
             let words = self.new_to_it(&ledger, words);
             line.told = keys(&words);
             let _ = desk.add(&line);
             all.extend(words);
         }
         all
+    }
+
+    fn ask_for_a_goal(&self, ledger: &Ledger) -> Option<Word> {
+        let work = ledger
+            .work_of(self.session)
+            .filter(|work| work.goal.is_empty() && !self.agent.is_on_a_passing_computer())?;
+        let left_off = ledger.told_of(self.session, work);
+        Some(say::no_goal(ledger, work, left_off))
     }
 
     fn held(&self, ledger: &Ledger, checkout: &Checkout, files: &[String]) -> Vec<Word> {
@@ -393,7 +401,7 @@ impl<'a> Hook<'a> {
     }
 
     fn wrote(&self, command: &str, took: Duration) -> Vec<Word> {
-        let Some(checkout) = Checkout::around(self.cwd) else {
+        let Some(checkout) = checkout_of(command, self.cwd) else {
             return Vec::new();
         };
         let (_, mut changed) = named_in(command, took, self.cwd, &checkout);
@@ -415,7 +423,7 @@ impl<'a> Hook<'a> {
     }
 
     fn ran(&self, command: &str, failed: bool, output: &str, took: Duration) -> Option<Vec<Word>> {
-        let checkout = Checkout::around(self.cwd)?;
+        let checkout = checkout_of(command, self.cwd)?;
         let desk = Desk::of(&checkout).filter(|desk| desk.at.is_dir())?;
         let ledger = desk.ledger();
         let session = ledger.sessions.get(self.session);
@@ -431,7 +439,7 @@ impl<'a> Hook<'a> {
             words.extend(self.altered(&desk, &ledger, &checkout, ""));
             // Changes that no command named are found beside the agent, after the one that made them.
             words.extend(nobody_is_at(&desk, &ledger, self.session));
-            words.extend(ask_for_a_goal(&ledger, self.session));
+            words.extend(self.ask_for_a_goal(&ledger));
         }
         let (files, _) = named_in(command, took, self.cwd, &checkout);
         let mut line = self.line(Some(&checkout), What::Told);
@@ -457,7 +465,9 @@ impl<'a> Hook<'a> {
                 .into_iter()
                 .flatten()
                 .find(|before| before.command == *command);
-            if let Some(before) = before.filter(|before| *passed && before.is_worth_a_note()) {
+            if let Some(before) = before.filter(|before| {
+                *passed && before.is_worth_a_note() && !self.agent.is_on_a_passing_computer()
+            }) {
                 words.push(say::got_over(before));
             }
         }
@@ -503,7 +513,10 @@ impl<'a> Hook<'a> {
                             Some(say::answered(work))
                         }
                         State::Dropped
-                            if is_mine && work.to.is_empty() && now() - work.ended < DROPPED =>
+                            if is_mine
+                                && work.to.is_empty()
+                                && now() - work.ended < DROPPED
+                                && !self.agent.is_on_a_passing_computer() =>
                         {
                             Some(say::dropped(work))
                         }
@@ -600,7 +613,7 @@ impl<'a> Hook<'a> {
         if self.is_only_ours(line) {
             return self.agent.say(event, Reply::Let);
         }
-        if !turns_sharing_on(line) {
+        if !turns_sharing_on(line) || self.agent.is_on_a_passing_computer() {
             return None;
         }
         let Some(projects) = self.to_be_shared(line) else {
@@ -872,13 +885,6 @@ fn closed(desk: &Desk, ledger: &Ledger) -> Vec<Word> {
         .collect()
 }
 
-fn ask_for_a_goal(ledger: &Ledger, session: &str) -> Option<Word> {
-    let work = ledger
-        .work_of(session)
-        .filter(|work| work.goal.is_empty())?;
-    Some(say::no_goal(ledger, work, ledger.told_of(session, work)))
-}
-
 fn keys(words: &[Word]) -> Vec<String> {
     words.iter().map(|word| word.key.clone()).collect()
 }
@@ -890,6 +896,17 @@ fn has_a_name_in(note: &Note, text: &str) -> bool {
             .any(|name| note.names.contains(name))
 }
 
+fn begins_in(line: &str, cwd: &Path) -> Option<PathBuf> {
+    let folder = line.trim_start().strip_prefix("cd ")?;
+    let folder = folder.split(['&', ';', '\n']).next()?;
+    Some(cwd.join(folder.trim().trim_matches(['"', '\''])))
+}
+
+/// An agent may stand above the projects it works in, and enter one in each command.
+pub fn checkout_of(line: &str, cwd: &Path) -> Option<Checkout> {
+    Checkout::around(cwd).or_else(|| Checkout::around(&begins_in(line, cwd)?))
+}
+
 /// Many an agent reads and writes through its shell alone.
 fn named_in(
     line: &str,
@@ -899,11 +916,7 @@ fn named_in(
 ) -> (Vec<String>, Vec<String>) {
     let is_part = |c: char| c.is_alphanumeric() || "-_./@+".contains(c);
     let mut folders = vec![cwd.to_path_buf()];
-    let first = line.trim_start().strip_prefix("cd ");
-    folders.extend(first.and_then(|rest| {
-        let folder = rest.split(['&', ';', '\n']).next()?;
-        Some(cwd.join(folder.trim().trim_matches(['"', '\''])))
-    }));
+    folders.extend(begins_in(line, cwd));
     let words: BTreeSet<&str> = line
         .split(|c| !is_part(c))
         .filter(|word| word.trim_matches('.').contains('.'))

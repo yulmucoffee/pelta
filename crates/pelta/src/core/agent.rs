@@ -30,6 +30,10 @@ pub trait Agent: Sync {
     fn hears_at_a_prompt(&self) -> bool {
         true
     }
+    /// Whether this computer was lent to one session and goes with it, and what is kept here too.
+    fn is_on_a_passing_computer(&self) -> bool {
+        false
+    }
     /// Starts it for the one question it is sent on its input, with its cheapest model, no tools and
     /// nothing of this left among its conversations.
     fn answers(&self) -> Option<Command> {
@@ -103,6 +107,10 @@ pub fn named(name: &str) -> Option<&'static dyn Agent> {
 
 pub fn hooked(id: &str) -> Option<&'static dyn Agent> {
     all().iter().copied().find(|agent| agent.id() == id)
+}
+
+pub fn is_on_a_passing_computer() -> bool {
+    running_this().any(|(agent, _)| agent.is_on_a_passing_computer())
 }
 
 pub fn title(name: &str) -> &str {
