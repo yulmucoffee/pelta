@@ -45,7 +45,7 @@ next. Add Pelta to your claude.ai account instead, once:
 2. Add **Pelta** from it. Turn on **Sync automatically**, and you have each new version by itself.
 
 From version 0.2.7 on, every session you start after that has Pelta, and so has every thread of a project, whichever
-repository it works in. The plugin fetches the program when the session starts, in about half a second. Your agent
+repository it works in. The plugin fetches the program when the session starts, within a second. Your agent
 then hears of the open pull requests that change the files it is about to change. What agents learned does not come
 along: that computer is gone after the session, so there Pelta asks for no notes, and says so when you want one kept.
 
