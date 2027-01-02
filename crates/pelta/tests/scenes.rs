@@ -932,6 +932,15 @@ fn who_is_deaf_when_its_person_speaks_is_told_at_its_first_tool() {
 }
 
 #[test]
+fn what_another_did_for_a_session_is_not_named_to_it_as_its_own() {
+    let world = World::new();
+    let claude = world.claude("c1");
+    let id = id_in(&claude.says(&["ask", "codex", "Check the refund rounding"]));
+    world.codex("x1").says(&["answer", &id, "It holds"]);
+    assert_eq!(claude.edits("src/log.ts"), "");
+}
+
+#[test]
 fn grok_carries_on_and_is_carried_on_from() {
     let world = World::new();
     let grok = Session {
