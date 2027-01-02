@@ -40,10 +40,7 @@ fn main() {
     probe.share(&root, &shared);
 
     let size = std::fs::metadata(&probe.pelta).map_or(0, |meta| meta.len());
-    println!(
-        "binary {:.2} MB, {runs} runs each",
-        size as f64 / 1_048_576.0
-    );
+    println!("binary {:.2} MB, {runs} runs each", size as f64 / 1e6);
     let edit = event(
         "probe",
         "Edit",

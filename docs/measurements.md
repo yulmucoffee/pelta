@@ -8,6 +8,7 @@ target/release/pelta-probe target/release/pelta 1000   # hook time and binary si
 measure/sessions/run.sh                                # three real Claude Code sessions
 measure/sessions/two-people.sh                         # two people who share a project
 python3 measure/again/run.py                           # whether a failure comes back in the next session
+python3 measure/handover/run.py                        # whether work that was cut off is finished
 measure/sessions/names.sh                              # a name that is changed elsewhere
 measure/screen/run.sh                                  # the screen
 ```
@@ -37,12 +38,15 @@ after each command, before each change and each file it reads, and at the start 
 - Claude Code and Grok name the model only in the session's transcript, so the hook reads up to its last
   64 KB. That took 0.11 ms more with an answer near the end and 0.18 ms with none in reach: medians of
   600 runs each, taken in turn, 2026-12-31. The rows above are without a transcript.
+- What a person had asked for is looked up once in a session, when it comes to work that another left off: in the
+  last 64 MB of that conversation at most. That hook took 2.3 ms in all with a conversation of 1 MB, 13 ms with
+  13 MB and 62 ms with 63 MB: medians of 15 runs each, 2027-01-02.
 - What asks git runs beside the agent, as `pelta tend`, and is not in these numbers.
 - Not measured: a cold first run.
 
 ## Binary size
 
-2.20 MB: `pelta` with the screen's page built in, Linux x86_64, glibc. Release profile:
+2.49 MB: `pelta` with the screen's page built in, Linux x86_64, glibc. Release profile:
 `opt-level = "s"`, fat LTO, one codegen unit, `panic = "abort"`, stripped. With `opt-level = 3` it is a fifth larger, and no
 faster in the runs above.
 
@@ -114,6 +118,30 @@ program checks whether it does.
   session, with Pelta or without. Pelta saves little there.
 - Claude Code's own memory was off. The project is small and the failures were made up, so this shows that a
   failure can be kept from coming back, not how often that happens in your work.
+
+## Work that was cut off
+
+Claude Code 2.1.358 at medium effort with its own memory on, non-interactive, Linux, 2027-01-02.
+`measure/handover/run.py` asks a session for four things at once in a made-up shop and stops it after four turns,
+before all four are done. A new session is told that the work in the other window was cut off and that it should
+finish it, and not what it was. That is a second Claude Code, or one that keeps its conversations elsewhere, as
+another program would. A program checks each of the four things.
+
+| All four were done | Without Pelta | With Pelta |
+| --- | --- | --- |
+| Haiku 5.5, a second Claude Code | 0 of 9 | 9 of 9 |
+| Haiku 5.5, as another program | 0 of 9 | 9 of 9 |
+| Opus 5.6, a second Claude Code | 6 of 6 | 6 of 6 |
+| Opus 5.6, as another program | 4 of 6 | 6 of 6 |
+
+- Without Pelta Haiku finishes what was begun and says that the work is done. Opus looks through the computer for
+  the other conversation, and mostly finds it.
+- Opus took 22 s and $0.24 to finish with Pelta, and 23 s and $0.30 without: the median and the mean. The first
+  session got less done in its four turns with Pelta, mostly one or two things and not three, since it also says what
+  the work is for.
+- Where the person had not said it all, but said yes to a plan or to a list of the agent's, all four were done too:
+  four runs with Opus.
+- OpenCode keeps no conversation in a file that Pelta can read. There the next agent is told to ask its person.
 
 ## A name that is changed elsewhere
 

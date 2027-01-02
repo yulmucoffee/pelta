@@ -7,6 +7,7 @@ use super::altered;
 use super::check::{check_in, says_it_failed};
 use super::checkout::Checkout;
 use super::commands;
+use super::conversation;
 use super::desk::{self, now, Desk};
 use super::issues::Issues;
 use super::joined;
@@ -68,6 +69,7 @@ pub struct Hook<'a> {
     pub session: &'a str,
     pub cwd: &'a Path,
     model: Option<String>,
+    conversation: &'a Path,
 }
 
 impl<'a> Hook<'a> {
@@ -77,6 +79,7 @@ impl<'a> Hook<'a> {
             agent,
             session: at.session,
             cwd: Path::new(at.cwd),
+            conversation: Path::new(at.conversation),
             model: model.map(|model| match agent.comes_with(&model) {
                 true => String::new(),
                 false => model,
@@ -151,6 +154,25 @@ impl<'a> Hook<'a> {
         }
     }
 
+    pub fn at_files(&self, ledger: &Ledger, checkout: &Checkout, what: What) -> Line {
+        let session = ledger.sessions.get(self.session);
+        let mut line = self.line(Some(checkout), what);
+        if session.is_none_or(|session| session.conversation != self.conversation) {
+            line.conversation = self.conversation.to_path_buf();
+        }
+        line
+    }
+
+    fn left_off(&self, ledger: &Ledger, line: &Line, files: &[String]) -> Option<Word> {
+        let work = ledger.left_off(line, files)?;
+        // To look up what was asked takes a while longer than the rest.
+        if self.is_told(ledger, &say::key_of_card(work)) {
+            return None;
+        }
+        let asked = conversation::told(ledger, work);
+        Some(say::card(work, asked, self.agent.name(), now()))
+    }
+
     fn new_to_it(&self, ledger: &Ledger, mut words: Vec<Word>) -> Vec<Word> {
         let mut seen = Vec::new();
         words.retain(|word| {
@@ -180,7 +202,7 @@ impl<'a> Hook<'a> {
                 continue;
             };
             let mut ledger = desk.ledger();
-            let mut line = self.line(Some(&checkout), What::Touching(names.clone()));
+            let mut line = self.at_files(&ledger, &checkout, What::Touching(names.clone()));
             line.at = at;
             let mut words = self.begun_by_teammates(&desk, &ledger);
             words.extend(self.held(&ledger, &checkout, &names));
@@ -188,9 +210,7 @@ impl<'a> Hook<'a> {
             words.extend(self.in_a_pull(&desk, &ledger, &checkout, &names));
             words.extend(self.altered(&desk, &ledger, &checkout, text));
             words.extend(from_teammates(&desk, &ledger, false));
-            if let Some(work) = ledger.left_off(&line, &names) {
-                words.push(say::card(work, self.agent.name(), now()));
-            }
+            words.extend(self.left_off(&ledger, &line, &names));
             words.extend(self.notes(&desk, &ledger, |note| {
                 note.files.iter().any(|file| names.contains(file)) || has_a_name_in(note, text)
             }));
@@ -386,11 +406,7 @@ impl<'a> Hook<'a> {
         files: &[String],
         text: &str,
     ) -> Vec<Word> {
-        let left_off = ledger.left_off(line, files);
-        let mut words: Vec<Word> = left_off
-            .map(|work| say::card(work, self.agent.name(), now()))
-            .into_iter()
-            .collect();
+        let mut words = Vec::from_iter(self.left_off(ledger, line, files));
         words.extend(self.notes(desk, ledger, |note| {
             note.files.iter().any(|file| files.contains(file)) || has_a_name_in(note, text)
         }));

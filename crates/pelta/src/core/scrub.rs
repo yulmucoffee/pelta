@@ -83,6 +83,15 @@ impl Secrets {
     }
 
     pub fn hide(&self, text: &str) -> String {
+        self.take_out(text, without_folders)
+    }
+
+    /// For what stays on this computer, where it may matter in which folder something is.
+    pub fn hide_here(&self, text: &str) -> String {
+        self.take_out(text, |word| word)
+    }
+
+    fn take_out(&self, text: &str, and_more: fn(&str) -> &str) -> String {
         let text = self
             .values
             .iter()
@@ -97,7 +106,7 @@ impl Secrets {
                 };
                 before = now;
                 is_signing_in |= SIGNS_IN.contains(&word);
-                shown
+                and_more(shown)
             })
             .collect::<Vec<_>>()
             .join(" ")
@@ -186,7 +195,7 @@ fn flag(word: &str, is_signing_in: bool) -> Option<(&str, Before)> {
 }
 
 fn one<'a>(word: &'a str, before: &Before) -> (&'a str, Before) {
-    let bare = word.trim_matches(|c: char| "\"'`()[]{}<>,.;".contains(c));
+    let bare = bare(word);
     let lower = bare.to_lowercase();
     match before {
         Before::Name if ["=", ":", "=>", ":="].contains(&word) => return (word, Before::Value),
@@ -228,7 +237,11 @@ fn one<'a>(word: &'a str, before: &Before) -> (&'a str, Before) {
         true => Before::Name,
         false => Before::Nothing,
     };
-    (without_folders(word, bare), next)
+    (word, next)
+}
+
+fn bare(word: &str) -> &str {
+    word.trim_matches(|c: char| "\"'`()[]{}<>,.;".contains(c))
 }
 
 fn names_one(name: &str) -> bool {
@@ -280,7 +293,8 @@ fn is_a_version(word: &str) -> bool {
     (2..=3).contains(&parts.len()) && parts.iter().all(is_a_number)
 }
 
-fn without_folders<'a>(word: &'a str, bare: &'a str) -> &'a str {
+fn without_folders(word: &str) -> &str {
+    let bare = bare(word);
     let is_whole = bare.starts_with('/') || bare.starts_with("~/") || bare.get(1..3) == Some(":\\");
     if !is_whole {
         return word;
@@ -353,6 +367,7 @@ pub fn clean(what: What, folder: &Path) -> What {
         | What::Compacted
         | What::Prompted
         | What::Touching(_)
+        | What::Found(_)
         | What::Unlearned(_)
         | What::Taken(_)
         | What::Picked { .. }
@@ -421,6 +436,10 @@ mod tests {
         ] {
             assert_eq!(Secrets::default().hide(said), left);
         }
+        assert_eq!(
+            Secrets::default().hide_here("read /Users/kim/plan.md with sk-ant-api03-abcdef"),
+            "read /Users/kim/plan.md with [hidden]"
+        );
     }
 
     #[test]

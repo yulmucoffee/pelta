@@ -1,6 +1,7 @@
 use super::json_hooks::{self, Can, Hooks, EVERY_AGENT, TOLD_OF_FAILURES, WOKEN};
-use crate::core::agent::{Agent, Event, Moment, Reply};
+use crate::core::agent::{Agent, Event, Heard, Moment, Reply};
 use crate::core::person::Tongue;
+use crate::core::text::time;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -34,6 +35,17 @@ fn model_of(line: &Value) -> Option<&str> {
 /// In the conversation that installed Pelta, no hook heard what the person asked for.
 fn prompt_of(line: &Value) -> Option<&str> {
     line.get("lastPrompt")?.as_str()
+}
+
+/// What its person answered where it asked something or showed a plan.
+fn chosen(given: &Value) -> Option<String> {
+    if let Some(answers) = given["answers"].as_object() {
+        let each = answers.iter();
+        let each = each.map(|(asked, answer)| format!("{asked} → {}", json_hooks::words(answer)));
+        return Some(each.collect::<Vec<_>>().join("; "));
+    }
+    let plan = given["filePath"].as_str()?;
+    (given["isAgent"] == false).then(|| format!("yes to the plan in {plan}"))
 }
 
 const HOOKS: Hooks = Hooks {
@@ -126,7 +138,97 @@ impl Agent for ClaudeCode {
         }
         Some(Event { model, ..event })
     }
+    fn heard(&self, line: &str) -> Option<(i64, Heard)> {
+        // What its tools gave back stands there as said by the person too.
+        let marks: &[&str] = match line.contains("\"toolUseResult\"") {
+            true => &["\"answers\":{", "\"plan\":"],
+            false => &[
+                "\"type\":\"user\"",
+                "\"queued_command\"",
+                "\"isApiErrorMessage\":true",
+            ],
+        };
+        let line = json_hooks::marked(line, marks)?;
+        let at = time(&line["timestamp"])?;
+        if let Some(given) = line.get("toolUseResult") {
+            return Some((at, Heard::Asked(chosen(given)?)));
+        }
+        let is_added = ["isMeta", "isSidechain", "isCompactSummary"]
+            .iter()
+            .any(|mark| line[mark] == true);
+        let (sent, words) = match line["type"].as_str()? {
+            _ if is_added => return None,
+            "user" => (&line, &line["message"]["content"]),
+            // Typed while it worked.
+            "attachment" => (&line["attachment"], &line["attachment"]["prompt"]),
+            "assistant" if line["isApiErrorMessage"] == true => {
+                let words = json_hooks::words(&line["message"]["content"]);
+                return Some((at, Heard::Ended(words)));
+            }
+            _ => return None,
+        };
+        let words = json_hooks::words(words);
+        if words.starts_with("[Request interrupted by user") {
+            return Some((at, Heard::Ended(String::new())));
+        }
+        let is_typed = match sent.pointer("/origin/kind") {
+            Some(kind) => kind == "human",
+            // What was not typed is in a tag: `/model` and the like, and what a shell printed.
+            None => !words.starts_with('<'),
+        };
+        is_typed.then_some((at, Heard::Asked(words)))
+    }
     fn say(&self, event: &str, reply: Reply) -> Option<Value> {
         json_hooks::say(event, reply, Can::DecideOnCommands)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn what_a_person_said_is_told_from_all_else_that_stands_as_theirs() {
+        let typed = json!({"kind": "human"});
+        let asked = |words: &str| Some(Heard::Asked(words.to_string()));
+        let as_user = |words: &str| json!({"type": "user", "message": {"content": words}});
+        for (line, heard) in [
+            (as_user("Round refunds"), asked("Round refunds")),
+            (
+                json!({"type": "attachment", "attachment": {"type": "queued_command", "prompt": "And test it", "origin": typed}}),
+                asked("And test it"),
+            ),
+            (
+                json!({"type": "user", "origin": typed, "message": {"content": "<command-name>/fix</command-name> refunds"}}),
+                asked("<command-name>/fix</command-name> refunds"),
+            ),
+            (
+                json!({"type": "user", "toolUseResult": {"answers": {"How far?": "Half", "To whom?": "All"}}}),
+                asked("How far? → Half; To whom? → All"),
+            ),
+            (
+                json!({"type": "user", "toolUseResult": {"plan": "1. Round", "isAgent": false, "filePath": "/home/kim/.claude/plans/x.md"}}),
+                asked("yes to the plan in /home/kim/.claude/plans/x.md"),
+            ),
+            (as_user("<command-name>/model</command-name>"), None),
+            (
+                json!({"type": "user", "origin": {"kind": "peer"}, "message": {"content": "From another agent"}}),
+                None,
+            ),
+            (
+                json!({"type": "user", "isMeta": true, "message": {"content": "Added"}}),
+                None,
+            ),
+            (
+                json!({"type": "user", "message": {"content": [{"type": "tool_result", "content": "one"}]}, "toolUseResult": {"stdout": "one"}}),
+                None,
+            ),
+        ] {
+            let mut line = line;
+            line["timestamp"] = json!("2027-01-02T11:04:22.639Z");
+            let heard = heard.map(|heard| (1_798_887_862, heard));
+            assert_eq!(ClaudeCode.heard(&line.to_string()), heard, "{line}");
+        }
     }
 }

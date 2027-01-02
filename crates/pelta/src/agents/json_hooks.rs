@@ -1,7 +1,6 @@
 use crate::core::agent::{Event, Moment, Reply};
+use crate::core::conversation;
 use serde_json::{json, Map, Value};
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::time::Duration;
 
@@ -12,8 +11,6 @@ const PATIENCE: u32 = 3;
 const WAKING: u32 = 8 * 60 * 60;
 
 const UNTOLD: Duration = Duration::from_secs(2);
-
-const END_OF_TRANSCRIPT: u64 = 64 * 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct Entry {
@@ -200,24 +197,39 @@ pub fn read<'a>(event: &str, input: &'a Value) -> Option<Event<'a>> {
         session: text("session_id")?,
         cwd: text("cwd").unwrap_or(""),
         model: text("model").map(str::to_string),
+        conversation: transcript(input).unwrap_or_default(),
         moment,
     })
 }
 
+fn transcript(input: &Value) -> Option<&str> {
+    let file = input.get("transcript_path");
+    file.or(input.get("transcriptPath"))?.as_str()
+}
+
 pub fn last_in_transcript(input: &Value, find: impl Fn(&Value) -> Option<&str>) -> Option<String> {
-    let file = input
-        .get("transcript_path")
-        .or(input.get("transcriptPath"))?;
-    let mut file = File::open(file.as_str()?).ok()?;
-    let length = file.metadata().ok()?.len();
-    file.seek(SeekFrom::Start(length.saturating_sub(END_OF_TRANSCRIPT)))
-        .ok()?;
-    let mut end = Vec::new();
-    file.take(END_OF_TRANSCRIPT).read_to_end(&mut end).ok()?;
-    end.rsplit(|b| *b == b'\n').find_map(|line| {
-        let line: Value = serde_json::from_slice(line).ok()?;
+    conversation::last(Path::new(transcript(input)?), |line| {
+        let line: Value = serde_json::from_str(line).ok()?;
         find(&line).map(str::to_string)
     })
+}
+
+/// Most of a transcript is what the tools gave back, so a line is taken apart only if it is marked.
+pub fn marked(line: &str, marks: &[&str]) -> Option<Value> {
+    let is_marked = marks.iter().any(|mark| line.contains(mark));
+    is_marked.then(|| serde_json::from_str(line).ok())?
+}
+
+/// What a person sent is one text, or several with pictures among them.
+pub fn words(sent: &Value) -> String {
+    match sent {
+        Value::Array(parts) => parts.iter().map(words).collect::<Vec<_>>().join("\n"),
+        sent => sent
+            .as_str()
+            .or(sent["text"].as_str())
+            .unwrap_or_default()
+            .to_string(),
+    }
 }
 
 fn output(input: &Value) -> String {

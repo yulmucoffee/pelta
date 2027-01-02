@@ -55,6 +55,10 @@ pub trait Agent: Sync {
     }
     fn comes_with(&self, model: &str) -> bool;
     fn read<'a>(&self, event: &str, input: &'a Value) -> Option<Event<'a>>;
+    /// What a line of the file in which it keeps a conversation tells, and when that was.
+    fn heard(&self, _line: &str) -> Option<(i64, Heard)> {
+        None
+    }
     fn say(&self, event: &str, reply: Reply) -> Option<Value>;
 }
 
@@ -62,7 +66,14 @@ pub struct Event<'a> {
     pub session: &'a str,
     pub cwd: &'a str,
     pub model: Option<String>,
+    pub conversation: &'a str,
     pub moment: Moment<'a>,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Heard {
+    Asked(String),
+    Ended(String),
 }
 
 #[derive(Debug, PartialEq)]

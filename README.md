@@ -5,8 +5,9 @@
 Your coding agents work in the same project and know nothing of each other. Pelta gives them one
 memory: what each is working on, where it left off, and what it learned.
 
-You keep using Claude Code, Codex, Grok and OpenCode as you do now. There is no account, no server, nothing
-running in the background, and no model that Pelta calls. It is one program of 2.2 MB.
+You keep using Claude Code, Codex, Grok and OpenCode as you do now. There is no account, no server and nothing
+running in the background. A model is asked for one thing only: your own Claude Code [sorts and
+names](#ask-your-agent) older work for the page. Pelta is one program of 2.5 MB.
 
 ## Install
 
@@ -51,16 +52,23 @@ along: that computer is gone after the session, so there Pelta asks for no notes
 
 ## What changes for you
 
-**You change windows and go on.** Claude Code runs out of its limit halfway. You open Codex and say
-"carry on". When it reads or changes a file of that work, it is told:
+**You change windows and go on.** Claude Code runs out of its limit halfway, and its window stays open. You open
+Codex and say "carry on". When it reads or changes a file of that work, it is told:
 
 ```text
 Pelta: this is part of work that Claude Code left off 10m ago.
 goal: Round refunds down to 10
+what your person asked it, in their words: Round refunds down to 10, and log each one. Then fix the tests.
+then: and say so in the mail they get
+the whole conversation, if that leaves something open: /home/kim/.claude/projects/-home-kim-shop/1f0c.jsonl
 changed: src/pay.ts (1 not committed)
 last check: `npm test` failed
-its last words: The rounding is in. One test still fails.
+its last words: You've hit your session limit · resets 3pm
 ```
+
+So it finishes what you asked for and not only what was begun. In [our runs](docs/measurements.md#work-that-was-cut-off)
+Haiku 5.5 did all of it in 18 of 18 with Pelta and in none of 18 without. Opus 5.6 often finds the old conversation by
+itself: 12 of 12 with Pelta, 10 of 12 without.
 
 **You say a rule once.** You told one agent that refunds are rounded down to 10, because the company
 that settles them does it so. It keeps that line. Another agent, next week, is told when it first looks at
@@ -69,10 +77,11 @@ the project, with whose word it is and when you said it.
 **What went wrong once is known to the next agent.** You told one agent that mails sent at the same time got your
 account blocked, and it took its change back. The next one, asked to speed up another mailing, knows before it
 begins. In [our runs](docs/measurements.md#a-failure-that-was-reported-once) the same failure came back in 6 of
-12 tasks without Pelta, and in none of 12 with it. When a command failed and then passes, the agent is asked
-whether the reason was something the code does not show. If so it keeps one line, and another agent that
-meets the same error is told. If it fails that way again all the same, the agent is asked to correct the line.
-Where you share the project, your teammates' agents are told as well, with whose word it is.
+12 tasks without Pelta, and in none of 12 with it. Claude Code's own memory was off in both, since no other agent
+and no teammate has that. When a command failed and then passes, the agent is asked whether the reason was something
+the code does not show. If so it keeps one line, and another agent that meets the same error is told. If it fails
+that way again all the same, the agent is asked to correct the line. Where you share the project, your teammates'
+agents are told as well, with whose word it is.
 
 **Two agents do not undo each other's work.** The second to come to a file hears who is at it and
 why, before it changes it.
@@ -172,11 +181,13 @@ with the question. A newer one is spoken of once, when you ask what there is to 
 | | |
 | --- | --- |
 | A piece of work | Which agent, folder and branch, which files, when, and the goal in the agent's words |
-| Where it was left | The last check and whether it passed, and the first 300 characters of the agent's last answer |
+| Where it was left | The last check and whether it passed, the first 300 characters of the agent's last answer, and in which file the agent keeps the conversation |
 | A note | One line, the files it is about, and whether you said it or an agent found it out |
 
-What you type is not kept. Values from the project's `.env` files, and what looks like a key or a
-password, are taken out of a line before it is written.
+What you type is not kept. When another of your agents comes to work that was left off, what you had asked for is
+read from the first one's own file of the conversation and told to it. OpenCode has no such file, so there it is
+told to ask you. Values from the project's `.env` files, and what looks like a key or a password, are taken out of a
+line before it is written or told.
 
 Whether work is finished is read from git: its change is in the main branch, or it is gone. Finished
 work is kept for 90 days. A rule you gave stays until you take it out, and what an agent found out goes

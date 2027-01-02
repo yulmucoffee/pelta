@@ -3,6 +3,7 @@
 
 use super::agent::{self, title};
 use super::checkout::Checkout;
+use super::conversation;
 use super::desk::{self, now, Desk};
 use super::issues::{self, Found};
 use super::joined::{self, Beside};
@@ -28,6 +29,7 @@ const DAY: i64 = 24 * 60 * 60;
 const WEEK: i64 = 7 * DAY;
 const MOST: usize = 10;
 const FILES: usize = 5;
+const BEGINNING: usize = 200;
 /// It is cut once the secrets are out of it.
 const WHOLE: usize = usize::MAX;
 const TOPICS: usize = 6;
@@ -400,11 +402,10 @@ pub fn note(
         at: now(),
         agent: agent.to_string(),
         session: session.to_string(),
-        model: None,
         folder: checkout.folder.clone(),
         branch: checkout.branch(),
-        told: Vec::new(),
         what: said,
+        ..Line::default()
     })
 }
 
@@ -505,6 +506,7 @@ pub fn say(cwd: &Path, args: &[&str]) -> Outcome {
         (What::Taken(number), ..) if team::is_number(number) => {
             link_as_asked(&desk, number, &now_known, note)
         }
+        (What::Taken(id), ..) => asked_before(&now_known, id, &session),
         (What::Learned { id, kind, line }, ..) => {
             let new = Note {
                 id: id.clone(),
@@ -553,6 +555,19 @@ pub fn say(cwd: &Path, args: &[&str]) -> Outcome {
         ));
     }
     outcome
+}
+
+/// What its person said to this session itself is known to it.
+fn asked_before(ledger: &Ledger, id: &str, session: &str) -> String {
+    let Some(mut work) = ledger.find(id).cloned() else {
+        return String::new();
+    };
+    work.asked_in.retain(|part| part.session != session);
+    if work.asked_in.is_empty() {
+        return String::new();
+    }
+    let asked = conversation::told(ledger, &work);
+    asked.iter().map(|line| format!("\n{line}")).collect()
 }
 
 fn together_with(desk: &Desk, with: &str) -> String {
@@ -890,7 +905,7 @@ pub fn status(cwd: &Path) -> Outcome {
         share::refresh(std::slice::from_ref(&desk));
         ledger = desk.ledger();
     }
-    let mut here = under_way(&ledger.work);
+    let mut here = under_way(&ledger, &ledger.work, say::ASKED / 2);
     group(&mut here, "for later:", in_turn(kept(&ledger).collect()));
     group(&mut here, ENDED, ended(&ledger));
     // An agent without hooks is told of these nowhere else.
@@ -1162,7 +1177,7 @@ impl Own {
                 _ => rest.push(work.clone()),
             }
         }
-        let mut lines = under_way(&rest);
+        let mut lines = under_way(ledger, &rest, 0);
         group(&mut lines, ENDED, ended(ledger));
         lines
     }
@@ -1180,8 +1195,10 @@ impl Own {
     }
 }
 
-fn under_way(some: &[Work]) -> Vec<String> {
+/// `room` is for what was asked for where something was left off, the latest first.
+fn under_way(ledger: &Ledger, some: &[Work], room: usize) -> Vec<String> {
     let at = now();
+    let mut left = room;
     let mut lines = Vec::new();
     let is_told = |work: &&Work| !(work.files.is_empty() && work.goal.is_empty());
     let work = some.iter().filter(|work| work.is_under_way());
@@ -1199,7 +1216,19 @@ fn under_way(some: &[Work]) -> Vec<String> {
             say::place(work),
             ago(at - work.at)
         ));
-        lines.extend(say::card_lines(work).iter().map(|line| format!("  {line}")));
+        let mut asked = Vec::new();
+        if work.state == State::Yours && room > 0 {
+            let said = conversation::asked(ledger, work);
+            let (told, is_all) = say::asked(&said, left.max(BEGINNING));
+            left = left.saturating_sub(told.iter().map(|line| line.chars().count()).sum());
+            asked = told;
+            if !is_all {
+                let how = format!("`pelta later start {}`, if you carry it on", work.id);
+                asked.push(format!("all of it: {how}"));
+            }
+        }
+        let card = say::card_lines(work, asked);
+        lines.extend(card.iter().map(|line| format!("  {line}")));
     }
     lines
 }

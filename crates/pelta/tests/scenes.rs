@@ -4,6 +4,7 @@ mod common;
 
 use common::{clock, git, give, new_folder, pelta, program, ran, Ran, PELTA};
 use serde_json::{json, Value};
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -108,9 +109,45 @@ fn starts(folder: &Path) {
     assert!(commit.unwrap().success());
 }
 
+/// As the agents write the time. What a year begins with in March makes the leap day its last.
+fn stamp(at: i64) -> String {
+    let (days, second) = (at / 86_400 + 719_468, at % 86_400);
+    let day_of_era = days % 146_097;
+    let year = (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day = day_of_era - (365 * year + year / 4 - year / 100);
+    let month = (5 * day + 2) / 153;
+    let day = day - (153 * month + 2) / 5 + 1;
+    let (month, next) = if month < 10 {
+        (month + 3, 0)
+    } else {
+        (month - 9, 1)
+    };
+    let year = days / 146_097 * 400 + year + next;
+    let (hour, minute, second) = (second / 3_600, second / 60 % 60, second % 60);
+    format!("{year}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.250Z")
+}
+
 impl Session<'_> {
+    fn conversation(&self) -> PathBuf {
+        self.world.home.join(format!("{}.jsonl", self.id))
+    }
+
+    fn writes_down(&self, mut line: Value) {
+        let now = self.world.now.load(Ordering::SeqCst);
+        line["timestamp"] = match self.agent {
+            "grok" => json!(now),
+            _ => json!(stamp(now)),
+        };
+        let mut to = std::fs::File::options();
+        let file = to.create(true).append(true).open(self.conversation());
+        writeln!(file.unwrap(), "{line}").unwrap();
+    }
+
     fn hook(&self, event: &str, more: Value) -> Value {
         let mut input = json!({"session_id": self.id, "cwd": self.folder});
+        if self.conversation().exists() {
+            input["transcript_path"] = json!(self.conversation());
+        }
         let fields = input.as_object_mut().unwrap();
         fields.extend(more.as_object().unwrap().clone());
         let said = self.give("hook", event, &input.to_string());
@@ -145,6 +182,12 @@ impl Session<'_> {
     }
 
     fn hears(&self, words: &str) -> String {
+        let text = json!({"type": "text", "text": words});
+        self.writes_down(match self.agent {
+            "codex" => json!({"type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "UserMessage", "content": [text]}}}),
+            "grok" => json!({"params": {"update": {"sessionUpdate": "user_message_chunk", "content": text}}}),
+            _ => json!({"type": "user", "origin": {"kind": "human"}, "message": {"role": "user", "content": words}}),
+        });
         let told = self.told("UserPromptSubmit", json!({"prompt": words}));
         if told == WHERE_TO_LOOK {
             return String::new();
@@ -252,6 +295,7 @@ fn another_agent_carries_on_where_one_left_off() {
         claude.says(&["goal", "환불 금액 반올림", "--topic", "결제"]),
         "noted: 환불 금액 반올림\n"
     );
+    assert_eq!(claude.hears("10원 아래는 버리고"), "");
     assert_eq!(claude.edits("src/pay.ts"), "");
     claude.runs(
         "npm test",
@@ -261,12 +305,19 @@ fn another_agent_carries_on_where_one_left_off() {
     world.passes(600);
 
     let codex = world.codex("x1");
-    let card = "Pelta: this is part of work that Claude Code left off 10m ago.\n\
+    assert_eq!(codex.hears("환불 이어서 해줘"), "");
+    let card = format!(
+        "Pelta: this is part of work that Claude Code left off 10m ago.\n\
         goal: 환불 금액 반올림\n\
+        what your person asked it, in their words: 환불 반올림 고쳐줘\n\
+        then: 10원 아래는 버리고\n\
+        the whole conversation, if that leaves something open: {}\n\
         changed: src/pay.ts (1 not committed)\n\
         last check: `npm test` failed\n\
         its last words: 반올림은 바꿨고 테스트 하나가 아직 실패합니다.\n\
-        If you carry it on, start from there. If this is something else, run, in a command of its own, `pelta goal \"<what it is for>\"`.";
+        If you carry it on, start from there. If this is something else, run, in a command of its own, `pelta goal \"<what it is for>\"`.",
+        claude.conversation().display()
+    );
     assert_eq!(codex.edits("src/pay.ts"), card);
     assert_eq!(codex.edits("src/pay.ts"), "");
     codex.ends("끝났습니다.");
@@ -275,9 +326,88 @@ fn another_agent_carries_on_where_one_left_off() {
     assert_eq!(
         status,
         format!(
-            "{} Codex left off on branch main, just now\n  goal: 환불 금액 반올림\n  changed: src/pay.ts (1 not committed)\n  last check: `npm test` failed\n  its last words: 끝났습니다.\n",
+            "{} Codex left off on branch main, just now\n  goal: 환불 금액 반올림\n  what your person asked it, in their words: 환불 반올림 고쳐줘\n  then: 10원 아래는 버리고\n  then: 환불 이어서 해줘\n  changed: src/pay.ts (1 not committed)\n  last check: `npm test` failed\n  its last words: 끝났습니다.\n",
             id_in(&status)
         )
+    );
+}
+
+#[test]
+fn work_is_handed_over_with_what_was_asked_for_it_and_for_nothing_else() {
+    for is_on_its_own_branch in [false, true] {
+        let world = World::new();
+        let claude = world.claude("c1");
+        claude.hears("Round refunds down");
+        claude.edits("src/pay.ts");
+        claude.says(&["goal", "Round refunds"]);
+        claude.ends("");
+        world.passes(60);
+        claude.hears("Log each payment");
+        if is_on_its_own_branch {
+            world.git(&["checkout", "-qb", "log"]);
+        }
+        claude.edits("src/log.ts");
+        claude.says(&["goal", "Log payments"]);
+        claude.ends("");
+        world.passes(20 * 24 * 60 * 60);
+        world.person(&["status"]);
+        let codex = world.codex("x1");
+        for (file, goal, asked) in [
+            ("src/log.ts", "Log payments", "Log each payment"),
+            ("src/pay.ts", "Round refunds", "Round refunds down"),
+        ] {
+            let card = codex.reads(file);
+            let told = format!("\ngoal: {goal}\nwhat your person asked it, in their words: {asked}\nthe whole conversation, ");
+            assert!(card.contains(&told), "{is_on_its_own_branch} {card}");
+        }
+    }
+}
+
+#[test]
+fn a_turn_that_was_cut_short_is_left_off_though_its_window_is_open() {
+    let by_a_limit = json!({"type": "assistant", "isApiErrorMessage": true, "message": {"content": [{"type": "text", "text": "You've hit your limit"}]}});
+    let by_its_person = json!({"type": "user", "message": {"content": [{"type": "text", "text": "[Request interrupted by user]"}]}});
+    for (line, last_words) in [
+        (by_a_limit, "  its last words: You've hit your limit\n"),
+        (by_its_person, ""),
+    ] {
+        let world = World::new();
+        let claude = world.claude("c1");
+        claude.hears("Round refunds down");
+        claude.edits("src/pay.ts");
+        claude.says(&["goal", "Round refunds"]);
+        world.passes(60);
+        claude.writes_down(line);
+        let status = world.person(&["status"]).out;
+        assert_eq!(
+            status[7..],
+            format!("Claude Code left off on branch main, just now\n  goal: Round refunds\n  what your person asked it, in their words: Round refunds down\n  changed: src/pay.ts (1 not committed)\n{last_words}")
+        );
+        world.passes(60);
+        claude.hears("Go on");
+        claude.edits("src/pay.ts");
+        let status = world.person(&["status"]).out;
+        assert!(status.contains("Claude Code at work"), "{status}");
+    }
+}
+
+#[test]
+fn a_change_that_is_found_after_the_turn_is_part_of_what_was_left_off() {
+    let world = World::new();
+    let claude = world.claude("c1");
+    claude.edits("src/pay.ts");
+    claude.ends("");
+    std::fs::write(world.shop.join("src/log.ts"), "two\n").unwrap();
+    let ran = json!({"session_id": "c1", "cwd": world.shop, "tool_name": "Bash", "tool_response": "", "duration_ms": 900, "tool_input": {"command": "./change"}});
+    claude.give("tend", "PostToolUse", &ran.to_string());
+    let status = world.person(&["status"]).out;
+    assert!(
+        status[7..].starts_with("Claude Code left off on branch main, just now\n"),
+        "{status}"
+    );
+    assert!(
+        status.contains("changed: src/log.ts, src/pay.ts (2 not committed)"),
+        "{status}"
     );
 }
 
@@ -318,6 +448,8 @@ fn what_one_command_changed_and_committed_gets_the_name_said_after_it() {
 fn who_read_through_the_shell_can_carry_on_in_another_file() {
     let world = World::new();
     let claude = world.claude("c1");
+    claude.hears("Round refunds down, and log each");
+    world.passes(60);
     claude.edits("src/pay.ts");
     claude.says(&["goal", "Round refunds"]);
     let note = id_in(&claude.says(&["learned", "--rule", "Never log a card number"]));
@@ -341,7 +473,7 @@ fn who_read_through_the_shell_can_carry_on_in_another_file() {
     std::fs::write(path, "two\n").unwrap();
     assert_eq!(
         codex.says(&["later", "start", &id]),
-        "yours now: Round refunds\n"
+        format!("yours now: Round refunds\nwhat your person asked it, in their words: Round refunds down, and log each\nthe whole conversation, if that leaves something open: {}\n", claude.conversation().display())
     );
     let status = codex.says(&["status"]);
     assert_eq!(
@@ -806,6 +938,7 @@ fn grok_carries_on_and_is_carried_on_from() {
         agent: "grok",
         ..world.claude("g1")
     };
+    grok.hears("Round refunds down");
     let edit = json!({"tool_name": "search_replace", "tool_input": {"file_path": "src/pay.ts", "old_string": "one", "new_string": "two"}});
     let asked = grok.hook("PreToolUse", edit);
     assert!(asked["hookSpecificOutput"]["additionalContext"]
@@ -821,7 +954,7 @@ fn grok_carries_on_and_is_carried_on_from() {
     world.passes(600);
     assert_eq!(
         world.claude("c1").reads("src/pay.ts"),
-        "Pelta: this is part of work that Grok left off 10m ago.\ngoal: Round refunds\nchanged: src/pay.ts (1 not committed)\nlast check: `npm test` failed\nits last words: Half done.\nIf you carry it on, start from there. If this is something else, run, in a command of its own, `pelta goal \"<what it is for>\"`."
+        format!("Pelta: this is part of work that Grok left off 10m ago.\ngoal: Round refunds\nwhat your person asked it, in their words: Round refunds down\nthe whole conversation, if that leaves something open: {}\nchanged: src/pay.ts (1 not committed)\nlast check: `npm test` failed\nits last words: Half done.\nIf you carry it on, start from there. If this is something else, run, in a command of its own, `pelta goal \"<what it is for>\"`.", grok.conversation().display())
     );
     let another = Session {
         agent: "grok",
@@ -1378,7 +1511,7 @@ fn opencode_carries_on_and_names_the_model_it_was_given() {
     world.passes(600);
     let told = world.claude("c1").reads("src/pay.ts");
     assert!(
-        told.starts_with("Pelta: this is part of work that OpenCode (qwen3-coder:30b) left off 10m ago.\ngoal: Round refunds\n"),
+        told.starts_with("Pelta: this is part of work that OpenCode (qwen3-coder:30b) left off 10m ago.\ngoal: Round refunds\nwhat your person asked it, in their words: [not kept here. The goal is only a short name for it, so ask them what else it held]\n"),
         "{told}"
     );
 }
